@@ -6,12 +6,28 @@ namespace TNDBackup.Core.Tests;
 
 public class RetentionTests
 {
+    static readonly DateOnly Today = new(2026, 10, 22);
+
+    static string NewDeletedRoot()
+    {
+        var root = Path.Combine(TestDir.New(), "_deleted");
+        Directory.CreateDirectory(root);
+        return root;
+    }
+
+    static string NewLogDir()
+    {
+        var logDir = Path.Combine(TestDir.New(), "logs");
+        Directory.CreateDirectory(logDir);
+        return logDir;
+    }
+
     [Fact]
     public void PurgeDeleted_RemovesOlderThanRetention_ByFolderName()
     {
-        var root = TestDir.New();
+        var root = NewDeletedRoot();
         foreach (var d in new[] { "20260901", "20260922", "20261022", "notadate" }) Directory.CreateDirectory(Path.Combine(root, d));
-        var removed = new Retention(new NullLogger()).PurgeDeleted(root, new DateOnly(2026, 10, 22), 30);
+        var removed = new Retention(new NullLogger()).PurgeDeleted(root, Today, 30);
         Assert.Equal(new[] { Path.Combine(root, "20260901") }, removed);   // 09-22 はちょうど 30 日で残す
         Assert.True(Directory.Exists(Path.Combine(root, "notadate")));
     }
@@ -19,10 +35,10 @@ public class RetentionTests
     [Fact]
     public void PurgeDeleted_IgnoresNamesThatAreNotExactlyEightDigitDates()
     {
-        var root = TestDir.New();
+        var root = NewDeletedRoot();
         var names = new[] { "20261301", "2026091", "202609010", "20260901-x", "２０２６０９０１", "20260230" };
         foreach (var d in names) Directory.CreateDirectory(Path.Combine(root, d));
-        var removed = new Retention(new NullLogger()).PurgeDeleted(root, new DateOnly(2026, 10, 22), 1);
+        var removed = new Retention(new NullLogger()).PurgeDeleted(root, Today, 1);
         Assert.Empty(removed);
         Assert.Equal(names.OrderBy(n => n, StringComparer.Ordinal), Directory.GetDirectories(root).Select(Path.GetFileName).OrderBy(n => n, StringComparer.Ordinal));
     }
@@ -30,7 +46,7 @@ public class RetentionTests
     [Fact]
     public void PurgeDeleted_RemovesFolderContents_IncludingReadOnlyAndLongPaths()
     {
-        var root = TestDir.New();
+        var root = NewDeletedRoot();
         var day = Path.Combine(root, "20260901");
         var deep = Path.Combine(day, "Docs", new string('a', 120), new string('b', 120));
         Directory.CreateDirectory(@"\\?\" + deep);
@@ -40,7 +56,7 @@ public class RetentionTests
         File.WriteAllText(ro, "v");
         File.SetAttributes(ro, FileAttributes.ReadOnly);
 
-        var removed = new Retention(new NullLogger()).PurgeDeleted(root, new DateOnly(2026, 10, 22), 30);
+        var removed = new Retention(new NullLogger()).PurgeDeleted(root, Today, 30);
 
         Assert.Equal(new[] { day }, removed);
         Assert.Empty(Directory.GetDirectories(root));
@@ -48,12 +64,111 @@ public class RetentionTests
 
     [Fact]
     public void PurgeDeleted_MissingRoot_ReturnsEmpty()
-        => Assert.Empty(new Retention(new NullLogger()).PurgeDeleted(Path.Combine(TestDir.New(), "_deleted"), new DateOnly(2026, 10, 22), 30));
+        => Assert.Empty(new Retention(new NullLogger()).PurgeDeleted(Path.Combine(TestDir.New(), "_deleted"), Today, 30));
+
+    [Fact]
+    public void PurgeDeleted_RejectsRelativeRoot()
+        => Assert.Throws<ArgumentException>(() => new Retention(new NullLogger()).PurgeDeleted("_deleted", Today, 30));
+
+    [Fact]
+    public void PurgeDeleted_RejectsDriveRoot()
+        => Assert.Throws<ArgumentException>(() => new Retention(new NullLogger()).PurgeDeleted(Path.GetPathRoot(TestDir.New())!, Today, 30));
+
+    [Fact]
+    public void PurgeDeleted_RejectsRootNotNamedDeleted_AndDeletesNothing()
+    {
+        var root = TestDir.New();   // 利用者のフォルダーを取り違えて渡した想定
+        Directory.CreateDirectory(Path.Combine(root, "20200101"));
+        File.WriteAllText(Path.Combine(root, "20200101", "photo.jpg"), "v");
+
+        Assert.Throws<ArgumentException>(() => new Retention(new NullLogger()).PurgeDeleted(root, Today, 30));
+
+        Assert.True(File.Exists(Path.Combine(root, "20200101", "photo.jpg")));
+    }
+
+    [Fact]
+    public void PurgeDeleted_DoesNotFollowJunctionInsideDayFolder()
+    {
+        var root = NewDeletedRoot();
+        var outside = Path.Combine(Path.GetDirectoryName(root)!, "outside");
+        Directory.CreateDirectory(outside);
+        var outsideRo = Path.Combine(outside, "ro.txt");
+        File.WriteAllText(outsideRo, "v");
+        File.SetAttributes(outsideRo, FileAttributes.ReadOnly);
+        File.WriteAllText(Path.Combine(outside, "plain.txt"), "v");
+        var day = Path.Combine(root, "20260901");
+        Directory.CreateDirectory(day);
+        var ro = Path.Combine(day, "ro.txt");
+        File.WriteAllText(ro, "v");
+        File.SetAttributes(ro, FileAttributes.ReadOnly);   // 1 回目の削除を失敗させ、読み取り専用を外す再試行を通す
+        Junction.Create(Path.Combine(day, "link"), outside);
+
+        var removed = new Retention(new NullLogger()).PurgeDeleted(root, Today, 30);
+
+        Assert.Equal(new[] { day }, removed);
+        Assert.Equal("v", File.ReadAllText(Path.Combine(outside, "plain.txt")));
+        Assert.Equal("v", File.ReadAllText(outsideRo));
+        Assert.True((File.GetAttributes(outsideRo) & FileAttributes.ReadOnly) != 0);   // リンク先の属性も変えない
+    }
+
+    [Fact]
+    public void ClearReadOnly_DoesNotEnterJunction()
+    {
+        // PurgeDeleted 経由では 1 回目の Directory.Delete がジャンクション自体を先に消すので、再試行の時点では残っていない。
+        // 再試行の中身 (ClearReadOnly) を直接呼んで、ジャンクションが残っている場面を作る。
+        var root = TestDir.New();
+        var outside = Path.Combine(root, "outside");
+        Directory.CreateDirectory(Path.Combine(outside, "deep"));
+        var outsideRo = Path.Combine(outside, "deep", "ro.txt");
+        File.WriteAllText(outsideRo, "v");
+        File.SetAttributes(outsideRo, FileAttributes.ReadOnly);
+        var day = Path.Combine(root, "20260901");
+        Directory.CreateDirectory(day);
+        var ro = Path.Combine(day, "ro.txt");
+        File.WriteAllText(ro, "v");
+        File.SetAttributes(ro, FileAttributes.ReadOnly);
+        var link = Path.Combine(day, "link");
+        Junction.Create(link, outside);
+        try
+        {
+            Retention.ClearReadOnly(@"\\?\" + day);
+
+            Assert.Equal((FileAttributes)0, File.GetAttributes(ro) & FileAttributes.ReadOnly);
+            Assert.True((File.GetAttributes(outsideRo) & FileAttributes.ReadOnly) != 0);
+        }
+        finally
+        {
+            Junction.Remove(link);
+        }
+    }
+
+    [Fact]
+    public void PurgeDeleted_DayFolderThatIsJunction_IsSkipped()
+    {
+        var root = NewDeletedRoot();
+        var outside = Path.Combine(Path.GetDirectoryName(root)!, "outside");
+        Directory.CreateDirectory(outside);
+        File.WriteAllText(Path.Combine(outside, "f.txt"), "v");
+        var link = Path.Combine(root, "20260801");
+        Junction.Create(link, outside);
+        try
+        {
+            var removed = new Retention(new NullLogger()).PurgeDeleted(root, Today, 30);
+
+            Assert.Empty(removed);
+            Assert.Equal("v", File.ReadAllText(Path.Combine(outside, "f.txt")));
+            Assert.True((File.GetAttributes(link) & FileAttributes.ReparsePoint) != 0);
+        }
+        finally
+        {
+            Junction.Remove(link);
+        }
+    }
 
     [Fact]
     public void PurgeLogs_RemovesByDateInFileName_NotByTimestamp()
     {
-        var logDir = TestDir.New();
+        var logDir = NewLogDir();
         var rc = Path.Combine(logDir, "robocopy");
         Directory.CreateDirectory(rc);
         var files = new[]
@@ -73,7 +188,7 @@ public class RetentionTests
         foreach (var f in files) File.WriteAllText(f, "x");
         File.SetLastWriteTime(Path.Combine(logDir, "app-20261022.log"), new DateTime(2020, 1, 1));   // 更新時刻が古くても名前の日付で残す
 
-        var removed = new Retention(new NullLogger()).PurgeLogs(logDir, new DateOnly(2026, 10, 22), 30);
+        var removed = new Retention(new NullLogger()).PurgeLogs(logDir, Today, 30);
 
         var expectedRemoved = new[] { Path.Combine(logDir, "app-20260901.log"), Path.Combine(rc, "20260901-Docs.log") };
         Assert.Equal(expectedRemoved, removed);
@@ -84,9 +199,28 @@ public class RetentionTests
     [Fact]
     public void PurgeLogs_MissingDirectories_ReturnsEmpty()
     {
-        var logDir = TestDir.New();
+        var logDir = NewLogDir();
         File.WriteAllText(Path.Combine(logDir, "app-20200101.log"), "x");   // robocopy フォルダーが無くても直下は消す
-        Assert.Equal(new[] { Path.Combine(logDir, "app-20200101.log") }, new Retention(new NullLogger()).PurgeLogs(logDir, new DateOnly(2026, 10, 22), 30));
-        Assert.Empty(new Retention(new NullLogger()).PurgeLogs(Path.Combine(logDir, "nope"), new DateOnly(2026, 10, 22), 30));
+        Assert.Equal(new[] { Path.Combine(logDir, "app-20200101.log") }, new Retention(new NullLogger()).PurgeLogs(logDir, Today, 30));
+        Assert.Empty(new Retention(new NullLogger()).PurgeLogs(Path.Combine(TestDir.New(), "logs"), Today, 30));
+    }
+
+    [Fact]
+    public void PurgeLogs_RejectsRelativeRoot()
+        => Assert.Throws<ArgumentException>(() => new Retention(new NullLogger()).PurgeLogs("logs", Today, 30));
+
+    [Fact]
+    public void PurgeLogs_RejectsDriveRoot()
+        => Assert.Throws<ArgumentException>(() => new Retention(new NullLogger()).PurgeLogs(Path.GetPathRoot(TestDir.New())!, Today, 30));
+
+    [Fact]
+    public void PurgeLogs_RejectsRootNotNamedLogs_AndDeletesNothing()
+    {
+        var dir = TestDir.New();
+        File.WriteAllText(Path.Combine(dir, "app-20200101.log"), "x");
+
+        Assert.Throws<ArgumentException>(() => new Retention(new NullLogger()).PurgeLogs(dir, Today, 30));
+
+        Assert.True(File.Exists(Path.Combine(dir, "app-20200101.log")));
     }
 }

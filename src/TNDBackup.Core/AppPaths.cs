@@ -17,7 +17,10 @@ public sealed class AppPaths
     public string DataRoot { get; }
     public string SettingsPath => Path.Combine(DataRoot, "settings.json");
     public string StatePath => Path.Combine(DataRoot, "state.json");
-    public string LogDir => Path.Combine(DataRoot, "logs");
+    public string LogDir => Path.Combine(DataRoot, LogDirName);
+
+    /// <summary>ログフォルダーの名前 (Retention.PurgeLogs はこの名前のフォルダーしか整理しない)。</summary>
+    internal const string LogDirName = "logs";
     public string RobocopyLogDir => Path.Combine(LogDir, RobocopyLogDirName);
 
     /// <summary>ログフォルダー内の robocopy ログの置き場の名前 (Retention.PurgeLogs も同じ名前を見る)。</summary>

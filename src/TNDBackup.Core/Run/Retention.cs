@@ -1,4 +1,5 @@
 using System.Globalization;
+using TNDBackup.Core.Destination;
 using TNDBackup.Core.Logging;
 
 namespace TNDBackup.Core.Run;
@@ -8,20 +9,34 @@ namespace TNDBackup.Core.Run;
 /// today との日数差が保持日数を超えたものだけを消す (ちょうど保持日数のものは残す)。
 /// 全ファイル操作は \\?\ 付きのパスで行う (退避先には 260 文字を超えるパスや末尾が空白の名前がある)。
 /// 消せなかったものはログに書いて飛ばす。戻り値は、消えたことを確かめたパスだけ。
+/// 再解析ポイント (ジャンクション・シンボリックリンク) はたどらない: 実体が保存先やログの外にありうるため。
 /// </summary>
 public sealed class Retention(ILogger log)
 {
     const string Module = "Retention";
 
-    /// <summary>deletedRoot 直下の、名前がちょうど 8 桁の yyyyMMdd であるフォルダーのうち古いものを中身ごと消す。</summary>
+    /// <summary>
+    /// deletedRoot 直下の、名前がちょうど 8 桁の yyyyMMdd であるフォルダーのうち古いものを中身ごと消す。
+    /// 再解析ポイントの日付フォルダーは消さずにログに残す。
+    /// </summary>
+    /// <exception cref="ArgumentException">
+    /// deletedRoot が完全修飾でない、ドライブ・共有の直下、または末尾のフォルダー名が _deleted でない
+    /// (取り違えた根で利用者の日付名フォルダーを中身ごと消さないため)。
+    /// </exception>
     public IReadOnlyList<string> PurgeDeleted(string deletedRoot, DateOnly today, int retentionDays)
     {
+        ValidateRoot(deletedRoot, DestinationLayout.DeletedDirName, nameof(deletedRoot));
         var removed = new List<string>();
-        foreach (var name in ListNames(deletedRoot, directories: true))
+        foreach (var (name, attributes) in ListEntries(deletedRoot, directories: true))
         {
             if (!TryParseDay(name, out var day) || !IsExpired(day, today, retentionDays))
                 continue;
             var path = Path.Combine(deletedRoot, name);
+            if ((attributes & FileAttributes.ReparsePoint) != 0)
+            {
+                log.Warn(Module, $"再解析ポイントの退避フォルダーは削除しません: {path}");
+                continue;
+            }
             if (TryDeleteDirectory(path))
                 removed.Add(path);
         }
@@ -33,8 +48,12 @@ public sealed class Retention(ILogger log)
     /// <summary>
     /// logDir 直下の app-yyyyMMdd.log と、logDir\robocopy 直下の yyyyMMdd-*.log のうち古いものを消す。
     /// </summary>
+    /// <exception cref="ArgumentException">
+    /// logDir が完全修飾でない、ドライブ・共有の直下、または末尾のフォルダー名が logs でない。
+    /// </exception>
     public IReadOnlyList<string> PurgeLogs(string logDir, DateOnly today, int logRetentionDays)
     {
+        ValidateRoot(logDir, AppPaths.LogDirName, nameof(logDir));
         var removed = new List<string>();
         PurgeFiles(logDir, TryParseAppLogDay, today, logRetentionDays, removed);
         PurgeFiles(Path.Combine(logDir, AppPaths.RobocopyLogDirName), TryParseRobocopyLogDay, today, logRetentionDays, removed);
@@ -47,7 +66,7 @@ public sealed class Retention(ILogger log)
 
     void PurgeFiles(string dir, DayParser parse, DateOnly today, int retentionDays, List<string> removed)
     {
-        foreach (var name in ListNames(dir, directories: false))
+        foreach (var (name, _) in ListEntries(dir, directories: false))
         {
             if (!parse(name, out var day) || !IsExpired(day, today, retentionDays))
                 continue;
@@ -59,6 +78,20 @@ public sealed class Retention(ILogger log)
 
     static bool IsExpired(DateOnly day, DateOnly today, int retentionDays)
         => today.DayNumber - day.DayNumber > retentionDays;
+
+    /// <summary>完全修飾で、ドライブ・共有の直下ではなく、末尾のフォルダー名が expectedName (大文字小文字は区別しない) であること。</summary>
+    static void ValidateRoot(string root, string expectedName, string paramName)
+    {
+        if (string.IsNullOrEmpty(root) || !Path.IsPathFullyQualified(root))
+            throw new ArgumentException($"完全修飾のパスではありません: {root}", paramName);
+        var full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
+        var pathRoot = Path.GetPathRoot(full);
+        if (string.IsNullOrEmpty(pathRoot)
+            || string.Equals(Path.TrimEndingDirectorySeparator(pathRoot), full, StringComparison.OrdinalIgnoreCase))
+            throw new ArgumentException($"ドライブや共有の直下は指定できません: {root}", paramName);
+        if (!string.Equals(Path.GetFileName(full), expectedName, StringComparison.OrdinalIgnoreCase))
+            throw new ArgumentException($"{expectedName} フォルダーではありません: {root}", paramName);
+    }
 
     /// <summary>ちょうど 8 文字の ASCII 数字で、yyyyMMdd として実在する日付 (20260230 は不可)。</summary>
     static bool TryParseDay(string s, out DateOnly day)
@@ -97,19 +130,31 @@ public sealed class Retention(ILogger log)
     }
 
     /// <summary>
-    /// dir 直下のフォルダー名 (またはファイル名) を名前順で返す。dir が無ければ空。
+    /// dir 直下のフォルダー (またはファイル) の名前と属性を名前順で返す。隠し・システム属性のものも含める。
+    /// dir が無ければ空。dir 自体が再解析ポイントなら中を見ずに空 (ログに残す)。
     /// 見に行けなかったときも空を返すが、「無い」とは扱わずログに残す。
     /// </summary>
-    List<string> ListNames(string dir, bool directories)
+    List<(string Name, FileAttributes Attributes)> ListEntries(string dir, bool directories)
     {
         try
         {
-            var info = new DirectoryInfo(LongPath.Extend(dir));
-            var names = directories
-                ? info.EnumerateDirectories().Select(d => d.Name).ToList()
-                : info.EnumerateFiles().Select(f => f.Name).ToList();
-            names.Sort(StringComparer.Ordinal);
-            return names;
+            var ext = LongPath.Extend(dir);
+            if ((File.GetAttributes(ext) & FileAttributes.ReparsePoint) != 0)
+            {
+                log.Warn(Module, $"再解析ポイントのフォルダーは整理しません: {dir}");
+                return [];
+            }
+            var info = new DirectoryInfo(ext);
+            var options = new EnumerationOptions { AttributesToSkip = 0, IgnoreInaccessible = false };
+            var entries = directories
+                ? info.EnumerateDirectories("*", options).Select(d => (d.Name, d.Attributes)).ToList()
+                : info.EnumerateFiles("*", options).Select(f => (f.Name, f.Attributes)).ToList();
+            entries.Sort((a, b) => StringComparer.Ordinal.Compare(a.Name, b.Name));
+            return entries;
+        }
+        catch (FileNotFoundException)
+        {
+            return [];
         }
         catch (DirectoryNotFoundException)
         {
@@ -161,10 +206,19 @@ public sealed class Retention(ILogger log)
         return ConfirmGone(ext, path);
     }
 
-    static void ClearReadOnly(string extendedDir)
+    /// <summary>
+    /// フォルダーと配下の読み取り専用を外す。再解析ポイントは入らず、属性も変えない (リンク先は保存先の外のことがある)。
+    /// </summary>
+    internal static void ClearReadOnly(string extendedDir)
     {
         var root = new DirectoryInfo(extendedDir);
-        foreach (var entry in root.EnumerateFileSystemInfos("*", SearchOption.AllDirectories).Prepend(root))
+        var options = new EnumerationOptions
+        {
+            RecurseSubdirectories = true,
+            AttributesToSkip = FileAttributes.ReparsePoint,
+            IgnoreInaccessible = true,
+        };
+        foreach (var entry in root.EnumerateFileSystemInfos("*", options).Prepend(root))
         {
             if ((entry.Attributes & FileAttributes.ReadOnly) != 0)
                 entry.Attributes &= ~FileAttributes.ReadOnly;
