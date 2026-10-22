@@ -1,0 +1,13 @@
+<Project>
+  <PropertyGroup>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <Version>0.1.0</Version>
+    <Authors>HIROKI TANODA (TND)</Authors>
+    <Company>HIROKI TANODA (TND)</Company>
+    <Product>TND Backup</Product>
+    <Copyright>Copyright (c) 2026 HIROKI TANODA (TND). All rights reserved.</Copyright>
+    <Platforms>x64</Platforms>
+  </PropertyGroup>
+</Project>
