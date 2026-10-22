@@ -18,6 +18,8 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\TNDBackup.Core\TNDBackup.Core.csproj" />
+    <!-- 統合テスト (Integration/CliTests) が Program.Main を直接呼ぶ -->
+    <ProjectReference Include="..\..\src\TNDBackup.Cli\TNDBackup.Cli.csproj" />
   </ItemGroup>
 
 </Project>
