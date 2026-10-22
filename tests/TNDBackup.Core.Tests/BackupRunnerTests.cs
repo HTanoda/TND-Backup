@@ -1,0 +1,849 @@
+using System.Globalization;
+using TNDBackup.Core.Destination;
+using TNDBackup.Core.Logging;
+using TNDBackup.Core.Robocopy;
+using TNDBackup.Core.Run;
+using TNDBackup.Core.Settings;
+using TNDBackup.Core.Sources;
+using TNDBackup.Core.State;
+using TNDBackup.Core.Tests.Fakes;
+
+namespace TNDBackup.Core.Tests;
+
+public class BackupRunnerTests
+{
+    // ---- 共通の準備 ----------------------------------------------------------------------------
+    // 保存先 Dest に目印 (PC-A を登録)、対象 "Docs" (元は Src、複製は Dest\PC-A\Docs)。robocopy は偽物。
+
+    /// <summary>開始時刻。ローカル時刻で決めるので、テスト機のタイムゾーンに左右されない。</summary>
+    static readonly DateTimeOffset Start = new(new DateTime(2026, 10, 22, 12, 0, 0, DateTimeKind.Local));
+
+    static readonly DateOnly StartDay = new(2026, 10, 22);
+
+    sealed class RecordingLogger : ILogger
+    {
+        public List<(string Level, string Module, string Message)> Entries { get; } = new();
+        public void Info(string module, string message) => Entries.Add(("Info", module, message));
+        public void Warn(string module, string message) => Entries.Add(("Warn", module, message));
+        public void Error(string module, string message, Exception? ex = null) => Entries.Add(("Error", module, message));
+    }
+
+    /// <summary>同期で控える IProgress (Progress&lt;T&gt; は非同期に投げるので使わない)。</summary>
+    sealed class RecordingProgress : IProgress<string>
+    {
+        public List<string> Messages { get; } = new();
+        public void Report(string value) => Messages.Add(value);
+    }
+
+    sealed class Env
+    {
+        public string Root { get; } = TestDir.New();
+        public string Src { get; }
+        public string Dest { get; }
+        public string Data { get; }
+        public Guid MarkerId { get; }
+        public FakeFileSystemProbe Fs { get; } = new();
+        public FakeRobocopyRunner Robo { get; } = new();
+        public RecordingLogger Log { get; } = new();
+        public RecordingProgress Progress { get; } = new();
+        public Func<DateTimeOffset> Clock { get; set; } = () => Start;
+        public Func<DestinationSettings, DestinationCheck>? CheckDestination { get; set; }
+        public Func<string, FileAttributes>? GetAttributes { get; set; }
+        public SourceSettings Source { get; }
+
+        public Env()
+        {
+            Src = Path.Combine(Root, "src");
+            Dest = Path.Combine(Root, "dest");
+            Data = Path.Combine(Root, "data");
+            Directory.CreateDirectory(Src);
+            Directory.CreateDirectory(Dest);
+            MarkerId = DestinationMarker.Create(Dest, "PC-A", "1.0.0").Id;
+            Source = new SourceSettings(Guid.NewGuid(), Src, "Docs", true, [], []);
+        }
+
+        public string MachineRoot => Path.Combine(Dest, "PC-A");
+        public string Mirror => Path.Combine(MachineRoot, "Docs");
+        public string DeletedRoot => Path.Combine(MachineRoot, "_deleted");
+        public string DeletedDocs => Path.Combine(DeletedRoot, "20261022", "Docs");
+        public string LogDir => Path.Combine(Data, "logs");
+
+        public string LogPath(string displayName, string kind)
+            => Path.Combine(LogDir, "robocopy", $"20261022-120000-{displayName}-{kind}.log");
+
+        public BackupSettings Settings(params SourceSettings[] sources)
+            => BackupSettings.Default with
+            {
+                Destination = new DestinationSettings(Dest, MarkerId),
+                Sources = sources.Length == 0 ? [Source] : sources,
+            };
+
+        public static RunOptions Options(bool dryRun = false, bool force = false, bool overrideGuard = false, string machine = "PC-A")
+            => new(dryRun, force, overrideGuard, machine, "1.0.0");
+
+        public BackupRunner Runner() => new(new AppPaths(Data), Fs, Robo, Log, Clock, CheckDestination, GetAttributes);
+
+        public Task<RunReport> Run(RunOptions? o = null, RunState? state = null, BackupSettings? settings = null, CancellationToken ct = default)
+            => Runner().RunAsync(settings ?? Settings(), state ?? RunState.Empty, o ?? Options(), Progress, ct);
+
+        public void Write(string path, string text)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllText(path, text);
+        }
+
+        /// <summary>元に a.txt (新) と new.txt、複製に a.txt (旧) と old.txt を置き、一覧と本番の結果を積む。</summary>
+        public void SeedHappy(int mirrorFilesCopied = 2)
+        {
+            Write(Path.Combine(Src, "a.txt"), "new-a");
+            Write(Path.Combine(Src, "new.txt"), "new");
+            Write(Path.Combine(Mirror, "a.txt"), "old-a");
+            Write(Path.Combine(Mirror, "old.txt"), "old");
+            Robo.Results.Enqueue((3, HappyListLog()));
+            Robo.Results.Enqueue((3, SummaryLog(mirrorFilesCopied, 8)));
+        }
+
+        public string[] HappyListLog()
+            => ListLog(Extra(Path.Combine(Mirror, "old.txt")), Newer(Path.Combine(Src, "a.txt")), NewFile(Path.Combine(Src, "new.txt")));
+
+        public bool IsListCall(IReadOnlyList<string> args) => args.Contains("/L");
+
+        public IReadOnlyList<string> Machines() => DestinationMarker.TryRead(Dest)!.Machines;
+    }
+
+    // ---- 偽ログ (RobocopyListParserTests の英語の形: タブ区切り、/FP の完全パス、区切り線の後ろに集計) ----
+
+    static string Extra(string full, long bytes = 3) => $"\t  *EXTRA File \t\t       {bytes}\t{full}";
+    static string Newer(string full, long bytes = 5) => $"\t    Newer     \t\t       {bytes}\t{full}";
+    static string NewFile(string full, long bytes = 3) => $"\t    New File  \t\t       {bytes}\t{full}";
+
+    static string[] SummaryRows(long filesCopied, long bytesCopied) =>
+    [
+        "",
+        "------------------------------------------------------------------------------",
+        "",
+        "               Total    Copied   Skipped  Mismatch    FAILED    Extras",
+        "    Dirs :         1         0         1         0         0         0",
+        $"   Files :         {filesCopied}         {filesCopied}         0         0         0         0",
+        $"   Bytes :         {bytesCopied}         {bytesCopied}         0         0         0         0",
+        "   Times :   0:00:00   0:00:00                       0:00:00   0:00:00",
+        "   Ended : Thursday, October 22, 2026 12:00:01 PM",
+        "",
+    ];
+
+    static string[] ListLog(params string[] rows) => ["", .. rows, .. SummaryRows(rows.Length, 11)];
+
+    static string[] SummaryLog(long filesCopied, long bytesCopied) => SummaryRows(filesCopied, bytesCopied);
+
+    static RunReport PreviousReport(Guid sourceId, long bytesCopied)
+        => new(RunOutcome.Success, NotRunReason.None, Start.AddDays(-1), Start.AddDays(-1),
+               [new SourceReport(sourceId, "Docs", SkipReason.None, 1, new RobocopySummary(1, 1, 0, 0, 0, bytesCopied, bytesCopied), 0, 0, null)],
+               100, false);
+
+    // ---- 実行せず ----------------------------------------------------------------------------
+
+    [Fact]
+    public async Task NoDestination_NotRun()
+    {
+        var env = new Env();
+        var r = await env.Run(settings: env.Settings() with { Destination = null });
+        Assert.Equal(RunOutcome.NotRun, r.Outcome);
+        Assert.Equal(NotRunReason.NoDestinationConfigured, r.NotRun);
+        Assert.Equal(2, r.ExitCode);
+        Assert.Empty(r.Sources);
+        Assert.Empty(env.Robo.Calls);
+    }
+
+    [Fact]
+    public async Task Throttled_NotRun_UnlessForce()
+    {
+        var env = new Env();
+        var state = RunState.Empty with { LastSuccess = Start.AddHours(-1) };
+
+        var throttled = await env.Run(state: state);
+        Assert.Equal(RunOutcome.NotRun, throttled.Outcome);
+        Assert.Equal(NotRunReason.Throttled, throttled.NotRun);
+        Assert.Empty(env.Robo.Calls);
+
+        env.SeedHappy();
+        var forced = await env.Run(Env.Options(force: true), state);
+        Assert.Equal(RunOutcome.Success, forced.Outcome);
+        Assert.Equal(NotRunReason.None, forced.NotRun);
+        Assert.Equal(2, env.Robo.Calls.Count);
+    }
+
+    [Fact]
+    public async Task DestinationUnreachable_NotRun_AndNothingWritten()
+    {
+        var env = new Env();
+        env.Write(Path.Combine(env.Mirror, "old.txt"), "old");
+        env.Fs[env.Dest] = DirectoryProbe.Unreachable;
+
+        var r = await env.Run(Env.Options(machine: "PC-B"));
+
+        Assert.Equal(RunOutcome.NotRun, r.Outcome);
+        Assert.Equal(NotRunReason.DestinationUnreachable, r.NotRun);
+        Assert.Equal(DestinationCheck.UnknownFreeBytes, r.DestinationFreeBytes);
+        Assert.Empty(env.Robo.Calls);
+        Assert.Equal(new[] { "PC-A" }, env.Machines());                      // PC-B を登録しない
+        Assert.False(Directory.Exists(env.DeletedRoot));
+        Assert.False(Directory.Exists(Path.Combine(env.Dest, "PC-B")));
+        Assert.Equal("old", File.ReadAllText(Path.Combine(env.Mirror, "old.txt")));
+    }
+
+    [Fact]
+    public async Task MarkerMismatch_NotRun()
+    {
+        var env = new Env();
+        var settings = env.Settings() with { Destination = new DestinationSettings(env.Dest, Guid.NewGuid()) };
+        var r = await env.Run(settings: settings);
+        Assert.Equal(RunOutcome.NotRun, r.Outcome);
+        Assert.Equal(NotRunReason.MarkerMismatch, r.NotRun);
+        Assert.Empty(env.Robo.Calls);
+    }
+
+    [Fact]
+    public async Task MarkerMissing_NotRun()
+    {
+        var env = new Env();
+        File.Delete(DestinationMarker.PathFor(env.Dest));
+        var r = await env.Run();
+        Assert.Equal(RunOutcome.NotRun, r.Outcome);
+        Assert.Equal(NotRunReason.MarkerMissing, r.NotRun);
+        Assert.Empty(env.Robo.Calls);
+    }
+
+    [Fact]
+    public async Task InsufficientSpace_NotRun()
+    {
+        var env = new Env();
+        var state = RunState.Empty with { LastReport = PreviousReport(env.Source.Id, long.MaxValue / 2) };
+        var r = await env.Run(state: state);
+        Assert.Equal(RunOutcome.NotRun, r.Outcome);
+        Assert.Equal(NotRunReason.InsufficientSpace, r.NotRun);
+        Assert.True(r.DestinationFreeBytes >= 0);
+        Assert.Empty(env.Robo.Calls);
+    }
+
+    [Fact]
+    public async Task FreeBytesUnknown_SkipsSpaceCheck()
+    {
+        var env = new Env();
+        var probe = new DestinationProbe(env.Fs);
+        env.CheckDestination = d => probe.Check(d) with { FreeBytes = DestinationCheck.UnknownFreeBytes };
+        env.SeedHappy();
+        var state = RunState.Empty with { LastReport = PreviousReport(env.Source.Id, long.MaxValue / 2) };
+
+        var r = await env.Run(state: state);
+
+        Assert.Equal(RunOutcome.Success, r.Outcome);
+        Assert.Equal(DestinationCheck.UnknownFreeBytes, r.DestinationFreeBytes);
+        Assert.Equal(2, env.Robo.Calls.Count);
+    }
+
+    // ---- 対象を飛ばす ----------------------------------------------------------------------------
+
+    [Theory]
+    [InlineData("inside")]   // 元が保存先の中
+    [InlineData("parent")]   // 保存先が元の中
+    [InlineData("relative")] // 完全修飾でない (判定できない) 元
+    public async Task NestedSource_SkippedWithReason_AndNoRobocopyCall(string kind)
+    {
+        var env = new Env();
+        var path = kind switch
+        {
+            "inside" => Path.Combine(env.Dest, "inner"),
+            "parent" => env.Root,
+            _ => @"relative\src",
+        };
+        if (kind == "inside") env.Write(Path.Combine(path, "f.txt"), "x");
+        var source = env.Source with { Path = path };
+
+        var r = await env.Run(settings: env.Settings(source));
+
+        var s = Assert.Single(r.Sources);
+        Assert.Equal(SkipReason.NestedWithDestination, s.Skip);
+        Assert.Equal(RunOutcome.SuccessWithWarnings, r.Outcome);
+        Assert.Empty(env.Robo.Calls);
+        Assert.Contains(env.Log.Entries, e => e.Module == "run" && e.Level == "Warn" && e.Message.Contains("Docs"));
+        Assert.StartsWith("Docs: 飛ばしました (", Assert.Single(env.Progress.Messages));
+    }
+
+    [Fact]
+    public async Task MirrorPathInvalidName_SkippedNested()
+    {
+        var env = new Env();
+        var source = env.Source with { DisplayName = "_deleted" };
+        var r = await env.Run(settings: env.Settings(source));
+        var s = Assert.Single(r.Sources);
+        Assert.Equal(SkipReason.NestedWithDestination, s.Skip);
+        Assert.Empty(env.Robo.Calls);
+        Assert.Contains(env.Log.Entries, e => e.Module == "run" && e.Level == "Error" && e.Message.Contains("_deleted"));
+    }
+
+    [Fact]
+    public async Task EmptySourceWithFilledMirror_Skipped_MirrorUntouched()
+    {
+        var env = new Env();
+        env.Write(Path.Combine(env.Mirror, "keep.txt"), "keep");
+
+        var r = await env.Run();
+
+        var s = Assert.Single(r.Sources);
+        Assert.Equal(SkipReason.SourceEmpty, s.Skip);
+        Assert.Equal(RunOutcome.SuccessWithWarnings, r.Outcome);
+        Assert.Empty(env.Robo.Calls);
+        Assert.Equal("keep", File.ReadAllText(Path.Combine(env.Mirror, "keep.txt")));
+        Assert.Contains(env.Log.Entries, e => e.Module == "run" && e.Message.Contains("Docs"));
+    }
+
+    [Theory]
+    [InlineData(DirectoryProbe.Missing, SkipReason.SourceMissing)]
+    [InlineData(DirectoryProbe.Unreachable, SkipReason.SourceUnreachable)]
+    public async Task SourceMissingOrUnreachable_Skipped(DirectoryProbe probe, SkipReason expected)
+    {
+        var env = new Env();
+        env.Fs[env.Src] = probe;
+        var r = await env.Run();
+        Assert.Equal(expected, Assert.Single(r.Sources).Skip);
+        Assert.Empty(env.Robo.Calls);
+    }
+
+    [Fact]
+    public async Task DisabledSource_NotReported()
+    {
+        var env = new Env();
+        env.SeedHappy();
+        var other = Path.Combine(env.Root, "other");
+        Directory.CreateDirectory(other);
+        var disabled = new SourceSettings(Guid.NewGuid(), other, "Other", false, [], []);
+
+        var r = await env.Run(settings: env.Settings(env.Source, disabled));
+
+        var s = Assert.Single(r.Sources);
+        Assert.Equal(env.Source.Id, s.SourceId);
+        Assert.Equal(2, env.Robo.Calls.Count);
+        Assert.DoesNotContain(env.Robo.Calls, c => c[0] == other);
+    }
+
+    // ---- 対象の失敗 (終了コード 16 など) ----------------------------------------------------------
+
+    [Fact]
+    public async Task ListLogMissing_SourceFailed_Code16()
+    {
+        var env = new Env();
+        env.Write(Path.Combine(env.Src, "a.txt"), "a");
+        env.Write(Path.Combine(env.Mirror, "old.txt"), "old");
+        env.Robo.Results.Enqueue((1, null));
+
+        var r = await env.Run();
+
+        var s = Assert.Single(r.Sources);
+        Assert.Equal(RobocopyExitCode.Fatal, s.RobocopyExitCode);
+        Assert.Equal(SkipReason.None, s.Skip);
+        Assert.Equal(RunOutcome.Failed, r.Outcome);
+        Assert.Equal(1, r.ExitCode);
+        Assert.Single(env.Robo.Calls);
+        Assert.Equal("old", File.ReadAllText(Path.Combine(env.Mirror, "old.txt")));
+        Assert.False(Directory.Exists(env.DeletedRoot));
+    }
+
+    [Fact]
+    public async Task StaleListLogFromEarlierRun_NotReadAsThisRunsLog()
+    {
+        var env = new Env();
+        env.SeedHappy();
+        env.Robo.Results.Clear();
+        env.Robo.Results.Enqueue((1, null));                                     // 今回は何も書かない
+        Directory.CreateDirectory(Path.Combine(env.LogDir, "robocopy"));
+        File.WriteAllLines(env.LogPath("Docs", "list"), env.HappyListLog(), System.Text.Encoding.Unicode); // 同名の古いログ
+
+        var r = await env.Run();
+
+        Assert.Equal(RobocopyExitCode.Fatal, Assert.Single(r.Sources).RobocopyExitCode);
+        Assert.Single(env.Robo.Calls);
+        Assert.Equal("old", File.ReadAllText(Path.Combine(env.Mirror, "old.txt")));
+    }
+
+    [Fact]
+    public async Task ListLogWithoutSummary_SourceFailed_Code16()
+    {
+        var env = new Env();
+        env.Write(Path.Combine(env.Src, "a.txt"), "a");
+        env.Write(Path.Combine(env.Mirror, "old.txt"), "old");
+        env.Robo.Results.Enqueue((1, ["", Extra(Path.Combine(env.Mirror, "old.txt"))]));
+
+        var r = await env.Run();
+
+        Assert.Equal(RobocopyExitCode.Fatal, Assert.Single(r.Sources).RobocopyExitCode);
+        Assert.Single(env.Robo.Calls);
+        Assert.Equal("old", File.ReadAllText(Path.Combine(env.Mirror, "old.txt")));
+    }
+
+    [Fact]
+    public async Task ListExitCodeAtLeast8_SourceFailed_WithThatCode()
+    {
+        var env = new Env();
+        env.Write(Path.Combine(env.Src, "a.txt"), "a");
+        env.Write(Path.Combine(env.Mirror, "old.txt"), "old");
+        env.Robo.Results.Enqueue((9, ListLog(Extra(Path.Combine(env.Mirror, "old.txt")))));
+
+        var r = await env.Run();
+
+        Assert.Equal(9, Assert.Single(r.Sources).RobocopyExitCode);
+        Assert.Equal(RunOutcome.Failed, r.Outcome);
+        Assert.Single(env.Robo.Calls);
+        Assert.Equal("old", File.ReadAllText(Path.Combine(env.Mirror, "old.txt")));
+    }
+
+    [Fact]
+    public async Task UnclassifiedRows_FailSource()
+    {
+        var env = new Env();
+        env.SeedHappy();
+        env.Robo.Results.Clear();
+        env.Robo.Results.Enqueue((1, ListLog(Extra(Path.Combine(env.Mirror, "old.txt")), NewFile(@"Z:\elsewhere\x.txt"))));
+
+        var r = await env.Run();
+
+        Assert.Equal(RobocopyExitCode.Fatal, Assert.Single(r.Sources).RobocopyExitCode);
+        Assert.Single(env.Robo.Calls);
+        Assert.Equal("old", File.ReadAllText(Path.Combine(env.Mirror, "old.txt")));
+        Assert.False(Directory.Exists(env.DeletedRoot));
+    }
+
+    [Fact]
+    public async Task ErrorRows_FailSource()
+    {
+        var env = new Env();
+        env.SeedHappy();
+        env.Robo.Results.Clear();
+        env.Robo.Results.Enqueue((1, ListLog(
+            "2026/10/22 12:00:00 ERROR 53 (0x00000035) Accessing Destination Directory " + env.Mirror + "\\",
+            NewFile(Path.Combine(env.Src, "a.txt")))));
+
+        var r = await env.Run();
+
+        Assert.Equal(RobocopyExitCode.Fatal, Assert.Single(r.Sources).RobocopyExitCode);
+        Assert.Single(env.Robo.Calls);
+        Assert.Equal("old", File.ReadAllText(Path.Combine(env.Mirror, "old.txt")));
+    }
+
+    [Fact]
+    public async Task DestinationLostAfterList_FailSource()
+    {
+        var env = new Env();
+        env.SeedHappy();
+        env.Robo.OnCall = args => { if (env.IsListCall(args)) env.Fs[env.Dest] = DirectoryProbe.Unreachable; };
+
+        var r = await env.Run();
+
+        Assert.Equal(RobocopyExitCode.Fatal, Assert.Single(r.Sources).RobocopyExitCode);
+        Assert.Single(env.Robo.Calls);
+        Assert.Equal("old", File.ReadAllText(Path.Combine(env.Mirror, "old.txt")));
+        Assert.False(Directory.Exists(env.DeletedRoot));
+    }
+
+    [Fact]
+    public async Task MirrorVanishedAfterList_FailSource()
+    {
+        var env = new Env();
+        env.SeedHappy();
+        env.Robo.OnCall = args => { if (env.IsListCall(args)) env.Fs[env.Mirror] = DirectoryProbe.Missing; };
+
+        var r = await env.Run();
+
+        Assert.Equal(RobocopyExitCode.Fatal, Assert.Single(r.Sources).RobocopyExitCode);
+        Assert.Single(env.Robo.Calls);
+        Assert.False(Directory.Exists(env.DeletedRoot));
+    }
+
+    [Fact]
+    public async Task MirrorUnreachable_FailSource_NotTreatedAsEmpty()
+    {
+        var env = new Env();
+        env.Write(Path.Combine(env.Src, "a.txt"), "a");
+        env.Fs[env.Mirror] = DirectoryProbe.Unreachable;
+
+        var r = await env.Run();
+
+        var s = Assert.Single(r.Sources);
+        Assert.Equal(RobocopyExitCode.Fatal, s.RobocopyExitCode);
+        Assert.Equal(SkipReason.None, s.Skip);
+        Assert.Empty(env.Robo.Calls);
+    }
+
+    [Fact]
+    public async Task MirrorNotListable_FailSource()
+    {
+        var env = new Env();
+        env.Write(Path.Combine(env.Src, "a.txt"), "a");
+        env.Write(env.Mirror, "a file where the mirror folder should be");
+        env.Fs[env.Mirror] = DirectoryProbe.Exists;  // 見えたが列挙できない
+
+        var r = await env.Run();
+
+        Assert.Equal(RobocopyExitCode.Fatal, Assert.Single(r.Sources).RobocopyExitCode);
+        Assert.Empty(env.Robo.Calls);
+    }
+
+    [Theory]
+    [InlineData("machine")]
+    [InlineData("deleted")]
+    [InlineData("day")]
+    [InlineData("mirror")]
+    public async Task ReparsePointInChain_FailSource(string which)
+    {
+        var env = new Env();
+        env.Write(Path.Combine(env.Src, "a.txt"), "a");
+        var outside = Path.Combine(env.Root, "outside");
+        env.Write(Path.Combine(outside, "20200101", "keep.txt"), "keep");
+        env.Write(Path.Combine(outside, "_deleted", "20200101", "keep.txt"), "keep");
+        env.Write(Path.Combine(outside, "keep.txt"), "keep");
+        var link = which switch
+        {
+            "machine" => env.MachineRoot,
+            "deleted" => env.DeletedRoot,
+            "day" => Path.Combine(env.DeletedRoot, "20261022"),
+            _ => env.Mirror,
+        };
+        Directory.CreateDirectory(Path.GetDirectoryName(link)!);
+        Junction.Create(link, outside);
+        try
+        {
+            var r = await env.Run();
+
+            Assert.Equal(RobocopyExitCode.Fatal, Assert.Single(r.Sources).RobocopyExitCode);
+            Assert.Equal(RunOutcome.Failed, r.Outcome);
+            Assert.Empty(env.Robo.Calls);
+            Assert.True(File.Exists(Path.Combine(outside, "keep.txt")));
+            Assert.True(File.Exists(Path.Combine(outside, "20200101", "keep.txt"))); // 整理もジャンクションをたどらない
+            Assert.True(File.Exists(Path.Combine(outside, "_deleted", "20200101", "keep.txt")));
+        }
+        finally
+        {
+            Junction.Remove(link);
+        }
+    }
+
+    [Fact]
+    public async Task ChainUnreadable_FailSource()
+    {
+        var env = new Env();
+        env.Write(Path.Combine(env.Src, "a.txt"), "a");
+        env.GetAttributes = p => string.Equals(p, env.MachineRoot, StringComparison.OrdinalIgnoreCase)
+            ? throw new UnauthorizedAccessException(p)
+            : File.GetAttributes(p);
+
+        var r = await env.Run();
+
+        Assert.Equal(RobocopyExitCode.Fatal, Assert.Single(r.Sources).RobocopyExitCode);
+        Assert.Empty(env.Robo.Calls);
+    }
+
+    [Fact]
+    public async Task StagingFailure_SkipsMirror_AndFailsSource()
+    {
+        var env = new Env();
+        env.Write(Path.Combine(env.Src, "a.txt"), "a");
+        env.Write(Path.Combine(env.Mirror, "old.txt"), "old");
+        // ghost.txt は複製側に無いので退避に失敗する
+        env.Robo.Results.Enqueue((1, ListLog(Extra(Path.Combine(env.Mirror, "ghost.txt")), Extra(Path.Combine(env.Mirror, "old.txt")))));
+
+        var r = await env.Run();
+
+        var s = Assert.Single(r.Sources);
+        Assert.Equal(RobocopyExitCode.Fatal, s.RobocopyExitCode);
+        Assert.Equal(1, s.StagingFailures);
+        Assert.Equal(1, s.StagedExtras);
+        Assert.Equal(RunOutcome.Failed, r.Outcome);
+        Assert.Single(env.Robo.Calls);                                         // 本番は実行しない
+        Assert.Equal("old", File.ReadAllText(Path.Combine(env.DeletedDocs, "old.txt")));
+    }
+
+    [Fact]
+    public async Task StopFailed_FailsSource_RunContinues()
+    {
+        var env = new Env();
+        env.Write(Path.Combine(env.Src, "a.txt"), "a");
+        var src2 = Path.Combine(env.Root, "src2");
+        env.Write(Path.Combine(src2, "p.txt"), "p");
+        var pics = new SourceSettings(Guid.NewGuid(), src2, "Pics", true, [], []);
+        var first = true;
+        env.Robo.OnCall = _ =>
+        {
+            if (!first) return;
+            first = false;
+            throw new RobocopyStopFailedException("止められませんでした", null);
+        };
+        env.Robo.Results.Enqueue((1, ListLog(NewFile(Path.Combine(src2, "p.txt")))));
+        env.Robo.Results.Enqueue((1, SummaryLog(1, 1)));
+
+        var r = await env.Run(settings: env.Settings(env.Source, pics));
+
+        Assert.Equal(2, r.Sources.Count);
+        Assert.Equal(RobocopyExitCode.Fatal, r.Sources[0].RobocopyExitCode);
+        Assert.Equal(1, r.Sources[1].RobocopyExitCode);
+        Assert.Equal(RunOutcome.Failed, r.Outcome);
+        Assert.Equal(3, env.Robo.Calls.Count);
+        Assert.Contains(env.Log.Entries, e => e.Module == "run" && e.Level == "Error" && e.Message.Contains("Docs"));
+    }
+
+    [Fact]
+    public async Task Cancelled_Propagates_AndMirrorNotRun()
+    {
+        var env = new Env();
+        env.SeedHappy();
+        env.Robo.OnCall = args => { if (env.IsListCall(args)) throw new OperationCanceledException(); };
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => env.Run());
+
+        Assert.Single(env.Robo.Calls);
+        Assert.Equal("old", File.ReadAllText(Path.Combine(env.Mirror, "old.txt")));
+        Assert.False(Directory.Exists(env.DeletedRoot));
+    }
+
+    [Fact]
+    public async Task AlreadyCancelled_Throws_BeforeAnything()
+    {
+        var env = new Env();
+        env.SeedHappy();
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => env.Run(ct: cts.Token));
+        Assert.Empty(env.Robo.Calls);
+    }
+
+    // ---- 歯止め ----------------------------------------------------------------------------
+
+    static (Env Env, BackupSettings Settings) GuardSetup()
+    {
+        var env = new Env();
+        env.Write(Path.Combine(env.Src, "keep.txt"), "k");
+        for (var i = 1; i <= 4; i++) env.Write(Path.Combine(env.Mirror, $"f{i}.txt"), $"v{i}");
+        env.Robo.Results.Enqueue((3, ListLog(
+            Extra(Path.Combine(env.Mirror, "f1.txt")), Extra(Path.Combine(env.Mirror, "f2.txt")), Extra(Path.Combine(env.Mirror, "f3.txt")),
+            NewFile(Path.Combine(env.Src, "keep.txt")))));
+        var settings = env.Settings() with { BigChangeGuard = new BigChangeGuardSettings(0.5, 1) };
+        return (env, settings);
+    }
+
+    [Fact]
+    public async Task GuardBlocked_Skipped_NoStaging_NoMirrorRun()
+    {
+        var (env, settings) = GuardSetup();
+
+        var r = await env.Run(settings: settings);
+
+        var s = Assert.Single(r.Sources);
+        Assert.Equal(SkipReason.GuardBlocked, s.Skip);
+        Assert.NotNull(s.Guard);
+        Assert.True(s.Guard!.Blocked);
+        Assert.Equal(3, s.Guard.StagedCount);
+        Assert.Equal(4, s.Guard.MirrorFiles);
+        Assert.Equal(RunOutcome.SuccessWithWarnings, r.Outcome);
+        Assert.Single(env.Robo.Calls);
+        Assert.False(Directory.Exists(env.DeletedRoot));
+        for (var i = 1; i <= 4; i++) Assert.True(File.Exists(Path.Combine(env.Mirror, $"f{i}.txt")));
+    }
+
+    [Fact]
+    public async Task GuardOverride_Proceeds()
+    {
+        var (env, settings) = GuardSetup();
+        env.Robo.Results.Enqueue((3, SummaryLog(1, 1)));
+
+        var r = await env.Run(Env.Options(overrideGuard: true), settings: settings);
+
+        var s = Assert.Single(r.Sources);
+        Assert.Equal(SkipReason.None, s.Skip);
+        Assert.False(s.Guard!.Blocked);
+        Assert.Equal(3, s.StagedExtras);
+        Assert.Equal(2, env.Robo.Calls.Count);
+        Assert.Equal("v1", File.ReadAllText(Path.Combine(env.DeletedDocs, "f1.txt")));
+        Assert.False(File.Exists(Path.Combine(env.Mirror, "f1.txt")));
+    }
+
+    // ---- 本番 ----------------------------------------------------------------------------
+
+    [Fact]
+    public async Task HappyPath_StagesThenMirrors_InThatOrder_AndReportsSummary()
+    {
+        var env = new Env();
+        env.SeedHappy(mirrorFilesCopied: 2);
+        bool? stagedWhenMirrorStarted = null;
+        env.Robo.OnCall = args =>
+        {
+            if (!env.IsListCall(args))
+                stagedWhenMirrorStarted = File.Exists(Path.Combine(env.DeletedDocs, "old.txt"))
+                                          && File.Exists(Path.Combine(env.DeletedDocs, "a.txt"));
+        };
+
+        var r = await env.Run();
+
+        var job = new RobocopyJob(env.Src, env.Mirror, [], [], env.LogPath("Docs", "list"));
+        Assert.Equal(2, env.Robo.Calls.Count);
+        Assert.Equal(RobocopyArgs.ForList(job), env.Robo.Calls[0]);
+        Assert.Equal(RobocopyArgs.ForMirror(job with { LogPath = env.LogPath("Docs", "mirror") }), env.Robo.Calls[1]);
+        Assert.True(stagedWhenMirrorStarted);                                   // 退避は本番の前に済んでいる
+        Assert.Equal("old", File.ReadAllText(Path.Combine(env.DeletedDocs, "old.txt")));
+        Assert.Equal("old-a", File.ReadAllText(Path.Combine(env.DeletedDocs, "a.txt")));
+        Assert.False(File.Exists(Path.Combine(env.Mirror, "old.txt")));
+
+        var s = Assert.Single(r.Sources);
+        Assert.Equal(SkipReason.None, s.Skip);
+        Assert.Equal(3, s.RobocopyExitCode);
+        Assert.Equal(2, s.Summary!.FilesCopied);
+        Assert.Equal(8, s.Summary.BytesCopied);
+        Assert.Equal(1, s.StagedExtras);
+        Assert.Equal(1, s.StagedOverwrites);
+        Assert.Equal(0, s.StagingFailures);
+        Assert.False(s.Guard!.Blocked);
+        Assert.Equal(RunOutcome.Success, r.Outcome);
+        Assert.Equal(NotRunReason.None, r.NotRun);
+        Assert.False(r.DryRun);
+        Assert.Equal(Start, r.StartedAt);
+        Assert.True(r.DestinationFreeBytes >= 0);
+        Assert.Equal(new[] { "Docs: 一覧を確認中", "Docs: 退避中 2 件", "Docs: 複製中" }, env.Progress.Messages);
+    }
+
+    [Fact]
+    public async Task FirstRun_NoMachineFolderYet_Mirrors()
+    {
+        var env = new Env();
+        env.Write(Path.Combine(env.Src, "new.txt"), "new");
+        env.Robo.Results.Enqueue((1, ListLog(NewFile(Path.Combine(env.Src, "new.txt")))));
+        env.Robo.Results.Enqueue((1, SummaryLog(1, 3)));
+
+        var r = await env.Run();
+
+        var s = Assert.Single(r.Sources);
+        Assert.Equal(1, s.RobocopyExitCode);
+        Assert.Equal(RunOutcome.Success, r.Outcome);
+        Assert.Equal(2, env.Robo.Calls.Count);
+    }
+
+    [Fact]
+    public async Task NewMachine_RegisteredInMarker()
+    {
+        var env = new Env();
+        env.Write(Path.Combine(env.Src, "new.txt"), "new");
+        env.Robo.Results.Enqueue((1, ListLog(NewFile(Path.Combine(env.Src, "new.txt")))));
+        env.Robo.Results.Enqueue((1, SummaryLog(1, 3)));
+
+        var r = await env.Run(Env.Options(machine: "PC-B"));
+
+        Assert.Equal(RunOutcome.Success, r.Outcome);
+        Assert.Equal(new[] { "PC-A", "PC-B" }, env.Machines());
+        Assert.Equal(Path.Combine(env.Dest, "PC-B", "Docs"), env.Robo.Calls[0][1]);
+    }
+
+    [Fact]
+    public async Task MachineRegistrationFails_LoggedAndRunContinues()
+    {
+        var env = new Env();
+        env.Write(Path.Combine(env.Src, "new.txt"), "new");
+        env.Robo.Results.Enqueue((1, ListLog(NewFile(Path.Combine(env.Src, "new.txt")))));
+        env.Robo.Results.Enqueue((1, SummaryLog(1, 3)));
+        var marker = DestinationMarker.PathFor(env.Dest);
+        File.SetAttributes(marker, FileAttributes.ReadOnly);
+        try
+        {
+            var r = await env.Run(Env.Options(machine: "PC-B"));
+
+            Assert.Equal(RunOutcome.Success, r.Outcome);
+            Assert.Equal(2, env.Robo.Calls.Count);
+            Assert.Equal(new[] { "PC-A" }, env.Machines());
+            Assert.Contains(env.Log.Entries, e => e.Module == "run" && e.Level == "Error" && e.Message.Contains("PC-B"));
+        }
+        finally
+        {
+            File.SetAttributes(marker, FileAttributes.Normal);
+        }
+    }
+
+    [Fact]
+    public async Task RealRun_PurgesOldDeletedFoldersAndLogs()
+    {
+        var env = new Env();
+        env.SeedHappy();
+        env.Write(Path.Combine(env.DeletedRoot, "20200101", "Docs", "x.txt"), "x");
+        env.Write(Path.Combine(env.LogDir, "app-20200101.log"), "x");
+        env.Write(Path.Combine(env.LogDir, "robocopy", "20200101-000000-Docs-list.log"), "x");
+
+        var r = await env.Run();
+
+        Assert.Equal(RunOutcome.Success, r.Outcome);
+        Assert.False(Directory.Exists(Path.Combine(env.DeletedRoot, "20200101")));
+        Assert.False(File.Exists(Path.Combine(env.LogDir, "app-20200101.log")));
+        Assert.False(File.Exists(Path.Combine(env.LogDir, "robocopy", "20200101-000000-Docs-list.log")));
+        Assert.True(File.Exists(Path.Combine(env.DeletedDocs, "old.txt")));
+        Assert.True(File.Exists(env.LogPath("Docs", "mirror")));
+    }
+
+    [Fact]
+    public async Task DryRun_CallsListOnly_WritesNothing_NotThrottled()
+    {
+        var env = new Env();
+        env.SeedHappy();
+        env.Write(Path.Combine(env.DeletedRoot, "20200101", "Docs", "x.txt"), "x");
+        env.Write(Path.Combine(env.LogDir, "app-20200101.log"), "x");
+        var state = RunState.Empty with { LastSuccess = Start.AddHours(-1) };   // 本番なら間引かれる
+
+        var r = await env.Run(Env.Options(dryRun: true, machine: "PC-A"), state);
+
+        Assert.True(r.DryRun);
+        Assert.Equal(RunOutcome.Success, r.Outcome);
+        Assert.Equal(NotRunReason.None, r.NotRun);
+        var call = Assert.Single(env.Robo.Calls);
+        Assert.Equal(RobocopyArgs.ForList(new RobocopyJob(env.Src, env.Mirror, [], [], env.LogPath("Docs", "list"))), call);
+        var s = Assert.Single(r.Sources);
+        Assert.Equal(0, s.RobocopyExitCode);
+        Assert.Equal(3, s.Summary!.FilesCopied);                               // 一覧の集計
+        Assert.Equal(1, s.StagedExtras);
+        Assert.Equal(1, s.StagedOverwrites);
+        Assert.False(s.Guard!.Blocked);
+        // 何も書かない: 複製はそのまま、退避なし、整理なし
+        Assert.Equal("old", File.ReadAllText(Path.Combine(env.Mirror, "old.txt")));
+        Assert.Equal("old-a", File.ReadAllText(Path.Combine(env.Mirror, "a.txt")));
+        Assert.False(Directory.Exists(Path.Combine(env.DeletedRoot, "20261022")));
+        Assert.True(Directory.Exists(Path.Combine(env.DeletedRoot, "20200101")));
+        Assert.True(File.Exists(Path.Combine(env.LogDir, "app-20200101.log")));
+        Assert.Equal(new[] { "Docs: 一覧を確認中" }, env.Progress.Messages);
+    }
+
+    [Fact]
+    public async Task DryRun_DoesNotRegisterMachine()
+    {
+        var env = new Env();
+        env.Write(Path.Combine(env.Src, "new.txt"), "new");
+        env.Robo.Results.Enqueue((1, ListLog(NewFile(Path.Combine(env.Src, "new.txt")))));
+
+        var r = await env.Run(Env.Options(dryRun: true, machine: "PC-B"));
+
+        Assert.Equal(RunOutcome.Success, r.Outcome);
+        Assert.Single(env.Robo.Calls);
+        Assert.Equal(new[] { "PC-A" }, env.Machines());
+        Assert.False(Directory.Exists(Path.Combine(env.Dest, "PC-B")));
+    }
+
+    [Fact]
+    public async Task TodayIsFixedAtStart_EvenIfClockCrossesMidnightDuringRun()
+    {
+        var env = new Env();
+        env.SeedHappy();
+        var calls = 0;
+        env.Clock = () => Start.AddDays(calls++);   // 呼ぶたびに 1 日進む
+
+        var r = await env.Run();
+
+        Assert.Equal(RunOutcome.Success, r.Outcome);
+        Assert.Equal(Start, r.StartedAt);
+        Assert.True(calls >= 2);                                               // 開始と終了で少なくとも 2 回は読んでいる
+        Assert.Equal(new[] { "20261022" }, Directory.GetDirectories(env.DeletedRoot).Select(Path.GetFileName));
+        Assert.Equal("old", File.ReadAllText(Path.Combine(env.DeletedDocs, "old.txt")));
+        Assert.Contains("/UNILOG:" + env.LogPath("Docs", "list"), env.Robo.Calls[0]);
+        Assert.Contains("/UNILOG:" + env.LogPath("Docs", "mirror"), env.Robo.Calls[1]);
+        Assert.Equal(StartDay, DateOnly.FromDateTime(Start.LocalDateTime));
+    }
+}

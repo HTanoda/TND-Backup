@@ -1,0 +1,223 @@
+using TNDBackup.Core.Destination;
+using TNDBackup.Core.Logging;
+using TNDBackup.Core.Robocopy;
+using TNDBackup.Core.Settings;
+using TNDBackup.Core.Sources;
+using TNDBackup.Core.State;
+
+namespace TNDBackup.Core.Run;
+
+/// <summary>
+/// 1 回の実行の司令塔 (設計書 6.3 / 6.4)。保存先に触ってよいかをここで決める。
+/// state.json は読み書きしない (受け取った RunState を判定に使い、RunReport を返すだけ。記録は呼び出し側)。
+/// <para>
+/// 前提確認: 保存先の設定 → 間引き (dry run は間引かない) → 保存先の到達と目印 → PC 名の登録 (dry run はしない) → 空き容量。
+/// 対象ごとの判定と複製は SourcePipeline。最後に (本番のみ) 古い退避フォルダーとログを整理する。
+/// </para>
+/// <para>
+/// 取り消し (OperationCanceledException) はそのまま投げる (報告は返さない)。
+/// </para>
+/// </summary>
+public sealed class BackupRunner
+{
+    internal const string Module = "run";
+
+    readonly AppPaths _paths;
+    readonly IFileSystemProbe _fs;
+    readonly IRobocopyRunner _robocopy;
+    readonly ILogger _log;
+    readonly Func<DateTimeOffset> _clock;
+    readonly Func<DestinationSettings, DestinationCheck> _checkDestination;
+    readonly Func<string, FileAttributes> _getAttributes;
+
+    public BackupRunner(AppPaths paths, IFileSystemProbe fs, IRobocopyRunner robocopy, ILogger log, Func<DateTimeOffset> clock)
+        : this(paths, fs, robocopy, log, clock, null, null)
+    {
+    }
+
+    /// <summary>
+    /// テスト用の差し込み口: 保存先の確認 (既定は DestinationProbe.Check。空き容量を不明にするなど) と、
+    /// 鎖の確認に使う属性の読み取り (既定は File.GetAttributes。「見に行けなかった」を注入する) を差し替える。
+    /// </summary>
+    internal BackupRunner(AppPaths paths, IFileSystemProbe fs, IRobocopyRunner robocopy, ILogger log, Func<DateTimeOffset> clock,
+                          Func<DestinationSettings, DestinationCheck>? checkDestination, Func<string, FileAttributes>? getAttributes)
+    {
+        _paths = paths;
+        _fs = fs;
+        _robocopy = robocopy;
+        _log = log;
+        _clock = clock;
+        _checkDestination = checkDestination ?? new DestinationProbe(fs).Check;
+        _getAttributes = getAttributes ?? File.GetAttributes;
+    }
+
+    /// <exception cref="OperationCanceledException">取り消された。</exception>
+    /// <exception cref="ArgumentException">o.MachineName が保存先のフォルダー名として使えない (保存先に触る前に投げる)。</exception>
+    public async Task<RunReport> RunAsync(BackupSettings settings, RunState state, RunOptions o, IProgress<string>? progress, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+
+        // 開始時刻を 1 回だけ読み、退避フォルダーの日付とログ名もここから決める (日付をまたいでも割れない)。
+        var startedAt = _clock();
+        var today = DateOnly.FromDateTime(startedAt.LocalDateTime);
+        var mode = o.DryRun ? "お試し実行" : "実行";
+        _log.Info(Module, $"{mode}を開始します (バージョン {o.AppVersion})。");
+
+        var dest = settings.Destination;
+        if (dest is null)
+            return NotRun(NotRunReason.NoDestinationConfigured, "保存先が設定されていません", startedAt, DestinationCheck.UnknownFreeBytes, o);
+
+        if (!o.DryRun && Throttle.ShouldSkip(state, startedAt, settings.Schedule.MinHoursBetweenRuns, o.Force))
+            return NotRun(NotRunReason.Throttled, "前回の成功から間もないため実行しません", startedAt, DestinationCheck.UnknownFreeBytes, o);
+
+        var layout = new DestinationLayout(dest.Path, o.MachineName);
+
+        var check = _checkDestination(dest);
+        switch (check.Status)
+        {
+            case DestinationStatus.Unreachable:
+                return NotRun(NotRunReason.DestinationUnreachable, "保存先が見つかりません", startedAt, check.FreeBytes, o);
+            case DestinationStatus.MarkerMissing:
+                return NotRun(NotRunReason.MarkerMissing, "保存先に目印がありません", startedAt, check.FreeBytes, o);
+            case DestinationStatus.MarkerMismatch:
+                return NotRun(NotRunReason.MarkerMismatch, "保存先が違います (目印が一致しません)", startedAt, check.FreeBytes, o);
+        }
+
+        if (!o.DryRun)
+            RegisterMachine(check, dest, o.MachineName);
+
+        var estimate = EstimateBytes(state);
+        if (check.FreeBytes >= 0 && estimate > 0 && check.FreeBytes < estimate)
+        {
+            return NotRun(NotRunReason.InsufficientSpace,
+                $"保存先の空き容量が足りません (必要 {estimate} バイト、空き {check.FreeBytes} バイト)", startedAt, check.FreeBytes, o);
+        }
+
+        var pipeline = new SourcePipeline(_paths, _fs, _robocopy, _log, _checkDestination, _getAttributes,
+                                          dest, layout, today, startedAt, settings.BigChangeGuard, o, progress);
+        var reports = new List<SourceReport>();
+        foreach (var source in settings.Sources.Where(s => s.Enabled))
+        {
+            ct.ThrowIfCancellationRequested();
+            reports.Add(await RunSourceAsync(pipeline, source, ct).ConfigureAwait(false));
+        }
+
+        if (!o.DryRun)
+            Purge(dest, layout, today, settings);
+
+        var report = new RunReport(RunReport.Classify(reports), NotRunReason.None, startedAt, _clock(), reports, check.FreeBytes, o.DryRun);
+        _log.Info(Module, $"{mode}を終えました: {report.Outcome} (対象 {reports.Count} 件)");
+        return report;
+    }
+
+    /// <summary>
+    /// 1 対象を処理する。想定外の例外 (取り消しを除く) はその対象の失敗 (16) にして次の対象へ進む。
+    /// SourcePipeline は保存先に書く前に必ず確認を済ませるので、ここで捕まえても書きかけの状態で続けることはない。
+    /// </summary>
+    async Task<SourceReport> RunSourceAsync(SourcePipeline pipeline, SourceSettings source, CancellationToken ct)
+    {
+        try
+        {
+            return await pipeline.RunAsync(source, ct).ConfigureAwait(false);
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            _log.Error(Module, $"{source.DisplayName}: 想定外の誤りで失敗しました。", e);
+            return new SourceReport(source.Id, source.DisplayName, SkipReason.None, RobocopyExitCode.Fatal, null, 0, 0, null);
+        }
+    }
+
+    RunReport NotRun(NotRunReason reason, string message, DateTimeOffset startedAt, long freeBytes, RunOptions o)
+    {
+        if (reason == NotRunReason.Throttled)
+            _log.Info(Module, $"実行しませんでした: {message}");
+        else
+            _log.Warn(Module, $"実行しませんでした: {message}");
+        return new RunReport(RunOutcome.NotRun, reason, startedAt, _clock(), [], freeBytes, o.DryRun);
+    }
+
+    /// <summary>
+    /// 目印の Machines に PC 名が無ければ加える。失敗してもログに残して続ける
+    /// (対象ごとに保存先と目印を確かめ直してから書くので、ここで止めなくても安全側に倒れる)。
+    /// </summary>
+    void RegisterMachine(DestinationCheck check, DestinationSettings dest, string machineName)
+    {
+        var machines = check.Marker?.Machines ?? [];
+        if (machines.Contains(machineName, StringComparer.OrdinalIgnoreCase))
+            return;
+        try
+        {
+            DestinationMarker.AddMachine(dest.Path, machineName);
+            _log.Info(Module, $"保存先の目印に PC 名 {machineName} を登録しました。");
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            _log.Error(Module, $"保存先の目印に PC 名 {machineName} を登録できませんでした。", e);
+        }
+    }
+
+    /// <summary>前回の報告の BytesCopied の合計 (前回の記録が無ければ 0 = 判定しない)。負の値は数えず、溢れたら上限で止める。</summary>
+    static long EstimateBytes(RunState state)
+    {
+        long total = 0;
+        foreach (var s in state.LastReport?.Sources ?? [])
+        {
+            var b = s.Summary?.BytesCopied ?? 0;
+            if (b <= 0) continue;
+            total = total > long.MaxValue - b ? long.MaxValue : total + b;
+        }
+        return total;
+    }
+
+    /// <summary>
+    /// 古い退避フォルダーとログの整理 (本番のみ)。退避フォルダーは、保存先と目印をもう一度確かめ、PC 名フォルダーと
+    /// _deleted が再解析ポイントでないときだけ整理する (_deleted の外の日付フォルダーを消さないため)。
+    /// 失敗はログに残し、実行の結果は変えない。
+    /// </summary>
+    void Purge(DestinationSettings dest, DestinationLayout layout, DateOnly today, BackupSettings settings)
+    {
+        var retention = new Retention(_log);
+        try
+        {
+            if (CanPurgeDeleted(dest, layout))
+                retention.PurgeDeleted(layout.DeletedRoot, today, settings.RetentionDays);
+        }
+        catch (Exception e) when (e is ArgumentException or IOException or UnauthorizedAccessException)
+        {
+            _log.Error(Module, "古い退避フォルダーの整理に失敗しました。", e);
+        }
+
+        try
+        {
+            retention.PurgeLogs(_paths.LogDir, today, settings.LogRetentionDays);
+        }
+        catch (Exception e) when (e is ArgumentException or IOException or UnauthorizedAccessException)
+        {
+            _log.Error(Module, "古いログの整理に失敗しました。", e);
+        }
+    }
+
+    bool CanPurgeDeleted(DestinationSettings dest, DestinationLayout layout)
+    {
+        if (_checkDestination(dest).Status != DestinationStatus.Ok)
+        {
+            _log.Warn(Module, "保存先を確かめ直せなかったため、古い退避フォルダーの整理をしません。");
+            return false;
+        }
+        foreach (var path in new[] { layout.MachineRoot, layout.DeletedRoot })
+        {
+            switch (SourcePipeline.ProbeChainEntry(path, _getAttributes))
+            {
+                case ChainEntry.Absent:
+                    return false; // 整理するものが無い
+                case ChainEntry.ReparsePoint:
+                    _log.Warn(Module, $"再解析ポイントのため、古い退避フォルダーの整理をしません: {path}");
+                    return false;
+                case ChainEntry.Unreadable:
+                    _log.Warn(Module, $"確かめられなかったため、古い退避フォルダーの整理をしません: {path}");
+                    return false;
+            }
+        }
+        return true;
+    }
+}

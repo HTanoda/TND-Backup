@@ -14,9 +14,16 @@ public sealed class FakeRobocopyRunner : IRobocopyRunner
 
     public List<IReadOnlyList<string>> Calls { get; } = new();
 
+    /// <summary>
+    /// 呼ばれた瞬間 (Calls に控えた直後、結果を取り出す前) に呼ぶフック。その時点の状態を控えたり、
+    /// 例外を投げて robocopy の失敗・取り消しを再現したりする。主張はフックの外で行うこと。
+    /// </summary>
+    public Action<IReadOnlyList<string>>? OnCall { get; set; }
+
     public Task<int> RunAsync(IReadOnlyList<string> args, CancellationToken ct)
     {
         Calls.Add(args.ToArray());
+        OnCall?.Invoke(args);
         if (Results.Count == 0)
             throw new InvalidOperationException("FakeRobocopyRunner: 積まれた結果がありません。");
 
