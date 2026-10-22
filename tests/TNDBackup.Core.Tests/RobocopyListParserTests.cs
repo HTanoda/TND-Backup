@@ -211,7 +211,143 @@ public class RobocopyListParserTests
         };
         var m = new FakeMirror();
         var cs = RobocopyListParser.Parse(lines, Src, Mir, m.Get);
-        Assert.Equal((0, 0, 0, 0L, 0), (cs.Extras.Count, cs.Overwrites.Count, cs.NewFiles, cs.NewBytes, cs.Unclassified));
+        Assert.Equal((0, 0, 0, 0L, 0, 0), (cs.Extras.Count, cs.Overwrites.Count, cs.NewFiles, cs.NewBytes, cs.Unclassified, cs.Errors));
         Assert.Empty(m.Probed);
+    }
+
+    // 末尾が空白のファイル名。パス欄を Trim すると複製側の照会がずれて「新規」になり、旧版が退避されない。
+    // 半角空白は Win32 の正規化でも削られるので、照会は \\?\ 付きで行う必要がある (作成も \\?\ で行う)。
+    [Theory]
+    [InlineData("report.txt\u3000")]
+    [InlineData("report.txt ")]
+    public void Parse_TrailingWhitespaceFileName_IsOverwrite(string name)
+    {
+        var root = TestDir.New();
+        var src = Path.Combine(root, "src");
+        var mir = Path.Combine(root, "mir");
+        Directory.CreateDirectory(src);
+        Directory.CreateDirectory(mir);
+        File.WriteAllText(@"\\?\" + Path.Combine(src, name), "new");
+        File.WriteAllText(@"\\?\" + Path.Combine(mir, name), "old");
+
+        var lines = new[] { $"\t        新しい\t\t       3\t{Path.Combine(src, name)}" };
+        var cs = RobocopyListParser.Parse(lines, src, mir);
+
+        var o = Assert.Single(cs.Overwrites);
+        Assert.Equal(name, o.RelativePath);
+        Assert.Equal(Path.Combine(src, name), o.FullPath);
+        Assert.Equal(0, cs.NewFiles);
+    }
+
+    [Fact]
+    public void ToExtendedPath_PrefixesFullyQualifiedOnly()
+    {
+        Assert.Equal(@"\\?\C:\a\b ", RobocopyListParser.ToExtendedPath(@"C:\a\b "));
+        Assert.Equal(@"\\?\UNC\nas\s\a", RobocopyListParser.ToExtendedPath(@"\\nas\s\a"));
+        Assert.Equal(@"\\?\C:\a", RobocopyListParser.ToExtendedPath(@"\\?\C:\a"));
+        Assert.Equal(@"C:\a\..\b", RobocopyListParser.ToExtendedPath(@"C:\a\..\b"));
+        Assert.Equal(@"a\b", RobocopyListParser.ToExtendedPath(@"a\b"));
+    }
+
+    // 実機 (コードページ 932) で、存在しないドライブを複製先にした一覧そのもの。{S} は元のルート。
+    static readonly string[] JapaneseErrorLog =
+    {
+        "",
+        "2026/10/23 06:24:55 エラー 3 (0x00000003) コピー先のファイル システムの種類を取得しています Q:\\b\\PC-A\\Docs\\",
+        "指定されたパスが見つかりません。",
+        "",
+        "",
+        "\t  新しいファイル\t\t       3\t{S}\\a.txt",
+        "",
+        "------------------------------------------------------------------------------",
+        "",
+        "                  合計     コピー済み      スキップ       不一致        失敗    Extras",
+        "   ディレクトリ:         1         1         0         0         0         0",
+        "     ファイル:         1         1         0         0         0         0",
+        "      バイト:         3         3         0         0         0         0",
+        "       時刻:   0:00:00   0:00:00                       0:00:00   0:00:00",
+        "   終了: 2026年10月23日 6:24:55",
+        "",
+    };
+
+    // 同じ条件をコードページ 437 で出した一覧そのもの。
+    static readonly string[] EnglishErrorLog =
+    {
+        "",
+        "2026/10/23 06:21:31 ERROR 3 (0x00000003) Getting File System Type of Destination Q:\\b\\PC-A\\Docs\\",
+        "The system cannot find the path specified.",
+        "",
+        "",
+        "\t    New File  \t\t       3\t{S}\\a.txt",
+        "",
+        "------------------------------------------------------------------------------",
+        "",
+        "               Total    Copied   Skipped  Mismatch    FAILED    Extras",
+        "    Dirs :         1         1         0         0         0         0",
+        "   Files :         1         1         0         0         0         0",
+        "   Bytes :         3         3         0         0         0         0",
+        "   Times :   0:00:00   0:00:00                       0:00:00   0:00:00",
+        "   Ended : 2026年10月23日 6:21:31",
+        "",
+    };
+
+    [Theory]
+    [InlineData("ja")]
+    [InlineData("en")]
+    public void Parse_ErrorLine_IsCounted(string lang)
+    {
+        var log = (lang == "ja" ? JapaneseErrorLog : EnglishErrorLog).Select(l => l.Replace("{S}", @"C:\u\src")).ToArray();
+        var cs = RobocopyListParser.Parse(log, Src, @"Q:\b\PC-A\Docs", new FakeMirror().Get);
+        Assert.Equal(1, cs.Errors);
+        Assert.Equal(1, cs.NewFiles); // 複製先を見に行けないと全件が新規に見える。だから Errors で失敗させる
+        Assert.Equal(0, cs.Unclassified);
+    }
+
+    // 実機 (437) で、届かない UNC を複製先にしたときの再試行の形。エラー行ごとに数える。
+    [Fact]
+    public void Parse_RetriedErrorLines_AreEachCounted()
+    {
+        var lines = new[]
+        {
+            "",
+            "2026/10/23 06:21:32 ERROR 53 (0x00000035) Getting File System Type of Destination \\\\tnd-no-such-host-x\\share\\PC-A\\Docs\\",
+            "The network path was not found.",
+            "",
+            "",
+            "2026/10/23 06:21:32 ERROR 53 (0x00000035) Accessing Destination Directory \\\\tnd-no-such-host-x\\share\\PC-A\\Docs\\",
+            "The network path was not found.",
+            "",
+            "Waiting 30 seconds... Retrying...",
+        };
+        Assert.Equal(2, RobocopyListParser.Parse(lines, Src, Mir, new FakeMirror().Get).Errors);
+    }
+
+    [Fact]
+    public void Parse_FileLineWithUnreadableSize_IsUnclassified()
+    {
+        var lines = new[]
+        {
+            "\tNewer\t\t?\tC:\\u\\src\\a.txt",
+            "\t    Newer     \t\t       4\tC:\\u\\src\\b.txt",
+        };
+        var m = new FakeMirror(@"E:\b\PC-A\Docs\b.txt");
+        var cs = RobocopyListParser.Parse(lines, Src, Mir, m.Get);
+        Assert.Equal(1, cs.Unclassified);
+        Assert.Equal("b.txt", Assert.Single(cs.Overwrites).RelativePath);
+    }
+
+    [Fact]
+    public void Parse_MirrorSameNameIsDirectory_IsUnclassified()
+    {
+        var root = TestDir.New();
+        var src = Path.Combine(root, "src");
+        var mir = Path.Combine(root, "mir");
+        Directory.CreateDirectory(src);
+        Directory.CreateDirectory(Path.Combine(mir, "x.txt")); // 複製側は同名のフォルダー
+
+        var cs = RobocopyListParser.Parse(new[] { $"\t        新しい\t\t       3\t{Path.Combine(src, "x.txt")}" }, src, mir);
+        Assert.Equal(1, cs.Unclassified);
+        Assert.Empty(cs.Overwrites);
+        Assert.Equal(0, cs.NewFiles);
     }
 }

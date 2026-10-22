@@ -26,7 +26,11 @@ public sealed record ChangeItem(string FullPath, string RelativePath, long Bytes
 /// <param name="NewFiles">新しく複製されるファイルの数 (旧版は無いので退避しない)。</param>
 /// <param name="NewBytes">新しく複製されるファイルの合計の大きさ。</param>
 /// <param name="Unclassified">
-/// 元・複製のどちらのルート配下でもないファイル行の数。0 より大きければ一覧を読み違えているので、
-/// その対象は失敗として扱う (黙って 0 件にしない)。
+/// 分類できなかったファイル行の数 (元・複製のどちらのルート配下でもない、大きさが読めない、複製側の同名がフォルダー)。
+/// 0 より大きければ一覧を読み違えているので、その対象は失敗として扱う (黙って 0 件にしない)。
 /// </param>
-public sealed record ChangeSet(IReadOnlyList<ChangeItem> Extras, IReadOnlyList<ChangeItem> Overwrites, int NewFiles, long NewBytes, int Unclassified = 0);
+/// <param name="Errors">
+/// robocopy のエラー行 ("(0x" + 16 進 8 桁 + ")" を含む行) の数。複製先を見に行けなかった一覧は全件が新規に見えるので、
+/// 0 より大きければその対象は失敗として扱う。
+/// </param>
+public sealed record ChangeSet(IReadOnlyList<ChangeItem> Extras, IReadOnlyList<ChangeItem> Overwrites, int NewFiles, long NewBytes, int Unclassified = 0, int Errors = 0);
