@@ -18,7 +18,10 @@ public sealed class AppPaths
     public string SettingsPath => Path.Combine(DataRoot, "settings.json");
     public string StatePath => Path.Combine(DataRoot, "state.json");
     public string LogDir => Path.Combine(DataRoot, "logs");
-    public string RobocopyLogDir => Path.Combine(LogDir, "robocopy");
+    public string RobocopyLogDir => Path.Combine(LogDir, RobocopyLogDirName);
+
+    /// <summary>ログフォルダー内の robocopy ログの置き場の名前 (Retention.PurgeLogs も同じ名前を見る)。</summary>
+    internal const string RobocopyLogDirName = "robocopy";
 
     /// <summary>日次ログのファイル名 (app-yyyyMMdd.log)。和暦などの現在のカルチャに左右されない。</summary>
     public static string LogFileName(DateTime localNow)

@@ -1,0 +1,193 @@
+using System.Globalization;
+using TNDBackup.Core.Logging;
+
+namespace TNDBackup.Core.Run;
+
+/// <summary>
+/// 古い退避フォルダーとログの整理。日付は更新時刻ではなく名前の yyyyMMdd (InvariantCulture) で判定し、
+/// today との日数差が保持日数を超えたものだけを消す (ちょうど保持日数のものは残す)。
+/// 全ファイル操作は \\?\ 付きのパスで行う (退避先には 260 文字を超えるパスや末尾が空白の名前がある)。
+/// 消せなかったものはログに書いて飛ばす。戻り値は、消えたことを確かめたパスだけ。
+/// </summary>
+public sealed class Retention(ILogger log)
+{
+    const string Module = "Retention";
+
+    /// <summary>deletedRoot 直下の、名前がちょうど 8 桁の yyyyMMdd であるフォルダーのうち古いものを中身ごと消す。</summary>
+    public IReadOnlyList<string> PurgeDeleted(string deletedRoot, DateOnly today, int retentionDays)
+    {
+        var removed = new List<string>();
+        foreach (var name in ListNames(deletedRoot, directories: true))
+        {
+            if (!TryParseDay(name, out var day) || !IsExpired(day, today, retentionDays))
+                continue;
+            var path = Path.Combine(deletedRoot, name);
+            if (TryDeleteDirectory(path))
+                removed.Add(path);
+        }
+        if (removed.Count > 0)
+            log.Info(Module, $"古い退避フォルダーを削除しました: {removed.Count} 件");
+        return removed;
+    }
+
+    /// <summary>
+    /// logDir 直下の app-yyyyMMdd.log と、logDir\robocopy 直下の yyyyMMdd-*.log のうち古いものを消す。
+    /// </summary>
+    public IReadOnlyList<string> PurgeLogs(string logDir, DateOnly today, int logRetentionDays)
+    {
+        var removed = new List<string>();
+        PurgeFiles(logDir, TryParseAppLogDay, today, logRetentionDays, removed);
+        PurgeFiles(Path.Combine(logDir, AppPaths.RobocopyLogDirName), TryParseRobocopyLogDay, today, logRetentionDays, removed);
+        if (removed.Count > 0)
+            log.Info(Module, $"古いログを削除しました: {removed.Count} 件");
+        return removed;
+    }
+
+    delegate bool DayParser(string fileName, out DateOnly day);
+
+    void PurgeFiles(string dir, DayParser parse, DateOnly today, int retentionDays, List<string> removed)
+    {
+        foreach (var name in ListNames(dir, directories: false))
+        {
+            if (!parse(name, out var day) || !IsExpired(day, today, retentionDays))
+                continue;
+            var path = Path.Combine(dir, name);
+            if (TryDeleteFile(path))
+                removed.Add(path);
+        }
+    }
+
+    static bool IsExpired(DateOnly day, DateOnly today, int retentionDays)
+        => today.DayNumber - day.DayNumber > retentionDays;
+
+    /// <summary>ちょうど 8 文字の ASCII 数字で、yyyyMMdd として実在する日付 (20260230 は不可)。</summary>
+    static bool TryParseDay(string s, out DateOnly day)
+    {
+        day = default;
+        if (s.Length != 8)
+            return false;
+        foreach (var c in s)
+        {
+            if (!char.IsAsciiDigit(c))
+                return false;
+        }
+        return DateOnly.TryParseExact(s, "yyyyMMdd", CultureInfo.InvariantCulture, DateTimeStyles.None, out day);
+    }
+
+    /// <summary>app-yyyyMMdd.log (AppPaths.LogFileName の形)。</summary>
+    static bool TryParseAppLogDay(string name, out DateOnly day)
+    {
+        day = default;
+        const string prefix = "app-", suffix = ".log";
+        return name.Length == prefix.Length + 8 + suffix.Length
+               && name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
+               && name.EndsWith(suffix, StringComparison.OrdinalIgnoreCase)
+               && TryParseDay(name.Substring(prefix.Length, 8), out day);
+    }
+
+    /// <summary>yyyyMMdd-*.log。</summary>
+    static bool TryParseRobocopyLogDay(string name, out DateOnly day)
+    {
+        day = default;
+        const string suffix = ".log";
+        return name.Length >= 8 + 1 + suffix.Length
+               && name[8] == '-'
+               && name.EndsWith(suffix, StringComparison.OrdinalIgnoreCase)
+               && TryParseDay(name[..8], out day);
+    }
+
+    /// <summary>
+    /// dir 直下のフォルダー名 (またはファイル名) を名前順で返す。dir が無ければ空。
+    /// 見に行けなかったときも空を返すが、「無い」とは扱わずログに残す。
+    /// </summary>
+    List<string> ListNames(string dir, bool directories)
+    {
+        try
+        {
+            var info = new DirectoryInfo(LongPath.Extend(dir));
+            var names = directories
+                ? info.EnumerateDirectories().Select(d => d.Name).ToList()
+                : info.EnumerateFiles().Select(f => f.Name).ToList();
+            names.Sort(StringComparer.Ordinal);
+            return names;
+        }
+        catch (DirectoryNotFoundException)
+        {
+            return [];
+        }
+        catch (Exception e)
+        {
+            log.Warn(Module, $"一覧を取得できませんでした: {dir} ({e.Message})");
+            return [];
+        }
+    }
+
+    bool TryDeleteDirectory(string path)
+    {
+        var ext = LongPath.Extend(path);
+        try
+        {
+            try
+            {
+                Directory.Delete(ext, recursive: true);
+            }
+            catch (Exception e) when (e is UnauthorizedAccessException or IOException)
+            {
+                // 読み取り専用の属性が付いたファイルは消せない (退避した旧版は元の属性のまま)。外してからもう 1 回だけ。
+                ClearReadOnly(ext);
+                Directory.Delete(ext, recursive: true);
+            }
+        }
+        catch (Exception e)
+        {
+            log.Error(Module, $"古い退避フォルダーを削除できませんでした: {path}", e);
+            return false;
+        }
+        return ConfirmGone(ext, path);
+    }
+
+    bool TryDeleteFile(string path)
+    {
+        var ext = LongPath.Extend(path);
+        try
+        {
+            File.Delete(ext);
+        }
+        catch (Exception e)
+        {
+            log.Error(Module, $"古いログを削除できませんでした: {path}", e);
+            return false;
+        }
+        return ConfirmGone(ext, path);
+    }
+
+    static void ClearReadOnly(string extendedDir)
+    {
+        var root = new DirectoryInfo(extendedDir);
+        foreach (var entry in root.EnumerateFileSystemInfos("*", SearchOption.AllDirectories).Prepend(root))
+        {
+            if ((entry.Attributes & FileAttributes.ReadOnly) != 0)
+                entry.Attributes &= ~FileAttributes.ReadOnly;
+        }
+    }
+
+    /// <summary>削除が返っても消えたとは限らない (削除保留など)。OS が「無い」と答えたときだけ true。</summary>
+    bool ConfirmGone(string extendedPath, string path)
+    {
+        try
+        {
+            File.GetAttributes(extendedPath);
+            log.Warn(Module, $"削除を要求しましたが残っています: {path}");
+            return false;
+        }
+        catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return true;
+        }
+        catch (Exception e)
+        {
+            log.Warn(Module, $"削除を要求しましたが、消えたことを確認できません: {path} ({e.Message})");
+            return false;
+        }
+    }
+}

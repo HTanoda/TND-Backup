@@ -161,15 +161,9 @@ public static class RobocopyListParser
     /// <summary>
     /// 完全修飾のパスに \\?\ (UNC は \\?\UNC\) を前置する。前置済みと、完全修飾でないパスはそのまま返す。
     /// \\?\ は正規化しないので、ルートは呼び出し前に NormalizeRoot で正規化しておくこと。
+    /// 規則は退避 (Staging) と同じものを使う (LongPath.Extend)。
     /// </summary>
-    internal static string ToExtendedPath(string path)
-    {
-        if (path.StartsWith(@"\\?\", StringComparison.Ordinal) || path.StartsWith(@"\\.\", StringComparison.Ordinal))
-            return path;
-        if (!Path.IsPathFullyQualified(path))
-            return path;
-        return path.StartsWith(@"\\", StringComparison.Ordinal) ? @"\\?\UNC\" + path[2..] : @"\\?\" + path;
-    }
+    internal static string ToExtendedPath(string path) => LongPath.Extend(path);
 
     /// <summary>
     /// ルートを Win32 の正規化 (Path.GetFullPath: 区切りの統一、. / .. の解決、セグメント末尾のピリオドの除去) に通し、
