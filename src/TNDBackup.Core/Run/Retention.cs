@@ -15,15 +15,24 @@ public sealed class Retention(ILogger log)
 {
     const string Module = "Retention";
 
+    readonly Action<string>? _beforeDelete;
+
+    /// <summary>テスト用: 各フォルダー / ファイルを削除する直前 (取り消しの確認の後) に呼ぶフックを差し込む。</summary>
+    internal Retention(ILogger log, Action<string> beforeDelete) : this(log)
+    {
+        _beforeDelete = beforeDelete;
+    }
+
     /// <summary>
     /// deletedRoot 直下の、名前がちょうど 8 桁の yyyyMMdd であるフォルダーのうち古いものを中身ごと消す。
-    /// 再解析ポイントの日付フォルダーは消さずにログに残す。
+    /// 再解析ポイントの日付フォルダーは消さずにログに残す。取り消しは各フォルダーの削除の直前に確かめる。
     /// </summary>
     /// <exception cref="ArgumentException">
     /// deletedRoot が完全修飾でない、ドライブ・共有の直下、または末尾のフォルダー名が _deleted でない
     /// (取り違えた根で利用者の日付名フォルダーを中身ごと消さないため)。
     /// </exception>
-    public IReadOnlyList<string> PurgeDeleted(string deletedRoot, DateOnly today, int retentionDays)
+    /// <exception cref="OperationCanceledException">取り消された (それまでに消したものは消えたまま)。</exception>
+    public IReadOnlyList<string> PurgeDeleted(string deletedRoot, DateOnly today, int retentionDays, CancellationToken ct = default)
     {
         ValidateRoot(deletedRoot, DestinationLayout.DeletedDirName, nameof(deletedRoot));
         var removed = new List<string>();
@@ -37,6 +46,7 @@ public sealed class Retention(ILogger log)
                 log.Warn(Module, $"再解析ポイントの退避フォルダーは削除しません: {path}");
                 continue;
             }
+            BeforeDelete(path, removed, ct);
             if (TryDeleteDirectory(path))
                 removed.Add(path);
         }
@@ -47,16 +57,18 @@ public sealed class Retention(ILogger log)
 
     /// <summary>
     /// logDir 直下の app-yyyyMMdd.log と、logDir\robocopy 直下の yyyyMMdd-*.log のうち古いものを消す。
+    /// 取り消しは各ファイルの削除の直前に確かめる。
     /// </summary>
     /// <exception cref="ArgumentException">
     /// logDir が完全修飾でない、ドライブ・共有の直下、または末尾のフォルダー名が logs でない。
     /// </exception>
-    public IReadOnlyList<string> PurgeLogs(string logDir, DateOnly today, int logRetentionDays)
+    /// <exception cref="OperationCanceledException">取り消された (それまでに消したものは消えたまま)。</exception>
+    public IReadOnlyList<string> PurgeLogs(string logDir, DateOnly today, int logRetentionDays, CancellationToken ct = default)
     {
         ValidateRoot(logDir, AppPaths.LogDirName, nameof(logDir));
         var removed = new List<string>();
-        PurgeFiles(logDir, TryParseAppLogDay, today, logRetentionDays, removed);
-        PurgeFiles(Path.Combine(logDir, AppPaths.RobocopyLogDirName), TryParseRobocopyLogDay, today, logRetentionDays, removed);
+        PurgeFiles(logDir, TryParseAppLogDay, today, logRetentionDays, removed, ct);
+        PurgeFiles(Path.Combine(logDir, AppPaths.RobocopyLogDirName), TryParseRobocopyLogDay, today, logRetentionDays, removed, ct);
         if (removed.Count > 0)
             log.Info(Module, $"古いログを削除しました: {removed.Count} 件");
         return removed;
@@ -64,16 +76,28 @@ public sealed class Retention(ILogger log)
 
     delegate bool DayParser(string fileName, out DateOnly day);
 
-    void PurgeFiles(string dir, DayParser parse, DateOnly today, int retentionDays, List<string> removed)
+    void PurgeFiles(string dir, DayParser parse, DateOnly today, int retentionDays, List<string> removed, CancellationToken ct)
     {
         foreach (var (name, _) in ListEntries(dir, directories: false))
         {
             if (!parse(name, out var day) || !IsExpired(day, today, retentionDays))
                 continue;
             var path = Path.Combine(dir, name);
+            BeforeDelete(path, removed, ct);
             if (TryDeleteFile(path))
                 removed.Add(path);
         }
+    }
+
+    /// <summary>削除の直前: 取り消されていたら、そこまでに消した件数をログに残してから投げる。続けてテスト用のフックを呼ぶ。</summary>
+    void BeforeDelete(string path, List<string> removed, CancellationToken ct)
+    {
+        if (ct.IsCancellationRequested)
+        {
+            log.Warn(Module, $"整理を取り消しました: {removed.Count} 件を削除した時点");
+            ct.ThrowIfCancellationRequested();
+        }
+        _beforeDelete?.Invoke(path);
     }
 
     static bool IsExpired(DateOnly day, DateOnly today, int retentionDays)

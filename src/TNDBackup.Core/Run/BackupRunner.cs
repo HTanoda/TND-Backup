@@ -66,16 +66,16 @@ public sealed class BackupRunner
 
         var dest = settings.Destination;
         if (dest is null)
-            return NotRun(NotRunReason.NoDestinationConfigured, "保存先が設定されていません", startedAt, DestinationCheck.UnknownFreeBytes, o);
+            return NotRun(NotRunReason.NoDestinationConfigured, "保存先が設定されていません", startedAt, DestinationCheck.UnknownFreeBytes, o, ct);
 
         if (string.IsNullOrWhiteSpace(dest.Path) || !Path.IsPathFullyQualified(dest.Path))
         {
             _log.Error(Module, $"保存先のパスが空か、完全なパスではありません: {dest.Path}");
-            return NotRun(NotRunReason.NoDestinationConfigured, "保存先が正しく設定されていません", startedAt, DestinationCheck.UnknownFreeBytes, o);
+            return NotRun(NotRunReason.NoDestinationConfigured, "保存先が正しく設定されていません", startedAt, DestinationCheck.UnknownFreeBytes, o, ct);
         }
 
         if (!o.DryRun && Throttle.ShouldSkip(state, startedAt, settings.Schedule.MinHoursBetweenRuns, o.Force))
-            return NotRun(NotRunReason.Throttled, "前回の成功から間もないため実行しません", startedAt, DestinationCheck.UnknownFreeBytes, o);
+            return NotRun(NotRunReason.Throttled, "前回の成功から間もないため実行しません", startedAt, DestinationCheck.UnknownFreeBytes, o, ct);
 
         DestinationLayout layout;
         try
@@ -85,18 +85,18 @@ public sealed class BackupRunner
         catch (ArgumentException e)
         {
             _log.Error(Module, $"保存先の中の PC 名フォルダーを決められません (PC 名 {o.MachineName})。", e);
-            return NotRun(NotRunReason.NoDestinationConfigured, "保存先の中の PC 名フォルダーを決められません", startedAt, DestinationCheck.UnknownFreeBytes, o);
+            return NotRun(NotRunReason.NoDestinationConfigured, "保存先の中の PC 名フォルダーを決められません", startedAt, DestinationCheck.UnknownFreeBytes, o, ct);
         }
 
         var check = _checkDestination(dest);
         switch (check.Status)
         {
             case DestinationStatus.Unreachable:
-                return NotRun(NotRunReason.DestinationUnreachable, "保存先が見つかりません", startedAt, check.FreeBytes, o);
+                return NotRun(NotRunReason.DestinationUnreachable, "保存先が見つかりません", startedAt, check.FreeBytes, o, ct);
             case DestinationStatus.MarkerMissing:
-                return NotRun(NotRunReason.MarkerMissing, "保存先に目印がありません", startedAt, check.FreeBytes, o);
+                return NotRun(NotRunReason.MarkerMissing, "保存先に目印がありません", startedAt, check.FreeBytes, o, ct);
             case DestinationStatus.MarkerMismatch:
-                return NotRun(NotRunReason.MarkerMismatch, "保存先が違います (目印が一致しません)", startedAt, check.FreeBytes, o);
+                return NotRun(NotRunReason.MarkerMismatch, "保存先が違います (目印が一致しません)", startedAt, check.FreeBytes, o, ct);
         }
 
         // 空き容量は対象ごとに一覧の直後で判定する (SourcePipeline)。前回の BytesCopied からの見込みは、
@@ -120,7 +120,7 @@ public sealed class BackupRunner
         if (!o.DryRun)
         {
             ct.ThrowIfCancellationRequested();
-            Purge(dest, layout, today, settings);
+            Purge(dest, layout, today, settings, ct);
         }
 
         // 取り消された実行は報告を返さない (途中の結果を成功・失敗として記録させない)。
@@ -149,8 +149,10 @@ public sealed class BackupRunner
         }
     }
 
-    RunReport NotRun(NotRunReason reason, string message, DateTimeOffset startedAt, long freeBytes, RunOptions o)
+    /// <summary>実行せずの報告。取り消されていたら報告ではなく OperationCanceledException にする。</summary>
+    RunReport NotRun(NotRunReason reason, string message, DateTimeOffset startedAt, long freeBytes, RunOptions o, CancellationToken ct)
     {
+        ct.ThrowIfCancellationRequested();
         if (reason == NotRunReason.Throttled)
             _log.Info(Module, $"実行しませんでした: {message}");
         else
@@ -183,13 +185,16 @@ public sealed class BackupRunner
     /// _deleted が再解析ポイントでないときだけ整理する (_deleted の外の日付フォルダーを消さないため)。
     /// 失敗はログに残し、実行の結果は変えない。
     /// </summary>
-    void Purge(DestinationSettings dest, DestinationLayout layout, DateOnly today, BackupSettings settings)
+    void Purge(DestinationSettings dest, DestinationLayout layout, DateOnly today, BackupSettings settings, CancellationToken ct)
     {
         var retention = new Retention(_log);
         try
         {
             if (CanPurgeDeleted(dest, layout))
-                retention.PurgeDeleted(layout.DeletedRoot, today, settings.RetentionDays);
+            {
+                ct.ThrowIfCancellationRequested();
+                retention.PurgeDeleted(layout.DeletedRoot, today, settings.RetentionDays, ct);
+            }
         }
         catch (Exception e) when (e is not OperationCanceledException)
         {
@@ -198,7 +203,7 @@ public sealed class BackupRunner
 
         try
         {
-            retention.PurgeLogs(_paths.LogDir, today, settings.LogRetentionDays);
+            retention.PurgeLogs(_paths.LogDir, today, settings.LogRetentionDays, ct);
         }
         catch (Exception e) when (e is not OperationCanceledException)
         {

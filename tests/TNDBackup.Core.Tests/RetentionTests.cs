@@ -223,4 +223,37 @@ public class RetentionTests
 
         Assert.True(File.Exists(Path.Combine(dir, "app-20200101.log")));
     }
+
+    [Fact]
+    public void PurgeDeleted_Cancelled_StopsBeforeNextFolder()
+    {
+        var root = NewDeletedRoot();
+        foreach (var d in new[] { "20200101", "20200102" }) Directory.CreateDirectory(Path.Combine(root, d, "Docs"));
+        using var cts = new CancellationTokenSource();
+        var hooked = new List<string>();
+        // 1 つ目の削除の直前に取り消す (1 つ目は消え、2 つ目の削除の前で止まること)
+        var retention = new Retention(new NullLogger(), p => { hooked.Add(p); cts.Cancel(); });
+
+        Assert.Throws<OperationCanceledException>(() => retention.PurgeDeleted(root, Today, 30, cts.Token));
+
+        Assert.Equal(new[] { Path.Combine(root, "20200101") }, hooked);
+        Assert.False(Directory.Exists(Path.Combine(root, "20200101")));
+        Assert.True(Directory.Exists(Path.Combine(root, "20200102")));
+    }
+
+    [Fact]
+    public void PurgeLogs_Cancelled_StopsBeforeNextFile()
+    {
+        var dir = NewLogDir();
+        foreach (var f in new[] { "app-20200101.log", "app-20200102.log" }) File.WriteAllText(Path.Combine(dir, f), "x");
+        using var cts = new CancellationTokenSource();
+        var hooked = new List<string>();
+        var retention = new Retention(new NullLogger(), p => { hooked.Add(p); cts.Cancel(); });
+
+        Assert.Throws<OperationCanceledException>(() => retention.PurgeLogs(dir, Today, 30, cts.Token));
+
+        Assert.Equal(new[] { Path.Combine(dir, "app-20200101.log") }, hooked);
+        Assert.False(File.Exists(Path.Combine(dir, "app-20200101.log")));
+        Assert.True(File.Exists(Path.Combine(dir, "app-20200102.log")));
+    }
 }

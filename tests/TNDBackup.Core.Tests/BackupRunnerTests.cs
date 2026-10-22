@@ -214,6 +214,24 @@ public class BackupRunnerTests
     }
 
     [Theory]
+    [InlineData(DestinationStatus.Unreachable)]
+    [InlineData(DestinationStatus.MarkerMismatch)]
+    public async Task CancelledDuringDestinationCheck_ThrowsInsteadOfNotRun(DestinationStatus status)
+    {
+        var env = new Env();
+        using var cts = new CancellationTokenSource();
+        env.CheckDestination = _ =>
+        {
+            cts.Cancel();   // 保存先の確認の最中に取り消された
+            return new DestinationCheck(status, null, DestinationCheck.UnknownFreeBytes);
+        };
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => env.Run(ct: cts.Token));
+
+        Assert.Empty(env.Robo.Calls);
+    }
+
+    [Theory]
     [InlineData("")]
     [InlineData("   ")]
     [InlineData(@"relative\dest")]

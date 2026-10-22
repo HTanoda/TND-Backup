@@ -47,6 +47,8 @@ public static class StateStore
 
         // 保存先に着いた実行 = 実行できた、または目印・空き容量の判定まで進んだ実行。
         // 間引きと保存先未設定は保存先を見に行っていないので、不在の記録を動かさない。
+        // NotRunReason.InsufficientSpace は、BackupRunner は現在この理由を出さない (空き容量は対象ごとに
+        // SkipReason.InsufficientSpace で飛ばす)。他の呼び出し元 (計画 2 の UI など) のために分岐は残す。
         var unreachable = r.Outcome == RunOutcome.NotRun && r.NotRun == NotRunReason.DestinationUnreachable;
         var reached = r.Outcome != RunOutcome.NotRun
                       || r.NotRun is NotRunReason.MarkerMissing or NotRunReason.MarkerMismatch or NotRunReason.InsufficientSpace;
