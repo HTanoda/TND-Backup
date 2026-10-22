@@ -5,4 +5,9 @@
     <RootNamespace>TNDBackup.Core</RootNamespace>
   </PropertyGroup>
 
+  <ItemGroup>
+    <!-- テスト用の差し込み口 (例外の注入) を internal のまま使えるようにする -->
+    <InternalsVisibleTo Include="TNDBackup.Core.Tests" />
+  </ItemGroup>
+
 </Project>
