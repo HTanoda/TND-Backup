@@ -45,4 +45,44 @@ public class RobocopySummaryParserTests
     [Fact]
     public void Parse_FilesRowWithoutBytesRow_ReturnsNull()
         => Assert.Null(RobocopySummaryParser.Parse(new[] { "   Files :         2         1         1         0         0         0" }));
+
+    // 実機 (コードページ 932) の集計そのもの
+    [Fact]
+    public void Parse_JapaneseLabels()
+    {
+        var s = RobocopySummaryParser.Parse(new[] {
+            "------------------------------------------------------------------------------",
+            "",
+            "                  合計     コピー済み      スキップ       不一致        失敗    Extras",
+            "   ディレクトリ:         3         1         2         0         0         1",
+            "     ファイル:         5         4         1         0         0         2",
+            "      バイト:        22        21         1         0         0         5",
+            "       時刻:   0:00:00   0:00:00                       0:00:00   0:00:00",
+            "   終了: 2026年10月23日 6:06:28",
+            "",
+        });
+        Assert.Equal(new RobocopySummary(5, 4, 1, 0, 2, 22, 21), s);
+    }
+
+    [Fact]
+    public void Parse_UnknownLanguageLabels_ReadByPositionAfterDashes()
+    {
+        var s = RobocopySummaryParser.Parse(new[] {
+            "------------------------------------------------------------------------------",
+            "",
+            "               Insgesamt    Kopiert  Uebersprungen  Abweichung    FEHLER    Extras",
+            "    Verzeich.:         3         1         2         0         0         1",
+            "     Dateien:         5         4         1         0         0         2",
+            "     Groesse:        22        21         1         0         0         5",
+            "      Zeiten:   0:00:00   0:00:00                       0:00:00   0:00:00",
+            "     Beendet: Freitag, 23. Oktober 2026 06:06:28",
+        });
+        Assert.Equal(new RobocopySummary(5, 4, 1, 0, 2, 22, 21), s);
+    }
+
+    [Fact]
+    public void Parse_UnknownLabels_WithoutDashes_ReturnsNull()
+        => Assert.Null(RobocopySummaryParser.Parse(new[] {
+            "     Dateien:         5         4         1         0         0         2",
+            "     Groesse:        22        21         1         0         0         5" }));
 }
