@@ -1,0 +1,37 @@
+namespace TNDBackup.Core.Robocopy;
+
+/// <param name="Source">元フォルダー。</param>
+/// <param name="Mirror">複製先フォルダー。</param>
+/// <param name="ExcludeDirNames">名前で除外するフォルダー (どの階層でも)。</param>
+/// <param name="ExcludePaths">完全パスで除外するフォルダー。</param>
+/// <param name="LogPath">/UNILOG: の書き出し先 (UTF-16 LE)。</param>
+public sealed record RobocopyJob(string Source, string Mirror, IReadOnlyList<string> ExcludeDirNames, IReadOnlyList<string> ExcludePaths, string LogPath);
+
+/// <summary>
+/// robocopy の引数を組み立てる。パスは引用せず配列の 1 要素として渡す
+/// (引用は ProcessStartInfo.ArgumentList に任せる)。
+/// </summary>
+public static class RobocopyArgs
+{
+    /// <summary>一覧だけを出す (何も変えない)。一覧の行は完全パスと大きさ (バイト) を含む。</summary>
+    public static IReadOnlyList<string> ForList(RobocopyJob j)
+        => Build(j, "/L", "/MIR", "/XJ", "/NP", "/NJH", "/NDL", "/FP", "/BYTES", "/XA:SO", "/FFT", "/DST");
+
+    /// <summary>本番の複製。</summary>
+    public static IReadOnlyList<string> ForMirror(RobocopyJob j)
+        => Build(j, "/MIR", "/XJ", "/R:1", "/W:1", "/NP", "/NDL", "/NFL", "/NJH", "/MT:8", "/XA:SO", "/FFT", "/DST");
+
+    static IReadOnlyList<string> Build(RobocopyJob j, params string[] switches)
+    {
+        var args = new List<string> { j.Source, j.Mirror };
+        args.AddRange(switches);
+        args.Add("/UNILOG:" + j.LogPath);
+        if (j.ExcludeDirNames.Count + j.ExcludePaths.Count > 0)
+        {
+            args.Add("/XD");
+            args.AddRange(j.ExcludeDirNames);
+            args.AddRange(j.ExcludePaths);
+        }
+        return args;
+    }
+}
