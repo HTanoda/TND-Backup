@@ -28,7 +28,9 @@ public static class DisplayNames
         }
 
         var name = new string(chars).TrimEnd('.', ' ');
-        if (name.Length == 0) return "Folder";
+        // MirrorPath は string.IsNullOrWhiteSpace で Unicode 空白 (全角空白、NBSP など) だけの名前も拒否する。
+        // TrimEnd は ASCII の空白しか見ないので、ここでも同じ判定で Folder に落とす。
+        if (string.IsNullOrWhiteSpace(name)) return "Folder";
 
         // . で始まる名前は MirrorPath が拒否する (. と .. も)。隠しフォルダーは _ 始まりにする。
         if (name[0] == '.') name = "_" + name[1..];

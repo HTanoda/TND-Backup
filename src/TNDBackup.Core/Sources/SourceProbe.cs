@@ -52,6 +52,8 @@ public sealed class SourceProbe(IFileSystemProbe fs)
         catch (Exception)
         {
             // 列挙できなかった (権限、切断など)。空とは言わない。
+            // サブフォルダー 1 つの権限拒否でも全体を Unreachable にする (安全側の設計判断)。
+            // 拒否されたフォルダーに届く前にファイルが見つかれば Ok になるため、結果は列挙順に依存しうる。
             return SourceStatus.Unreachable;
         }
     }

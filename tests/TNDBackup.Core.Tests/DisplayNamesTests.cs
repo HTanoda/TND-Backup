@@ -21,6 +21,9 @@ public class DisplayNamesTests
     [InlineData("_DELETED", "_DELETED_")]
     [InlineData("a/b", "a_b")]
     [InlineData(@"a\b", "a_b")]
+    [InlineData("　", "Folder")]
+    [InlineData(" ", "Folder")]
+    [InlineData("　.", "Folder")]
     public void Normalize(string given, string expected) => Assert.Equal(expected, DisplayNames.Normalize(given));
 
     [Theory]
@@ -35,6 +38,10 @@ public class DisplayNamesTests
     [InlineData("..")]
     [InlineData(".deleted")]
     [InlineData("")]
+    [InlineData("　")]
+    [InlineData(" ")]
+    [InlineData("　.")]
+    [InlineData("\u0085")]
     public void Normalize_AlwaysPassesMirrorPathValidation(string hostile)
     {
         var layout = new DestinationLayout(TestDir.New(), "PC-A");
