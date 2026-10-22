@@ -108,4 +108,48 @@ public class SettingsStoreTests
         File.WriteAllText(path, "{ \"schemaVersion\": 1, \"retentionDays\": 9999 }");
         Assert.Equal(365, SettingsStore.Load(path).RetentionDays);
     }
+
+    [Fact]
+    public void Load_OnlySchemaVersion_EqualsDefault()
+    {
+        var path = Path.Combine(TestDir.New(), "settings.json");
+        File.WriteAllText(path, "{ \"schemaVersion\": 1 }");
+        Assert.Equal(BackupSettings.Default, SettingsStore.Load(path));
+    }
+
+    [Fact]
+    public void Load_PartialSchedule_KeepsOtherDefaults()
+    {
+        var path = Path.Combine(TestDir.New(), "settings.json");
+        File.WriteAllText(path, "{ \"schedule\": { \"dailyAt\": \"09:30\" } }");
+        var s = SettingsStore.Load(path);
+        Assert.Equal("09:30", s.Schedule.DailyAt);
+        Assert.True(s.Schedule.RunAtLogon);
+        Assert.Equal(20, s.Schedule.MinHoursBetweenRuns);
+        Assert.Equal(BackupSettings.Default with { Schedule = s.Schedule }, s);
+    }
+
+    [Fact]
+    public void Load_PartialSource_DefaultsEnabledTrueAndEmptyLists()
+    {
+        var path = Path.Combine(TestDir.New(), "settings.json");
+        var id = Guid.NewGuid();
+        File.WriteAllText(path, "{ \"sources\": [ { \"id\": \"" + id + "\", \"path\": \"C:\\\\Data\", \"displayName\": \"Data\" } ] }");
+        var src = Assert.Single(SettingsStore.Load(path).Sources);
+        Assert.True(src.Enabled);
+        Assert.Empty(src.ExcludeDirNames);
+        Assert.Empty(src.ExcludePaths);
+    }
+
+    [Fact]
+    public void Clamp_SchemaVersionZero_BecomesOne()
+        => Assert.Equal(1, SettingsStore.Clamp(BackupSettings.Default with { SchemaVersion = 0 }).SchemaVersion);
+
+    [Fact]
+    public void Load_IsTolerantOfKeyCaseCommentsAndTrailingComma()
+    {
+        var path = Path.Combine(TestDir.New(), "settings.json");
+        File.WriteAllText(path, "{ // comment\n \"RetentionDays\": 45, }");
+        Assert.Equal(45, SettingsStore.Load(path).RetentionDays);
+    }
 }

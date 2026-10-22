@@ -10,10 +10,13 @@ public sealed record SourceSettings(
     Guid Id,
     string Path,
     string DisplayName,
-    bool Enabled,
-    IReadOnlyList<string> ExcludeDirNames,
-    IReadOnlyList<string> ExcludePaths)
+    bool Enabled = true,
+    IReadOnlyList<string> ExcludeDirNames = null!,
+    IReadOnlyList<string> ExcludePaths = null!)
 {
+    // 既定値付きなのは、手書き JSON でキーを省いたときに型既定値 (false / null) ではなく
+    // 仕様の既定値で読むため (System.Text.Json は ctor の既定値を使う)。
+    // リストの null! は「省略」の目印で、SettingsStore.Clamp が空リストにする。
     public bool Equals(SourceSettings? other)
         => other is not null
            && Id == other.Id
@@ -39,24 +42,29 @@ public sealed record SourceSettings(
         => (a ?? []).SequenceEqual(b ?? []);
 }
 
-public sealed record BigChangeGuardSettings(double Ratio, int MinFiles);
+// 以下の既定値付き引数は、省略されたキーを仕様の既定値で読むためのもの (SourceSettings と同じ理由)。
+public sealed record BigChangeGuardSettings(double Ratio = 0.5, int MinFiles = 100);
 
-public sealed record ScheduleSettings(string DailyAt, bool RunAtLogon, int MinHoursBetweenRuns);
+public sealed record ScheduleSettings(string DailyAt = "12:00", bool RunAtLogon = true, int MinHoursBetweenRuns = 20);
 
-public sealed record NotificationSettings(bool OnFailure, int OnDestinationMissingDays);
+public sealed record NotificationSettings(bool OnFailure = true, int OnDestinationMissingDays = 3);
 
-/// <summary>settings.json の中身。JSON のキーは camelCase。</summary>
+/// <summary>
+/// settings.json の中身。JSON のキーは camelCase。
+/// Sources / BigChangeGuard / Schedule / Notifications の null! は「省略」の目印で、
+/// SettingsStore.Clamp が空リスト・既定値に置き換える。
+/// </summary>
 public sealed record BackupSettings(
-    int SchemaVersion,
-    string Language,
-    string Theme,
-    DestinationSettings? Destination,
-    IReadOnlyList<SourceSettings> Sources,
-    int RetentionDays,
-    int LogRetentionDays,
-    BigChangeGuardSettings BigChangeGuard,
-    ScheduleSettings Schedule,
-    NotificationSettings Notifications)
+    int SchemaVersion = 1,
+    string Language = "ja",
+    string Theme = "system",
+    DestinationSettings? Destination = null,
+    IReadOnlyList<SourceSettings> Sources = null!,
+    int RetentionDays = 30,
+    int LogRetentionDays = 30,
+    BigChangeGuardSettings BigChangeGuard = null!,
+    ScheduleSettings Schedule = null!,
+    NotificationSettings Notifications = null!)
 {
     public static BackupSettings Default => new(
         SchemaVersion: 1,

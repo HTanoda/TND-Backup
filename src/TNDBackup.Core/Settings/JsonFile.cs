@@ -12,6 +12,10 @@ public static class JsonFile
 {
     public static readonly JsonSerializerOptions Options = new()
     {
+        // 読み込みは手書き JSON に寛容に (キーの大文字小文字・コメント・末尾カンマ)。書き込みは camelCase のまま。
+        PropertyNameCaseInsensitive = true,
+        ReadCommentHandling = JsonCommentHandling.Skip,
+        AllowTrailingCommas = true,
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
         WriteIndented = true,
         NewLine = "\n",

@@ -54,6 +54,7 @@ public static class SettingsStore
 
         return s with
         {
+            SchemaVersion = s.SchemaVersion <= 0 ? d.SchemaVersion : s.SchemaVersion,
             Language = string.IsNullOrWhiteSpace(s.Language) ? d.Language : s.Language,
             Theme = string.IsNullOrWhiteSpace(s.Theme) ? d.Theme : s.Theme,
             Sources = sources,
