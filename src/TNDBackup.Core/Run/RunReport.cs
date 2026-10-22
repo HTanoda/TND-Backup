@@ -6,10 +6,13 @@ namespace TNDBackup.Core.Run;
 /// <summary>実行全体の結果の区分 (設計書 6.3 手順 8)。</summary>
 public enum RunOutcome { Success, SuccessWithWarnings, Failed, NotRun }
 
-/// <summary>対象を飛ばした理由。</summary>
-public enum SkipReason { None, SourceMissing, SourceUnreachable, SourceEmpty, GuardBlocked, NestedWithDestination }
+/// <summary>対象を飛ばした理由。InsufficientSpace は、一覧から見込んだ書き込み量が保存先の空きを超えた。</summary>
+public enum SkipReason { None, SourceMissing, SourceUnreachable, SourceEmpty, GuardBlocked, NestedWithDestination, InsufficientSpace }
 
-/// <summary>実行せずに終わった理由 (Outcome が NotRun のとき)。</summary>
+/// <summary>
+/// 実行せずに終わった理由 (Outcome が NotRun のとき)。InsufficientSpace は互換のために残しているが、
+/// BackupRunner は使わない (空き容量は対象ごとに判定し、SkipReason.InsufficientSpace で飛ばす)。
+/// </summary>
 public enum NotRunReason { None, DestinationUnreachable, MarkerMissing, MarkerMismatch, Throttled, InsufficientSpace, NoDestinationConfigured }
 
 /// <param name="StagingFailures">退避できなかった項目の数。1 件でもあればその対象は本番の複製をせず失敗扱いにする。</param>

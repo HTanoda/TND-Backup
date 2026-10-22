@@ -14,7 +14,7 @@ internal enum ChainEntry { Absent, Directory, ReparsePoint, Unreadable }
 /// <summary>
 /// 1 つの対象についての判定と複製 (設計書 6.3 手順 1〜5)。順序は固定:
 /// (1) 複製フォルダー名 → (2) 保存先との重なり → (3) 複製側のファイル数 → (4) 元の状態 → (5) 退避先の鎖の再解析ポイント →
-/// (6) 一覧 robocopy → (7) 一覧の解析 → (8) 保存先の再確認 → (9) 歯止め → (10) dry run はここまで →
+/// (6) 一覧 robocopy → (7) 一覧の解析 → (8) 保存先の再確認と空き容量 → (9) 歯止め → (10) dry run はここまで →
 /// (11) 退避 → (12) 本番 robocopy。
 /// 保存先に書くのは (11) と (12) だけで、どちらも (5) と (8) を通った後にしか届かない。
 /// 「見に行けなかった」は「無い」「空」とは扱わず、その対象の失敗 (終了コード 16) にする。
@@ -133,8 +133,17 @@ internal sealed class SourcePipeline(
             return Fail(source, $"一覧を読み切れません (分類できない行 {cs.Unclassified} 件、エラー行 {cs.Errors} 件)");
 
         // (8) 保存先の再確認 (共有だけが消えた一覧は、エラー行なしで全件が新規に見える)
-        if (FindDestinationProblem(mirror, mirrorFileCount, cs) is { } destProblem)
+        var (again, destProblem) = RecheckDestination(mirror, mirrorFileCount, cs);
+        if (destProblem is not null)
             return Fail(source, destProblem);
+
+        // (8b) 空き容量。再確認で得た空きと、この対象で書き込む量 (新規 + 上書き) を比べる。不明 (-1) なら判定しない。
+        var required = RequiredBytes(cs);
+        if (again.FreeBytes >= 0 && required > again.FreeBytes)
+        {
+            return Skip(source, SkipReason.InsufficientSpace,
+                $"保存先の空き容量が足りません (必要 {Gb(required)} GB、空き {Gb(again.FreeBytes)} GB)");
+        }
 
         // (9) 歯止め
         var verdict = BigChangeGuard.Evaluate(cs, mirrorFileCount, guard, options.OverrideGuard);
@@ -157,7 +166,7 @@ internal sealed class SourcePipeline(
         {
             ct.ThrowIfCancellationRequested();
             progress?.Report($"{name}: 退避中 {toStage} 件");
-            var staged = new Staging(log).Stage(cs, mirror, Path.Combine(layout.DeletedDayPath(today), name));
+            var staged = new Staging(log).Stage(cs, mirror, Path.Combine(layout.DeletedDayPath(today), name), ct);
             if (staged.Failures.Count > 0)
             {
                 var failed = staged.Failures.Select(f => f.RelativePath).ToHashSet(StringComparer.Ordinal);
@@ -180,26 +189,34 @@ internal sealed class SourcePipeline(
             return new SourceReport(source.Id, name, SkipReason.None, RobocopyExitCode.Fatal, null, cs.Extras.Count, cs.Overwrites.Count, verdict);
         }
 
+        if (!RobocopyExitCode.IsSuccess(run.ExitCode))
+        {
+            log.Error(Module, $"{name}: 複製の robocopy が終了コード {run.ExitCode} で終わりました。");
+            var failedSummary = run.Lines is null ? null : RobocopySummaryParser.Parse(run.Lines);
+            return new SourceReport(source.Id, name, SkipReason.None, run.ExitCode, failedSummary, cs.Extras.Count, cs.Overwrites.Count, verdict);
+        }
+
+        // 終了コードが成功でも、ログの集計で確かめられなければ「複製しました」とは言わない。
         var summary = run.Lines is null ? null : RobocopySummaryParser.Parse(run.Lines);
         if (summary is null)
-            log.Warn(Module, $"{name}: 複製の robocopy のログから集計を読めませんでした (終了コード {run.ExitCode})。");
-        if (RobocopyExitCode.IsSuccess(run.ExitCode))
-            log.Info(Module, $"{name}: 複製しました (終了コード {run.ExitCode}、退避 {toStage} 件)");
-        else
-            log.Error(Module, $"{name}: 複製の robocopy が終了コード {run.ExitCode} で終わりました。");
+        {
+            log.Error(Module, $"{name}: 本番の集計を確認できません (終了コード {run.ExitCode}、ログが無いか集計がありません)。");
+            return new SourceReport(source.Id, name, SkipReason.None, RobocopyExitCode.Fatal, null, cs.Extras.Count, cs.Overwrites.Count, verdict);
+        }
+        log.Info(Module, $"{name}: 複製しました (終了コード {run.ExitCode}、コピー {summary.FilesCopied} 件、退避 {toStage} 件)");
         return new SourceReport(source.Id, name, SkipReason.None, run.ExitCode, summary, cs.Extras.Count, cs.Overwrites.Count, verdict);
     }
 
     string LogPath(string displayName, string kind)
         => Path.Combine(paths.RobocopyLogDir, $"{_logStamp}-{displayName}-{kind}.log");
 
-    /// <param name="Problem">robocopy の結果を使えない理由 (ログの準備に失敗、止められなかった)。null なら ExitCode と Lines を見る。</param>
-    /// <param name="Lines">ログの行。ログが無ければ null。</param>
+    /// <param name="Problem">robocopy の結果を使えない理由 (ログの準備に失敗)。null なら ExitCode と Lines を見る。</param>
+    /// <param name="Lines">ログの行。ログが無い・読めなければ null。</param>
     readonly record struct RobocopyRun(int ExitCode, string[]? Lines, string? Problem);
 
     /// <summary>
     /// robocopy を 1 回実行してログを読む。前回の同名のログが残っていると、書かれなかったログを「在る」と読むので先に消す。
-    /// 取り消し (OperationCanceledException) はそのまま投げる。止められなかった (RobocopyStopFailedException) は Problem にする。
+    /// 取り消し (OperationCanceledException) と、取り消しで止められなかった (RobocopyStopFailedException) はそのまま投げる。
     /// </summary>
     async Task<RobocopyRun> RunRobocopyAsync(IReadOnlyList<string> args, string logPath, string name, string stage, CancellationToken ct)
     {
@@ -221,8 +238,10 @@ internal sealed class SourcePipeline(
         }
         catch (RobocopyStopFailedException e)
         {
-            log.Error(Module, $"{name}: {stage}の robocopy を止められませんでした。", e);
-            return new RobocopyRun(RobocopyExitCode.Fatal, null, $"{stage}の robocopy を止められませんでした");
+            // 取り消しの途中でしか起きない (ct は取り消し済み)。robocopy がまだ動いているかもしれないので、
+            // 次の対象にも整理にも進まず、そのまま投げる。
+            log.Error(Module, $"{name}: 取り消しで{stage}の robocopy を止められませんでした。", e);
+            throw;
         }
 
         try
@@ -280,28 +299,44 @@ internal sealed class SourcePipeline(
     /// <summary>
     /// 一覧の直後に保存先を確かめ直す。目印まで確かめて Ok で、複製フォルダーが見えること。
     /// 複製フォルダーが無いのを認めるのは、一覧の前から無かった (ファイル数 0) うえに一覧も退避するものを挙げておらず、
-    /// PC 名フォルダーが「見に行けない」ではないとき (初回) だけ。問題が無ければ null。
+    /// PC 名フォルダーが「見に行けない」ではないとき (初回) だけ。
+    /// 戻り値の Check は再確認の結果 (空き容量の判定に使う)、Problem は問題が無ければ null。
     /// </summary>
-    string? FindDestinationProblem(string mirror, int mirrorFileCount, ChangeSet cs)
+    (DestinationCheck Check, string? Problem) RecheckDestination(string mirror, int mirrorFileCount, ChangeSet cs)
     {
         var again = checkDestination(dest);
         if (again.Status != DestinationStatus.Ok)
-            return $"一覧の後に保存先を確かめ直せません ({again.Status})";
+            return (again, $"一覧の後に保存先を確かめ直せません ({again.Status})");
 
         switch (fs.ProbeDirectory(mirror))
         {
             case DirectoryProbe.Exists:
-                return null;
+                return (again, null);
             case DirectoryProbe.Unreachable:
-                return "一覧の後に複製フォルダーを見に行けません";
+                return (again, "一覧の後に複製フォルダーを見に行けません");
         }
 
         if (mirrorFileCount > 0 || cs.Extras.Count + cs.Overwrites.Count > 0)
-            return "一覧の後に複製フォルダーが見えなくなりました";
+            return (again, "一覧の後に複製フォルダーが見えなくなりました");
         return fs.ProbeDirectory(layout.MachineRoot) == DirectoryProbe.Unreachable
-            ? "一覧の後に PC 名のフォルダーを見に行けません"
-            : null;
+            ? (again, "一覧の後に PC 名のフォルダーを見に行けません")
+            : (again, null);
     }
+
+    /// <summary>この対象の本番で保存先に書き込む量 = 新規の合計 + 上書きされるファイルの元側の大きさ (負は数えず、溢れたら上限)。</summary>
+    internal static long RequiredBytes(ChangeSet cs)
+    {
+        var total = Math.Max(0, cs.NewBytes);
+        foreach (var o in cs.Overwrites)
+        {
+            if (o.Bytes <= 0) continue;
+            total = total > long.MaxValue - o.Bytes ? long.MaxValue : total + o.Bytes;
+        }
+        return total;
+    }
+
+    /// <summary>バイトを GB (1024^3) の小数 1 桁で表す。</summary>
+    static string Gb(long bytes) => (bytes / (1024d * 1024 * 1024)).ToString("0.0", CultureInfo.InvariantCulture);
 
     SourceReport Skip(SourceSettings source, SkipReason reason, string why, GuardVerdict? guard = null, bool logged = false)
     {

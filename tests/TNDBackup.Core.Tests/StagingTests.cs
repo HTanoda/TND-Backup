@@ -254,4 +254,25 @@ public class StagingTests
             Junction.Remove(link);
         }
     }
+
+    [Fact]
+    public void Stage_Cancelled_StopsBeforeNextItem()
+    {
+        var root = TestDir.New();
+        var mirror = Path.Combine(root, "Docs"); var deleted = Path.Combine(root, "_deleted", "20261022", "Docs");
+        Directory.CreateDirectory(mirror);
+        File.WriteAllText(Path.Combine(mirror, "x.txt"), "old");
+        File.WriteAllText(Path.Combine(mirror, "y.txt"), "old");
+        using var cts = new CancellationTokenSource();
+        var moves = 0;
+        // 1 件目を移した直後に取り消す。2 件目は移さずに投げること。
+        var staging = new Staging(new NullLogger(), (src, dst) => { File.Move(src, dst); moves++; cts.Cancel(); });
+        var cs = Extras(new ChangeItem("", "x.txt", 3, ChangeKind.Extra), new ChangeItem("", "y.txt", 3, ChangeKind.Extra));
+
+        Assert.Throws<OperationCanceledException>(() => staging.Stage(cs, mirror, deleted, cts.Token));
+
+        Assert.Equal(1, moves);
+        Assert.Equal("old", File.ReadAllText(Path.Combine(deleted, "x.txt")));
+        Assert.True(File.Exists(Path.Combine(mirror, "y.txt")));
+    }
 }

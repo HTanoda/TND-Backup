@@ -213,31 +213,102 @@ public class BackupRunnerTests
         Assert.Empty(env.Robo.Calls);
     }
 
-    [Fact]
-    public async Task InsufficientSpace_NotRun()
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData(@"relative\dest")]
+    public async Task DestinationPathEmptyOrRelative_NotRun_NoException(string path)
     {
         var env = new Env();
-        var state = RunState.Empty with { LastReport = PreviousReport(env.Source.Id, long.MaxValue / 2) };
-        var r = await env.Run(state: state);
+        var settings = env.Settings() with { Destination = new DestinationSettings(path, env.MarkerId) };
+
+        var r = await env.Run(settings: settings);
+
         Assert.Equal(RunOutcome.NotRun, r.Outcome);
-        Assert.Equal(NotRunReason.InsufficientSpace, r.NotRun);
-        Assert.True(r.DestinationFreeBytes >= 0);
+        Assert.Equal(NotRunReason.NoDestinationConfigured, r.NotRun);
         Assert.Empty(env.Robo.Calls);
+        Assert.Contains(env.Log.Entries, e => e.Module == "run" && e.Level == "Error");
+    }
+
+    [Fact]
+    public async Task InvalidMachineName_NotRun_NoException()
+    {
+        var env = new Env();
+        var r = await env.Run(Env.Options(machine: @"..\x"));
+        Assert.Equal(RunOutcome.NotRun, r.Outcome);
+        Assert.Equal(NotRunReason.NoDestinationConfigured, r.NotRun);
+        Assert.Empty(env.Robo.Calls);
+    }
+
+    // ---- 空き容量 (対象ごと、一覧の直後の再確認で得た空きで判定) ------------------------------------
+
+    /// <summary>1 回目 (前提確認) は本物、2 回目以降 (一覧後の再確認) は空きを freeBytes に差し替える。</summary>
+    static void FreeBytesAfterList(Env env, long freeBytes)
+    {
+        var probe = new DestinationProbe(env.Fs);
+        var calls = 0;
+        env.CheckDestination = d => calls++ == 0 ? probe.Check(d) : probe.Check(d) with { FreeBytes = freeBytes };
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task InsufficientSpace_SkipsSource(bool dryRun)
+    {
+        var env = new Env();
+        env.SeedHappy();                         // 新規 3 バイト + 上書き 5 バイト = 8 バイト書く
+        FreeBytesAfterList(env, 7);
+
+        var r = await env.Run(Env.Options(dryRun: dryRun));
+
+        var s = Assert.Single(r.Sources);
+        Assert.Equal(SkipReason.InsufficientSpace, s.Skip);
+        Assert.Equal(RunOutcome.SuccessWithWarnings, r.Outcome);
+        Assert.Single(env.Robo.Calls);                                         // 一覧だけ
+        Assert.Equal("old", File.ReadAllText(Path.Combine(env.Mirror, "old.txt")));
+        Assert.False(Directory.Exists(env.DeletedRoot));
+        Assert.Contains(env.Log.Entries, e => e.Module == "run" && e.Message.Contains("Docs") && e.Message.Contains("GB"));
+    }
+
+    [Fact]
+    public async Task SpaceExactlyEnough_Proceeds()
+    {
+        var env = new Env();
+        env.SeedHappy();
+        FreeBytesAfterList(env, 8);
+
+        var r = await env.Run();
+
+        Assert.Equal(SkipReason.None, Assert.Single(r.Sources).Skip);
+        Assert.Equal(2, env.Robo.Calls.Count);
     }
 
     [Fact]
     public async Task FreeBytesUnknown_SkipsSpaceCheck()
     {
         var env = new Env();
-        var probe = new DestinationProbe(env.Fs);
-        env.CheckDestination = d => probe.Check(d) with { FreeBytes = DestinationCheck.UnknownFreeBytes };
+        env.SeedHappy();
+        FreeBytesAfterList(env, DestinationCheck.UnknownFreeBytes);
+
+        var r = await env.Run();
+
+        Assert.Equal(SkipReason.None, Assert.Single(r.Sources).Skip);
+        Assert.Equal(RunOutcome.Success, r.Outcome);
+        Assert.Equal(2, env.Robo.Calls.Count);
+    }
+
+    [Fact]
+    public async Task LargePreviousCopy_DoesNotStopRun()
+    {
+        // 初回の全量コピーの直後 (前回の BytesCopied が空きより大きい) でも止めない
+        var env = new Env();
         env.SeedHappy();
         var state = RunState.Empty with { LastReport = PreviousReport(env.Source.Id, long.MaxValue / 2) };
 
         var r = await env.Run(state: state);
 
         Assert.Equal(RunOutcome.Success, r.Outcome);
-        Assert.Equal(DestinationCheck.UnknownFreeBytes, r.DestinationFreeBytes);
+        Assert.Equal(NotRunReason.None, r.NotRun);
         Assert.Equal(2, env.Robo.Calls.Count);
     }
 
@@ -562,31 +633,102 @@ public class BackupRunnerTests
     }
 
     [Fact]
-    public async Task StopFailed_FailsSource_RunContinues()
+    public async Task StopFailed_OnCancel_Propagates_NoNextSource_NoPurge()
     {
         var env = new Env();
-        env.Write(Path.Combine(env.Src, "a.txt"), "a");
+        env.SeedHappy();
+        env.Write(Path.Combine(env.DeletedRoot, "20200101", "Docs", "x.txt"), "x");
+        env.Write(Path.Combine(env.LogDir, "app-20200101.log"), "x");
         var src2 = Path.Combine(env.Root, "src2");
         env.Write(Path.Combine(src2, "p.txt"), "p");
         var pics = new SourceSettings(Guid.NewGuid(), src2, "Pics", true, [], []);
-        var first = true;
-        env.Robo.OnCall = _ =>
+        env.Robo.Results.Enqueue((1, ListLog(NewFile(Path.Combine(src2, "p.txt")))));   // 呼ばれてはいけない
+        env.Robo.Results.Enqueue((1, SummaryLog(1, 1)));
+        using var cts = new CancellationTokenSource();
+        // ProcessRobocopyRunner と同じく、取り消された本番の robocopy を止められなかった形
+        env.Robo.OnCall = args =>
         {
-            if (!first) return;
-            first = false;
+            if (env.IsListCall(args)) return;
+            cts.Cancel();
             throw new RobocopyStopFailedException("止められませんでした", null);
         };
-        env.Robo.Results.Enqueue((1, ListLog(NewFile(Path.Combine(src2, "p.txt")))));
-        env.Robo.Results.Enqueue((1, SummaryLog(1, 1)));
 
-        var r = await env.Run(settings: env.Settings(env.Source, pics));
+        await Assert.ThrowsAsync<RobocopyStopFailedException>(() => env.Run(settings: env.Settings(env.Source, pics), ct: cts.Token));
 
-        Assert.Equal(2, r.Sources.Count);
-        Assert.Equal(RobocopyExitCode.Fatal, r.Sources[0].RobocopyExitCode);
-        Assert.Equal(1, r.Sources[1].RobocopyExitCode);
-        Assert.Equal(RunOutcome.Failed, r.Outcome);
-        Assert.Equal(3, env.Robo.Calls.Count);
+        Assert.Equal(2, env.Robo.Calls.Count);                                 // Docs の一覧と本番だけ。Pics は呼ばない
+        Assert.DoesNotContain(env.Robo.Calls, c => c[0] == src2);
+        Assert.True(Directory.Exists(Path.Combine(env.DeletedRoot, "20200101")));  // 整理しない
+        Assert.True(File.Exists(Path.Combine(env.LogDir, "app-20200101.log")));
         Assert.Contains(env.Log.Entries, e => e.Module == "run" && e.Level == "Error" && e.Message.Contains("Docs"));
+    }
+
+    [Fact]
+    public async Task CancelledAfterLastSource_NoPurge_NoReport()
+    {
+        var env = new Env();
+        env.SeedHappy();
+        env.Write(Path.Combine(env.DeletedRoot, "20200101", "Docs", "x.txt"), "x");
+        env.Write(Path.Combine(env.LogDir, "app-20200101.log"), "x");
+        using var cts = new CancellationTokenSource();
+        // 最後の対象の本番の最中に取り消された (robocopy 自体は終わって終了コードを返した)
+        env.Robo.OnCall = args => { if (!env.IsListCall(args)) cts.Cancel(); };
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => env.Run(ct: cts.Token));
+
+        Assert.Equal(2, env.Robo.Calls.Count);
+        Assert.True(Directory.Exists(Path.Combine(env.DeletedRoot, "20200101")));
+        Assert.True(File.Exists(Path.Combine(env.LogDir, "app-20200101.log")));
+    }
+
+    [Fact]
+    public async Task CancelledAfterList_NoStaging_MirrorNotRun()
+    {
+        var env = new Env();
+        env.SeedHappy();
+        using var cts = new CancellationTokenSource();
+        env.Robo.OnCall = args => { if (env.IsListCall(args)) cts.Cancel(); };   // 一覧が返った直後に取り消し
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => env.Run(ct: cts.Token));
+
+        Assert.Single(env.Robo.Calls);
+        Assert.Equal("old", File.ReadAllText(Path.Combine(env.Mirror, "old.txt")));
+        Assert.False(Directory.Exists(env.DeletedRoot));
+    }
+
+    [Theory]
+    [InlineData(false)] // ログが無い
+    [InlineData(true)]  // ログはあるが集計が無い
+    public async Task MirrorSummaryMissing_FailsSource_EvenWithSuccessExitCode(bool logWithoutSummary)
+    {
+        var env = new Env();
+        env.SeedHappy();
+        env.Robo.Results.Clear();
+        env.Robo.Results.Enqueue((3, env.HappyListLog()));
+        env.Robo.Results.Enqueue((1, logWithoutSummary ? ["", "  some line"] : null));
+
+        var r = await env.Run();
+
+        var s = Assert.Single(r.Sources);
+        Assert.Equal(RobocopyExitCode.Fatal, s.RobocopyExitCode);
+        Assert.Null(s.Summary);
+        Assert.Equal(RunOutcome.Failed, r.Outcome);
+        Assert.Equal(2, env.Robo.Calls.Count);
+        Assert.Contains(env.Log.Entries, e => e.Module == "run" && e.Level == "Error" && e.Message.Contains("本番の集計を確認できません"));
+    }
+
+    [Fact]
+    public async Task MirrorExitCodeAtLeast8_FailsWithThatCode()
+    {
+        var env = new Env();
+        env.SeedHappy();
+        env.Robo.Results.Clear();
+        env.Robo.Results.Enqueue((3, env.HappyListLog()));
+        env.Robo.Results.Enqueue((8, SummaryLog(1, 1)));
+
+        var r = await env.Run();
+
+        Assert.Equal(8, Assert.Single(r.Sources).RobocopyExitCode);
+        Assert.Equal(RunOutcome.Failed, r.Outcome);
     }
 
     [Fact]

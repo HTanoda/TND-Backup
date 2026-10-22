@@ -52,9 +52,11 @@ public sealed class Staging
     /// Extras と Overwrites の各項目を mirrorRoot\RelativePath から deletedDayPathForDisplayName\RelativePath へ移す
     /// (Overwrites の FullPath は元側のパスなので使わない)。移動先の親フォルダーは作る。同じ日に退避済みの同名は
     /// 読み取り専用を外して上書きする。項目ごとの失敗は例外にせず Failures に入れる。
+    /// 取り消しは項目ごとに確かめる (移し終えた項目は退避先に残る。そこまでの件数をログに残してから投げる)。
     /// </summary>
     /// <exception cref="ArgumentException">ルートが完全修飾のパスでない。</exception>
-    public StagingResult Stage(ChangeSet cs, string mirrorRoot, string deletedDayPathForDisplayName)
+    /// <exception cref="OperationCanceledException">取り消された。</exception>
+    public StagingResult Stage(ChangeSet cs, string mirrorRoot, string deletedDayPathForDisplayName, CancellationToken ct = default)
     {
         var mirror = NormalizeRoot(mirrorRoot, nameof(mirrorRoot));
         var deleted = NormalizeRoot(deletedDayPathForDisplayName, nameof(deletedDayPathForDisplayName));
@@ -63,6 +65,11 @@ public sealed class Staging
         var failures = new List<(string RelativePath, string Error)>();
         foreach (var item in cs.Extras.Concat(cs.Overwrites))
         {
+            if (ct.IsCancellationRequested)
+            {
+                _log.Warn(Module, $"退避を取り消しました: {moved} 件を移した時点 (失敗 {failures.Count} 件) → {deleted}");
+                ct.ThrowIfCancellationRequested();
+            }
             var error = StageOne(item.RelativePath, mirror, deleted, folders);
             if (error is null)
             {

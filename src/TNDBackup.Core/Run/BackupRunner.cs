@@ -11,11 +11,12 @@ namespace TNDBackup.Core.Run;
 /// 1 回の実行の司令塔 (設計書 6.3 / 6.4)。保存先に触ってよいかをここで決める。
 /// state.json は読み書きしない (受け取った RunState を判定に使い、RunReport を返すだけ。記録は呼び出し側)。
 /// <para>
-/// 前提確認: 保存先の設定 → 間引き (dry run は間引かない) → 保存先の到達と目印 → PC 名の登録 (dry run はしない) → 空き容量。
-/// 対象ごとの判定と複製は SourcePipeline。最後に (本番のみ) 古い退避フォルダーとログを整理する。
+/// 前提確認: 保存先の設定 → 間引き (dry run は間引かない) → 保存先の到達と目印 → PC 名の登録 (dry run はしない)。
+/// 対象ごとの判定・空き容量・複製は SourcePipeline。最後に (本番のみ) 古い退避フォルダーとログを整理する。
 /// </para>
 /// <para>
-/// 取り消し (OperationCanceledException) はそのまま投げる (報告は返さない)。
+/// 取り消し (OperationCanceledException) と、取り消しで robocopy を止められなかった (RobocopyStopFailedException) は
+/// そのまま投げる (整理も報告もしない)。
 /// </para>
 /// </summary>
 public sealed class BackupRunner
@@ -52,7 +53,7 @@ public sealed class BackupRunner
     }
 
     /// <exception cref="OperationCanceledException">取り消された。</exception>
-    /// <exception cref="ArgumentException">o.MachineName が保存先のフォルダー名として使えない (保存先に触る前に投げる)。</exception>
+    /// <exception cref="RobocopyStopFailedException">取り消されたが、robocopy の終了を確かめられなかった。</exception>
     public async Task<RunReport> RunAsync(BackupSettings settings, RunState state, RunOptions o, IProgress<string>? progress, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
@@ -67,10 +68,25 @@ public sealed class BackupRunner
         if (dest is null)
             return NotRun(NotRunReason.NoDestinationConfigured, "保存先が設定されていません", startedAt, DestinationCheck.UnknownFreeBytes, o);
 
+        if (string.IsNullOrWhiteSpace(dest.Path) || !Path.IsPathFullyQualified(dest.Path))
+        {
+            _log.Error(Module, $"保存先のパスが空か、完全なパスではありません: {dest.Path}");
+            return NotRun(NotRunReason.NoDestinationConfigured, "保存先が正しく設定されていません", startedAt, DestinationCheck.UnknownFreeBytes, o);
+        }
+
         if (!o.DryRun && Throttle.ShouldSkip(state, startedAt, settings.Schedule.MinHoursBetweenRuns, o.Force))
             return NotRun(NotRunReason.Throttled, "前回の成功から間もないため実行しません", startedAt, DestinationCheck.UnknownFreeBytes, o);
 
-        var layout = new DestinationLayout(dest.Path, o.MachineName);
+        DestinationLayout layout;
+        try
+        {
+            layout = new DestinationLayout(dest.Path, o.MachineName);
+        }
+        catch (ArgumentException e)
+        {
+            _log.Error(Module, $"保存先の中の PC 名フォルダーを決められません (PC 名 {o.MachineName})。", e);
+            return NotRun(NotRunReason.NoDestinationConfigured, "保存先の中の PC 名フォルダーを決められません", startedAt, DestinationCheck.UnknownFreeBytes, o);
+        }
 
         var check = _checkDestination(dest);
         switch (check.Status)
@@ -83,14 +99,12 @@ public sealed class BackupRunner
                 return NotRun(NotRunReason.MarkerMismatch, "保存先が違います (目印が一致しません)", startedAt, check.FreeBytes, o);
         }
 
+        // 空き容量は対象ごとに一覧の直後で判定する (SourcePipeline)。前回の BytesCopied からの見込みは、
+        // 初回の全量コピーの直後に誤って止めるので使わない。
         if (!o.DryRun)
-            RegisterMachine(check, dest, o.MachineName);
-
-        var estimate = EstimateBytes(state);
-        if (check.FreeBytes >= 0 && estimate > 0 && check.FreeBytes < estimate)
         {
-            return NotRun(NotRunReason.InsufficientSpace,
-                $"保存先の空き容量が足りません (必要 {estimate} バイト、空き {check.FreeBytes} バイト)", startedAt, check.FreeBytes, o);
+            ct.ThrowIfCancellationRequested();
+            RegisterMachine(check, dest, o.MachineName);
         }
 
         var pipeline = new SourcePipeline(_paths, _fs, _robocopy, _log, _checkDestination, _getAttributes,
@@ -100,18 +114,26 @@ public sealed class BackupRunner
         {
             ct.ThrowIfCancellationRequested();
             reports.Add(await RunSourceAsync(pipeline, source, ct).ConfigureAwait(false));
+            ct.ThrowIfCancellationRequested();
         }
 
         if (!o.DryRun)
+        {
+            ct.ThrowIfCancellationRequested();
             Purge(dest, layout, today, settings);
+        }
 
+        // 取り消された実行は報告を返さない (途中の結果を成功・失敗として記録させない)。
+        ct.ThrowIfCancellationRequested();
         var report = new RunReport(RunReport.Classify(reports), NotRunReason.None, startedAt, _clock(), reports, check.FreeBytes, o.DryRun);
         _log.Info(Module, $"{mode}を終えました: {report.Outcome} (対象 {reports.Count} 件)");
         return report;
     }
 
     /// <summary>
-    /// 1 対象を処理する。想定外の例外 (取り消しを除く) はその対象の失敗 (16) にして次の対象へ進む。
+    /// 1 対象を処理する。想定外の例外はその対象の失敗 (16) にして次の対象へ進む。
+    /// 取り消し (OperationCanceledException) と、取り消しで robocopy を止められなかった (RobocopyStopFailedException) は
+    /// そのまま投げる (robocopy がまだ動いているかもしれないので、次の対象にも整理にも進まない)。
     /// SourcePipeline は保存先に書く前に必ず確認を済ませるので、ここで捕まえても書きかけの状態で続けることはない。
     /// </summary>
     async Task<SourceReport> RunSourceAsync(SourcePipeline pipeline, SourceSettings source, CancellationToken ct)
@@ -120,7 +142,7 @@ public sealed class BackupRunner
         {
             return await pipeline.RunAsync(source, ct).ConfigureAwait(false);
         }
-        catch (Exception e) when (e is not OperationCanceledException)
+        catch (Exception e) when (e is not (OperationCanceledException or RobocopyStopFailedException))
         {
             _log.Error(Module, $"{source.DisplayName}: 想定外の誤りで失敗しました。", e);
             return new SourceReport(source.Id, source.DisplayName, SkipReason.None, RobocopyExitCode.Fatal, null, 0, 0, null);
@@ -156,19 +178,6 @@ public sealed class BackupRunner
         }
     }
 
-    /// <summary>前回の報告の BytesCopied の合計 (前回の記録が無ければ 0 = 判定しない)。負の値は数えず、溢れたら上限で止める。</summary>
-    static long EstimateBytes(RunState state)
-    {
-        long total = 0;
-        foreach (var s in state.LastReport?.Sources ?? [])
-        {
-            var b = s.Summary?.BytesCopied ?? 0;
-            if (b <= 0) continue;
-            total = total > long.MaxValue - b ? long.MaxValue : total + b;
-        }
-        return total;
-    }
-
     /// <summary>
     /// 古い退避フォルダーとログの整理 (本番のみ)。退避フォルダーは、保存先と目印をもう一度確かめ、PC 名フォルダーと
     /// _deleted が再解析ポイントでないときだけ整理する (_deleted の外の日付フォルダーを消さないため)。
@@ -182,7 +191,7 @@ public sealed class BackupRunner
             if (CanPurgeDeleted(dest, layout))
                 retention.PurgeDeleted(layout.DeletedRoot, today, settings.RetentionDays);
         }
-        catch (Exception e) when (e is ArgumentException or IOException or UnauthorizedAccessException)
+        catch (Exception e) when (e is not OperationCanceledException)
         {
             _log.Error(Module, "古い退避フォルダーの整理に失敗しました。", e);
         }
@@ -191,7 +200,7 @@ public sealed class BackupRunner
         {
             retention.PurgeLogs(_paths.LogDir, today, settings.LogRetentionDays);
         }
-        catch (Exception e) when (e is ArgumentException or IOException or UnauthorizedAccessException)
+        catch (Exception e) when (e is not OperationCanceledException)
         {
             _log.Error(Module, "古いログの整理に失敗しました。", e);
         }
