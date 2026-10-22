@@ -23,23 +23,30 @@ public static class PathRelation
         if (string.IsNullOrEmpty(path) || !Path.IsPathFullyQualified(path))
             throw new ArgumentException($"完全修飾のパスではありません: {path}", paramName);
 
-        var p = StripDevicePrefix(path.Replace('/', '\\'));
+        var p = StripDevicePrefix(path.Replace('/', '\\'), paramName);
         // GetFullPath は \\?\ 表記を正規化しないので、前置きを外したあとで呼ぶ。
         return Path.GetFullPath(p).TrimEnd('\\') + "\\";
     }
 
     /// <summary>
     /// \\?\UNC\server\share → \\server\share、\\?\X:\ → X:\ (\\.\ も同じ)。
+    /// \\?\X: (末尾の区切りなし) は X:\ に補う (X: のままだとドライブのカレントディレクトリに解決されるため)。
+    /// \\?\X:Backup のように X: の直後が区切りでないものは ArgumentException。
     /// それ以外のデバイス表記 (\\?\Volume{...} など) はそのまま返す。
     /// </summary>
-    private static string StripDevicePrefix(string p)
+    private static string StripDevicePrefix(string p, string paramName)
     {
         foreach (var prefix in new[] { @"\\?\", @"\\.\" })
         {
             if (!p.StartsWith(prefix, StringComparison.Ordinal)) continue;
             var rest = p[prefix.Length..];
             if (rest.StartsWith(@"UNC\", StringComparison.OrdinalIgnoreCase)) return @"\\" + rest[4..];
-            if (rest.Length >= 2 && char.IsAsciiLetter(rest[0]) && rest[1] == ':') return rest;
+            if (rest.Length >= 2 && char.IsAsciiLetter(rest[0]) && rest[1] == ':')
+            {
+                if (rest.Length == 2) return rest + "\\";
+                if (rest[2] != '\\') throw new ArgumentException($"ドライブの直後に区切りがありません: {p}", paramName);
+                return rest;
+            }
         }
         return p;
     }

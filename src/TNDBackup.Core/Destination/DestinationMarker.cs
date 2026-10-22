@@ -47,40 +47,48 @@ public static class DestinationMarker
         => Path.Combine(destinationRoot, DirName, FileName);
 
     /// <summary>
-    /// 新しい id で目印を作る。ファイルは排他作成 (FileMode.CreateNew) で書くので、既に在れば
-    /// (壊れた中身でも、別の PC が同時に作った直後でも) 上書きせず MarkerExistsException。
-    /// 上書きすると、同じ保存先を使う他の PC の照合が不一致になる。既存の保存先には AddMachine でつなぐ。
+    /// 新しい id で目印を作る。既に在れば (壊れた中身でも、別の PC が同時に作った直後でも)
+    /// 上書きせず MarkerExistsException。上書きすると、同じ保存先を使う他の PC の照合が不一致になる。
+    /// 既存の保存先には AddMachine でつなぐ。
+    /// 手順: 自分だけが持つ一意名の一時ファイル (.tndbackup\marker.&lt;guid&gt;.tmp) に全部書き、
+    /// File.Move(overwrite: false) で marker.json として公開する。失敗時に消すのは自分の一時ファイルだけで、
+    /// marker.json には一切触れない (片付けが他の PC の目印を消す経路を作らない)。
     /// </summary>
     public static MarkerFile Create(string destinationRoot, string machineName, string appVersion)
+        => Create(destinationRoot, machineName, appVersion, static (stream, bytes) => stream.Write(bytes));
+
+    /// <summary>テスト用の差し込み口: 一時ファイルへの書き込みを差し替えて、途中の失敗や競合を再現する。</summary>
+    internal static MarkerFile Create(string destinationRoot, string machineName, string appVersion, Action<Stream, byte[]> writeTemp)
     {
         var path = PathFor(destinationRoot);
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        var dir = Path.GetDirectoryName(path)!;
+        Directory.CreateDirectory(dir);
 
         var marker = new MarkerFile(Guid.NewGuid(), DateTimeOffset.Now, machineName, appVersion, [machineName]);
         var bytes = JsonSerializer.SerializeToUtf8Bytes(marker, JsonFile.Options);
-
-        FileStream stream;
-        try
-        {
-            stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
-        }
-        catch (IOException e) when (e.HResult is ErrorFileExists or ErrorAlreadyExists)
-        {
-            throw new MarkerExistsException(path, e);
-        }
+        var tmp = Path.Combine(dir, "marker." + Guid.NewGuid().ToString("N") + ".tmp");
 
         try
         {
-            using (stream)
+            using (var stream = new FileStream(tmp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             {
-                stream.Write(bytes);
+                writeTemp(stream, bytes);
                 stream.Flush(flushToDisk: true);
+            }
+
+            try
+            {
+                File.Move(tmp, path, overwrite: false);
+            }
+            catch (IOException e) when (e.HResult is ErrorFileExists or ErrorAlreadyExists)
+            {
+                throw new MarkerExistsException(path, e);
             }
         }
         catch
         {
-            // 排他作成できたのは自分のファイルなので、書きかけを残さない (残すと壊れた目印になる)。
-            try { File.Delete(path); } catch { /* 元の例外を優先する */ }
+            // 自分の一時ファイルだけを片付ける。path (marker.json) には触れない。
+            try { File.Delete(tmp); } catch { /* 元の例外を優先する */ }
             throw;
         }
         return marker;

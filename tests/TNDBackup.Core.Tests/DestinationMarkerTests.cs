@@ -101,6 +101,58 @@ public class DestinationMarkerTests
         Assert.True(DestinationMarker.Matches(empty with { Id = id }, id));
     }
 
+    [Fact]
+    public void Create_WriteFails_LeavesNoMarkerAndNoTmp()
+    {
+        var root = TestDir.New();
+        Assert.Throws<IOException>(() => DestinationMarker.Create(root, "PC-A", "0.1.0", (s, b) =>
+        {
+            s.Write(b, 0, b.Length / 2);
+            throw new IOException("network dropped");
+        }));
+        Assert.False(File.Exists(DestinationMarker.PathFor(root)));
+        Assert.Empty(Directory.GetFiles(Path.Combine(root, DestinationMarker.DirName), "*.tmp"));
+    }
+
+    [Fact]
+    public void Create_WriteFails_DoesNotDeleteMarkerPlacedMeanwhile()
+    {
+        // 書き込み中に別の PC が目印を置いた (その後 AddMachine で更新した) 場合でも、片付けで消さない。
+        var root = TestDir.New();
+        const string other = "{ \"id\": \"11111111-1111-1111-1111-111111111111\", \"machines\": [\"PC-B\", \"PC-C\"] }";
+        Assert.Throws<IOException>(() => DestinationMarker.Create(root, "PC-A", "0.1.0", (s, b) =>
+        {
+            File.WriteAllText(DestinationMarker.PathFor(root), other);
+            throw new IOException("network dropped");
+        }));
+        Assert.Equal(other, File.ReadAllText(DestinationMarker.PathFor(root)));
+        Assert.Empty(Directory.GetFiles(Path.Combine(root, DestinationMarker.DirName), "*.tmp"));
+    }
+
+    [Fact]
+    public void Create_MarkerPlacedBeforePublish_ThrowsExists_AndKeepsIt()
+    {
+        // 書き終えてから公開するまでの間に別の PC が目印を置いた場合は、上書きせず MarkerExistsException。
+        var root = TestDir.New();
+        const string other = "{ \"id\": \"11111111-1111-1111-1111-111111111111\", \"machines\": [\"PC-B\"] }";
+        Assert.Throws<MarkerExistsException>(() => DestinationMarker.Create(root, "PC-A", "0.1.0", (s, b) =>
+        {
+            s.Write(b);
+            File.WriteAllText(DestinationMarker.PathFor(root), other);
+        }));
+        Assert.Equal(other, File.ReadAllText(DestinationMarker.PathFor(root)));
+        Assert.Empty(Directory.GetFiles(Path.Combine(root, DestinationMarker.DirName), "*.tmp"));
+    }
+
+    [Fact]
+    public void Create_Success_LeavesOnlyMarker()
+    {
+        var root = TestDir.New();
+        DestinationMarker.Create(root, "PC-A", "0.1.0");
+        Assert.Equal(new[] { DestinationMarker.FileName },
+            Directory.GetFiles(Path.Combine(root, DestinationMarker.DirName)).Select(Path.GetFileName));
+    }
+
     private static void WriteMarker(string root, string content)
     {
         Directory.CreateDirectory(Path.Combine(root, DestinationMarker.DirName));

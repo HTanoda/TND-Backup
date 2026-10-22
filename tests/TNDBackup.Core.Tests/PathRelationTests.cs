@@ -21,6 +21,8 @@ public class PathRelationTests
     [InlineData(@"\\.\D:\Backup\sub", @"D:\Backup", true)]
     [InlineData(@"\\?\D:\Backup2", @"D:\Backup", false)]
     [InlineData(@"D:\Other\..\Backup\sub", @"D:\Backup", true)]
+    [InlineData(@"\\?\D:", @"D:\Backup", true)]
+    [InlineData(@"\\?\D:", @"E:\Backup", false)]
     public void IsSameOrNested(string a, string b, bool expected) => Assert.Equal(expected, PathRelation.IsSameOrNested(a, b));
 
     [Theory]
@@ -29,6 +31,8 @@ public class PathRelationTests
     [InlineData(@"D:Backup")]
     [InlineData(@"\Backup")]
     [InlineData("")]
+    [InlineData(@"\\?\D:Backup")]
+    [InlineData(@"\\.\D:Backup")]
     public void IsSameOrNested_NotFullyQualified_Throws(string relative)
     {
         Assert.Throws<ArgumentException>(() => PathRelation.IsSameOrNested(relative, @"D:\Backup"));
