@@ -245,8 +245,74 @@ public class RobocopyListParserTests
         Assert.Equal(@"\\?\C:\a\b ", RobocopyListParser.ToExtendedPath(@"C:\a\b "));
         Assert.Equal(@"\\?\UNC\nas\s\a", RobocopyListParser.ToExtendedPath(@"\\nas\s\a"));
         Assert.Equal(@"\\?\C:\a", RobocopyListParser.ToExtendedPath(@"\\?\C:\a"));
-        Assert.Equal(@"C:\a\..\b", RobocopyListParser.ToExtendedPath(@"C:\a\..\b"));
         Assert.Equal(@"a\b", RobocopyListParser.ToExtendedPath(@"a\b"));
+    }
+
+    // 保存先のルートが非正規形 (末尾ピリオドのセグメント) でも、robocopy・目印・退避と同じく正規化後の場所を見る。
+    // "Backup." という名前のフォルダーは作らない。実体は正規化後の "Backup" にだけ在る。
+    [Fact]
+    public void Parse_NonCanonicalRoots_TrailingDot_StillFindsOverwriteAndExtra()
+    {
+        var root = TestDir.New();
+        var mirReal = Path.Combine(root, "Backup", "PC-A", "Docs");
+        var srcReal = Path.Combine(root, "src");
+        Directory.CreateDirectory(mirReal);
+        Directory.CreateDirectory(srcReal);
+        File.WriteAllText(Path.Combine(mirReal, "a.txt"), "old");
+        Assert.False(Directory.Exists(@"\\?\" + Path.Combine(root, "Backup."))); // 非正規形の名前のフォルダーは無い
+
+        var lines = new[]
+        {
+            // robocopy が出すパスは正規化後の形
+            $"\t        新しい\t\t       3\t{Path.Combine(srcReal, "a.txt")}",
+            $"\t  *EXTRA File \t\t       2\t{Path.Combine(mirReal, "gone.txt")}",
+        };
+        var cs = RobocopyListParser.Parse(lines, root + @"\src.", root + @"\Backup.\PC-A\Docs");
+
+        Assert.Equal("a.txt", Assert.Single(cs.Overwrites).RelativePath);
+        Assert.Equal("gone.txt", Assert.Single(cs.Extras).RelativePath);
+        Assert.Equal((0, 0), (cs.NewFiles, cs.Unclassified));
+    }
+
+    [Fact]
+    public void Parse_NonCanonicalRoots_DotDot_StillFindsOverwrite()
+    {
+        var root = TestDir.New();
+        var mirReal = Path.Combine(root, "Backup", "PC-A", "Docs");
+        var srcReal = Path.Combine(root, "src");
+        Directory.CreateDirectory(mirReal);
+        Directory.CreateDirectory(srcReal);
+        // 末尾空白の名前 (\\?\ でないと作れない)。ルートに .. があっても \\?\ 付きの照会が正規化後の場所を指すこと
+        File.WriteAllText(@"\\?\" + Path.Combine(mirReal, "sp.txt "), "old");
+
+        var lines = new[] { $"\t        新しい\t\t       3\t{Path.Combine(srcReal, "sp.txt ")}" };
+        var cs = RobocopyListParser.Parse(lines, root + @"\x\..\src\", root + @"\y\..\Backup\PC-A\.\Docs");
+
+        Assert.Equal("sp.txt ", Assert.Single(cs.Overwrites).RelativePath);
+        Assert.Equal((0, 0), (cs.NewFiles, cs.Unclassified));
+    }
+
+    [Fact]
+    public void ProbeAttributes_FallsBackToPlainPath_OnlyWhenExtendedSaysNotFound()
+    {
+        var seen = new List<string>();
+        FileAttributes Raw(string p)
+        {
+            seen.Add(p);
+            return p.StartsWith(@"\\?\") ? throw new DirectoryNotFoundException(p) : FileAttributes.Normal;
+        }
+        Assert.Equal(FileAttributes.Normal, RobocopyListParser.ProbeAttributes(@"E:\m\a.txt", Raw));
+        Assert.Equal(new[] { @"\\?\E:\m\a.txt", @"E:\m\a.txt" }, seen);
+
+        // 両方で無ければ「無い」(例外) のまま。前置で見えたら 2 回目は見に行かない
+        Assert.Throws<FileNotFoundException>(() => RobocopyListParser.ProbeAttributes(@"E:\m\b.txt", _ => throw new FileNotFoundException()));
+        int calls = 0;
+        RobocopyListParser.ProbeAttributes(@"E:\m\c.txt", _ => { calls++; return FileAttributes.Normal; });
+        Assert.Equal(1, calls);
+        // 前置での失敗が「無い」以外なら、前置なしでは見に行かずにそのまま返す
+        calls = 0;
+        Assert.Throws<UnauthorizedAccessException>(() => RobocopyListParser.ProbeAttributes(@"E:\m\d.txt", _ => { calls++; throw new UnauthorizedAccessException(); }));
+        Assert.Equal(1, calls);
     }
 
     // 実機 (コードページ 932) で、存在しないドライブを複製先にした一覧そのもの。{S} は元のルート。

@@ -38,13 +38,20 @@ public static class RobocopyListParser
     enum MirrorEntry { Missing, File, Directory }
 
     public static ChangeSet Parse(IEnumerable<string> logLines, string sourceRoot, string mirrorRoot)
-        => Parse(logLines, sourceRoot, mirrorRoot, p => File.GetAttributes(ToExtendedPath(p)));
+        => Parse(logLines, sourceRoot, mirrorRoot, p => ProbeAttributes(p, File.GetAttributes));
 
+    /// <param name="sourceRoot">元のルート。Win32 の正規化 (Path.GetFullPath) を通してから使う。</param>
+    /// <param name="mirrorRoot">
+    /// 複製のルート。Win32 の正規化を通してから使う (robocopy・目印・退避は "E:\Backup." を "E:\Backup" として扱うので、
+    /// 照会と行の照合もそれにそろえる)。
+    /// </param>
     /// <param name="getAttributes">
-    /// 複製側の対応パスを見に行く関数 (テストの差し込み口)。FileNotFound / DirectoryNotFound だけを「無い」とする。
+    /// 複製側の対応パス (正規化したルート + 相対パス、前置なし) を見に行く関数 (テストの差し込み口)。
+    /// FileNotFound / DirectoryNotFound だけを「無い」とする。
     /// </param>
     internal static ChangeSet Parse(IEnumerable<string> logLines, string sourceRoot, string mirrorRoot, Func<string, FileAttributes> getAttributes)
     {
+        // 行の照合と複製側の照会は、同じ 1 回の正規化の結果から作る (片方だけ非正規形にしない)
         var src = NormalizeRoot(sourceRoot);
         var mir = NormalizeRoot(mirrorRoot);
         var extras = new List<ChangeItem>();
@@ -130,20 +137,53 @@ public static class RobocopyListParser
     }
 
     /// <summary>
-    /// \\?\ を前置して、末尾の空白やピリオドを Win32 の正規化で削らせない
-    /// ("report.txt " が "report.txt" として照会されると、無い扱いになって退避されない)。
-    /// 完全修飾でない、または . / .. を含むパスは前置せずに返す (\\?\ は正規化しないため)。
+    /// 複製側の照会。まず \\?\ 付きで見に行き (末尾の空白やピリオドを Win32 の正規化で削らせない。
+    /// "report.txt " が "report.txt" として照会されると、無い扱いになって退避されない)、
+    /// FileNotFound / DirectoryNotFound なら前置なしでもう 1 回だけ見に行く
+    /// (どちらかの見え方で在るなら新規にはしない)。2 回目の例外はそのまま返す。
+    /// </summary>
+    /// <param name="path">正規化済みのルート + 相対パス。</param>
+    internal static FileAttributes ProbeAttributes(string path, Func<string, FileAttributes> getRaw)
+    {
+        var extended = ToExtendedPath(path);
+        if (extended == path)
+            return getRaw(path);
+        try
+        {
+            return getRaw(extended);
+        }
+        catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return getRaw(path);
+        }
+    }
+
+    /// <summary>
+    /// 完全修飾のパスに \\?\ (UNC は \\?\UNC\) を前置する。前置済みと、完全修飾でないパスはそのまま返す。
+    /// \\?\ は正規化しないので、ルートは呼び出し前に NormalizeRoot で正規化しておくこと。
     /// </summary>
     internal static string ToExtendedPath(string path)
     {
         if (path.StartsWith(@"\\?\", StringComparison.Ordinal) || path.StartsWith(@"\\.\", StringComparison.Ordinal))
             return path;
-        if (!Path.IsPathFullyQualified(path) || path.Contains(@"\.\", StringComparison.Ordinal) || path.Contains(@"\..\", StringComparison.Ordinal))
+        if (!Path.IsPathFullyQualified(path))
             return path;
         return path.StartsWith(@"\\", StringComparison.Ordinal) ? @"\\?\UNC\" + path[2..] : @"\\?\" + path;
     }
 
-    static string NormalizeRoot(string root) => root.Replace('/', '\\').TrimEnd('\\');
+    /// <summary>
+    /// ルートを Win32 の正規化 (Path.GetFullPath: 区切りの統一、. / .. の解決、セグメント末尾のピリオドの除去) に通し、
+    /// 末尾の区切りを落とす。\\?\ / \\.\ 付きは正規化されない表記なのでそのまま使う。
+    /// </summary>
+    static string NormalizeRoot(string root)
+    {
+        var r = root.Replace('/', '\\');
+        if (r.Length == 0)
+            return "";
+        if (!r.StartsWith(@"\\?\", StringComparison.Ordinal) && !r.StartsWith(@"\\.\", StringComparison.Ordinal))
+            r = Path.GetFullPath(r);
+        return r.TrimEnd('\\');
+    }
 
     /// <summary>root 配下なら root と区切りを除いた相対パス (大文字小文字は区別しない)。</summary>
     static bool TryRelative(string fullPath, string normalizedRoot, out string relative)
