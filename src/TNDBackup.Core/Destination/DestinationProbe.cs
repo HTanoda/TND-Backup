@@ -12,8 +12,16 @@ public enum DestinationStatus
     MarkerMismatch,
 }
 
-/// <summary>保存先の確認結果。Marker と FreeBytes は Ok のときだけ意味を持つ (それ以外は null / 0)。</summary>
-public sealed record DestinationCheck(DestinationStatus Status, MarkerFile? Marker, long FreeBytes);
+/// <summary>
+/// 保存先の確認結果。
+/// Marker: Ok のときは目印。MarkerMismatch で id が違うときは読めた目印、目印が壊れていて照合できないときは null。それ以外は null。
+/// FreeBytes: Ok で空き容量を取れたときだけ 0 以上。取れなかった・測っていないときは -1 (UnknownFreeBytes = 不明)。
+/// -1 を「空きが無い」と読まないこと。
+/// </summary>
+public sealed record DestinationCheck(DestinationStatus Status, MarkerFile? Marker, long FreeBytes)
+{
+    public const long UnknownFreeBytes = -1;
+}
 
 /// <summary>保存先に届くか、目印が settings と一致するかを確かめる。</summary>
 public sealed class DestinationProbe(IFileSystemProbe fs)
@@ -30,10 +38,11 @@ public sealed class DestinationProbe(IFileSystemProbe fs)
                 return Unreachable;
         }
 
+        MarkerVerification result;
         MarkerFile? marker;
         try
         {
-            marker = DestinationMarker.TryRead(d.Path);
+            (result, marker) = DestinationMarker.Evaluate(d.Path, d.MarkerId);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
@@ -42,22 +51,25 @@ public sealed class DestinationProbe(IFileSystemProbe fs)
             return Unreachable;
         }
 
-        if (marker is null) return new DestinationCheck(DestinationStatus.MarkerMissing, null, 0);
-        if (marker.Id != d.MarkerId) return new DestinationCheck(DestinationStatus.MarkerMismatch, marker, 0);
-        return new DestinationCheck(DestinationStatus.Ok, marker, FreeBytes(d.Path));
+        return result switch
+        {
+            MarkerVerification.Ok => new DestinationCheck(DestinationStatus.Ok, marker, QueryFreeBytes(d.Path)),
+            MarkerVerification.Missing => new DestinationCheck(DestinationStatus.MarkerMissing, null, DestinationCheck.UnknownFreeBytes),
+            _ => new DestinationCheck(DestinationStatus.MarkerMismatch, marker, DestinationCheck.UnknownFreeBytes),
+        };
     }
 
-    private static readonly DestinationCheck Unreachable = new(DestinationStatus.Unreachable, null, 0);
+    private static readonly DestinationCheck Unreachable = new(DestinationStatus.Unreachable, null, DestinationCheck.UnknownFreeBytes);
 
     /// <summary>
     /// 呼び出し元が使える空き容量。DriveInfo は UNC パスを扱えないため GetDiskFreeSpaceExW を使う。
-    /// 取れなければ 0。
+    /// 取れなければ -1 (不明)。0 は「本当に空きが 0」のときだけ返る。
     /// </summary>
-    private static long FreeBytes(string path)
+    internal static long QueryFreeBytes(string path)
     {
         // UNC の場合は末尾の \ が必須 (ドライブ文字のパスでも付けて問題ない)。
         var dir = path.EndsWith('\\') ? path : path + "\\";
-        if (!GetDiskFreeSpaceExW(dir, out var available, out _, out _)) return 0;
+        if (!GetDiskFreeSpaceExW(dir, out var available, out _, out _)) return DestinationCheck.UnknownFreeBytes;
         return available > long.MaxValue ? long.MaxValue : (long)available;
     }
 

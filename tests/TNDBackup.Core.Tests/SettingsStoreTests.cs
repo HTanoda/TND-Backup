@@ -28,8 +28,31 @@ public class SettingsStoreTests
             Destination = new DestinationSettings(@"E:\TND Backup", Guid.NewGuid()) };
         SettingsStore.Save(path, s);
         Assert.Equal(s, SettingsStore.Load(path));
-        Assert.False(File.Exists(path + ".tmp"));
+        Assert.Empty(Directory.GetFiles(Path.GetDirectoryName(path)!, "*.tmp"));
         Assert.Contains("\"retentionDays\": 45", File.ReadAllText(path));
+    }
+
+    [Fact]
+    public void WriteAtomic_FailedReplace_LeavesNoTmp()
+    {
+        // 差し替え先にフォルダーを置いて File.Move を失敗させる。一時ファイルは片付けられていること。
+        var dir = TestDir.New();
+        var path = Path.Combine(dir, "settings.json");
+        Directory.CreateDirectory(path);
+        Assert.ThrowsAny<Exception>(() => JsonFile.WriteAtomic(path, BackupSettings.Default));
+        Assert.Empty(Directory.GetFiles(dir, "*.tmp"));
+    }
+
+    [Fact]
+    public void WriteAtomic_DoesNotTouchAnotherWritersTmp()
+    {
+        // 共有先で別の PC が書いている途中の一時ファイル (旧来の固定名) を壊さない。
+        var dir = TestDir.New();
+        var path = Path.Combine(dir, "settings.json");
+        File.WriteAllText(path + ".tmp", "other writer");
+        JsonFile.WriteAtomic(path, BackupSettings.Default);
+        Assert.Equal("other writer", File.ReadAllText(path + ".tmp"));
+        Assert.Single(Directory.GetFiles(dir, "*.tmp"));
     }
 
     [Theory]

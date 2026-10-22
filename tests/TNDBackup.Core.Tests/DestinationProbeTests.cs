@@ -71,8 +71,53 @@ public class DestinationProbeTests
         var c = new DestinationProbe(fs).Check(new DestinationSettings(@"\\nas\share\TND Backup", Guid.NewGuid()));
         Assert.Equal(DestinationStatus.Unreachable, c.Status);
         Assert.Null(c.Marker);
-        Assert.Equal(0, c.FreeBytes);
+        Assert.Equal(DestinationCheck.UnknownFreeBytes, c.FreeBytes);
     }
+
+    [Fact]
+    public void Check_EmptyMarkerIdInSettings_Mismatch()
+    {
+        // 手書きの settings で markerId を省くと Guid.Empty になる。書き込みを許してはいけない。
+        var root = TestDir.New();
+        DestinationMarker.Create(root, "PC-A", "0.1.0");
+        var c = new DestinationProbe(new RealFileSystemProbe()).Check(new DestinationSettings(root, Guid.Empty));
+        Assert.Equal(DestinationStatus.MarkerMismatch, c.Status);
+    }
+
+    [Fact]
+    public void Check_EmptyIdOnBothSides_Mismatch()
+    {
+        // 目印の id も Guid.Empty、settings も Guid.Empty の組み合わせ (一致に見えてしまう形)。
+        var root = TestDir.New();
+        Directory.CreateDirectory(Path.Combine(root, DestinationMarker.DirName));
+        File.WriteAllText(DestinationMarker.PathFor(root),
+            "{ \"id\": \"00000000-0000-0000-0000-000000000000\", \"machines\": [\"PC-A\"] }");
+        var c = new DestinationProbe(new RealFileSystemProbe()).Check(new DestinationSettings(root, Guid.Empty));
+        Assert.Equal(DestinationStatus.MarkerMismatch, c.Status);
+        Assert.Null(c.Marker);
+    }
+
+    [Theory]
+    [InlineData("{ not json")]
+    [InlineData("null")]
+    [InlineData("{}")]
+    public void Check_UncheckableMarker_MismatchWithoutMarker(string content)
+    {
+        var root = TestDir.New();
+        Directory.CreateDirectory(Path.Combine(root, DestinationMarker.DirName));
+        File.WriteAllText(DestinationMarker.PathFor(root), content);
+        var c = new DestinationProbe(new RealFileSystemProbe()).Check(new DestinationSettings(root, Guid.NewGuid()));
+        Assert.Equal(DestinationStatus.MarkerMismatch, c.Status);
+        Assert.Null(c.Marker);
+    }
+
+    [Fact]
+    public void QueryFreeBytes_Unreachable_IsUnknown()
+        => Assert.Equal(DestinationCheck.UnknownFreeBytes, DestinationProbe.QueryFreeBytes(@"\\127.0.0.1\nonexistent$\"));
+
+    [Fact]
+    public void QueryFreeBytes_LocalFolder_NonNegative()
+        => Assert.True(DestinationProbe.QueryFreeBytes(TestDir.New()) >= 0);
 }
 
 public class RealFileSystemProbeTests

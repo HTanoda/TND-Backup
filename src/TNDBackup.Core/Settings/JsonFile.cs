@@ -46,15 +46,17 @@ public static class JsonFile
     }
 
     /// <summary>
-    /// path + ".tmp" に全部書いてから差し替える。書き込み途中で落ちても path は
+    /// path + "." + GUID + ".tmp" に全部書いてから差し替える。書き込み途中で落ちても path は
     /// 「前回の完全な内容」か「今回の完全な内容」のどちらかになる。
+    /// 一時ファイル名を書き込みごとに変えるのは、共有先で複数の PC が同時に書いても一時ファイルが
+    /// 衝突しないようにするため (失敗時に片付けるのも自分の一時ファイルだけになる)。
     /// </summary>
     public static void WriteAtomic<T>(string path, T value)
     {
         var dir = Path.GetDirectoryName(Path.GetFullPath(path));
         if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
 
-        var tmp = path + ".tmp";
+        var tmp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         var json = JsonSerializer.Serialize(value, Options);
         try
         {
