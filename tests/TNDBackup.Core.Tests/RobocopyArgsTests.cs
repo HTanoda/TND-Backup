@@ -16,6 +16,7 @@ public class RobocopyArgsTests
     {
         var a = RobocopyArgs.ForList(new RobocopyJob(@"C:\s", @"E:\m", Array.Empty<string>(), Array.Empty<string>(), @"C:\l\l.log"));
         Assert.Contains("/L", a); Assert.Contains("/FP", a); Assert.Contains("/BYTES", a);
+        Assert.Contains("/R:1", a); Assert.Contains("/W:1", a);
         Assert.DoesNotContain("/NFL", a); Assert.DoesNotContain("/MT:8", a);
     }
 
@@ -23,7 +24,7 @@ public class RobocopyArgsTests
     public void ForList_ExactOrder_WithExcludes()
     {
         var j = new RobocopyJob(@"C:\s", @"E:\m", new[] { "node_modules", ".git" }, new[] { @"C:\s\x y" }, @"C:\l\l.log");
-        Assert.Equal(new[] { @"C:\s", @"E:\m", "/L", "/MIR", "/XJ", "/NP", "/NJH", "/NDL", "/FP", "/BYTES", "/XA:SO", "/FFT", "/DST", @"/UNILOG:C:\l\l.log", "/XD", "node_modules", ".git", @"C:\s\x y" },
+        Assert.Equal(new[] { @"C:\s", @"E:\m", "/L", "/MIR", "/XJ", "/R:1", "/W:1", "/NP", "/NJH", "/NDL", "/FP", "/BYTES", "/XA:SO", "/FFT", "/DST", @"/UNILOG:C:\l\l.log", "/XD", "node_modules", ".git", @"C:\s\x y" },
                      RobocopyArgs.ForList(j));
     }
 

@@ -13,9 +13,12 @@ public sealed record RobocopyJob(string Source, string Mirror, IReadOnlyList<str
 /// </summary>
 public static class RobocopyArgs
 {
-    /// <summary>一覧だけを出す (何も変えない)。一覧の行は完全パスと大きさ (バイト) を含む。</summary>
+    /// <summary>
+    /// 一覧だけを出す (何も変えない)。一覧の行は完全パスと大きさ (バイト) を含む。
+    /// /R:1 /W:1 が無いと、届かない複製先で既定の再試行 (100 万回、30 秒ごと) に入り、事実上終わらない。
+    /// </summary>
     public static IReadOnlyList<string> ForList(RobocopyJob j)
-        => Build(j, "/L", "/MIR", "/XJ", "/NP", "/NJH", "/NDL", "/FP", "/BYTES", "/XA:SO", "/FFT", "/DST");
+        => Build(j, "/L", "/MIR", "/XJ", "/R:1", "/W:1", "/NP", "/NJH", "/NDL", "/FP", "/BYTES", "/XA:SO", "/FFT", "/DST");
 
     /// <summary>本番の複製。</summary>
     public static IReadOnlyList<string> ForMirror(RobocopyJob j)
