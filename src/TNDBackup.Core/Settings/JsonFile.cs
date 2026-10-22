@@ -1,0 +1,66 @@
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace TNDBackup.Core.Settings;
+
+/// <summary>
+/// settings.json / state.json 共通の JSON 読み書き。
+/// camelCase・インデント付き・enum は文字列・null は書かない・改行は LF。
+/// </summary>
+public static class JsonFile
+{
+    public static readonly JsonSerializerOptions Options = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        WriteIndented = true,
+        NewLine = "\n",
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+        Converters = { new JsonStringEnumConverter() },
+    };
+
+    /// <summary>
+    /// ファイルを読んで T にする。ファイルが無ければ default。
+    /// 壊れた JSON は JsonException のまま呼び出し側へ出す (握りつぶさない)。
+    /// </summary>
+    public static T? Read<T>(string path)
+    {
+        string json;
+        try
+        {
+            json = File.ReadAllText(path, Encoding.UTF8);
+        }
+        catch (FileNotFoundException)
+        {
+            return default;
+        }
+        catch (DirectoryNotFoundException)
+        {
+            return default;
+        }
+        return JsonSerializer.Deserialize<T>(json, Options);
+    }
+
+    /// <summary>
+    /// path + ".tmp" に全部書いてから差し替える。書き込み途中で落ちても path は
+    /// 「前回の完全な内容」か「今回の完全な内容」のどちらかになる。
+    /// </summary>
+    public static void WriteAtomic<T>(string path, T value)
+    {
+        var dir = Path.GetDirectoryName(Path.GetFullPath(path));
+        if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+
+        var tmp = path + ".tmp";
+        var json = JsonSerializer.Serialize(value, Options);
+        try
+        {
+            File.WriteAllText(tmp, json, new UTF8Encoding(false));
+            File.Move(tmp, path, overwrite: true);
+        }
+        catch
+        {
+            try { File.Delete(tmp); } catch { /* 元の例外を優先する */ }
+            throw;
+        }
+    }
+}
