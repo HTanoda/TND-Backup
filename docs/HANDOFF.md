@@ -1,19 +1,19 @@
 # HANDOFF — TND Backup (次のセッションが最初に読む)
 
-更新: 2026-10-23 (計画 1 の最終レビューの修正波 F1〜F12 の後)
+更新: 2026-10-23 (計画 1 の最終レビュー・修正波・再レビューまで完了)
 
 ## いまの状態
 
-- ブランチ `feature/core` (main から分岐)。計画 1/2 ([docs/superpowers/plans/2026-10-22-tnd-backup-core.md](superpowers/plans/2026-10-22-tnd-backup-core.md)): **Task 1〜10 完了。最終の全体レビュー実施済み、その修正波 (F1〜F5、F7〜F12) を実装済み。修正波の再レビュー待ち。**
+- ブランチ `feature/core` (main から分岐)。計画 1/2 ([docs/superpowers/plans/2026-10-22-tnd-backup-core.md](superpowers/plans/2026-10-22-tnd-backup-core.md)): **計画 1 は完了。** Task 1〜10 完了、最終の全体レビュー (Claude + Codex) → 修正波 (F1〜F5、F7〜F12) → 再レビュー → 小修正 (M1〜M4) → 再確認まで済み、Critical / Important の残りなし。main へのマージ (または PR) は利用者の判断待ち。
 - Core (`src/TNDBackup.Core`) と画面なしの Cli (`src/TNDBackup.Cli`、`--run` / `--dry-run`) が動く。UI (WinUI 3)、予約登録、通知、インストーラーは未着手 (計画 2)。
 - テスト: 450 件合格 (統合テストは実 `robocopy.exe` を使う)。
 - 台帳 (ledger): `.superpowers/sdd/2026-10-22-tnd-backup-core/progress.md` (作者のローカル、git 管理外。公開リポジトリには無い)。`Task N: complete` の行があるタスクは再実行しない。各タスクの Minor (deferred) は台帳の `minor (deferred)` 行に、最終レビューの指摘と裁定は同じフォルダーの `final-fix-findings.md` にある (どちらも作者のローカル)。
 
 ## 次にやること (この順)
 
-1. 修正波の再レビュー (最終レビューの指摘 F1〜F12 の範囲)。
-2. `finishing-a-development-branch` でブランチを仕上げる。
-3. 計画 2 の計画書を書く (設計書 §6.5〜6.8、§8)。画面・復元・予約 (タスク スケジューラ)・多言語・インストーラー。
+1. ブランチの仕上げ (利用者の選択: main へローカルでマージ / push して PR / そのまま保持)。マージ後に台帳フォルダー (`.superpowers/sdd/...`) を削除してよい (記録は git とこの文書に移っている)。
+2. 利用者に確認する設計判断: 元フォルダーが「アクセス拒否 (Unreachable)」のときを警告 (現状、設計書 §6.3 どおり) のままにするか失敗に格上げするか (下の「保留」F6)。
+3. 計画 2 の計画書を書く (設計書 §6.5〜6.8、§8)。画面・復元・予約 (タスク スケジューラ)・通知 (警告の連続日数を含む)・多言語・インストーラー。受け入れ確認の項目 (NAS での `FinalPath`、ルート junction と `/XJ`) も計画 2 に入れる。
 
 ## 検証手順
 
