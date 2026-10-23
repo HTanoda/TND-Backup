@@ -14,8 +14,32 @@ public enum SkipReason { None, SourceMissing, SourceUnreachable, SourceEmpty, Gu
 /// <summary>
 /// 実行せずに終わった理由 (Outcome が NotRun のとき)。InsufficientSpace は互換のために残しているが、
 /// BackupRunner は使わない (空き容量は対象ごとに一覧の直後で判定し、足りない対象を失敗にする)。
+/// NoSourcesConfigured は有効な対象が 0 件。InvalidSettings は設定の矛盾 (中身は RunReport.SettingsIssue)。
+/// 値を足したら、switch 式 (Cli の ReportText、StateStore) に腕を足す (足し忘れはビルドエラー CS8509)。
 /// </summary>
-public enum NotRunReason { None, DestinationUnreachable, MarkerMissing, MarkerMismatch, Throttled, InsufficientSpace, NoDestinationConfigured }
+public enum NotRunReason
+{
+    None, DestinationUnreachable, MarkerMissing, MarkerMismatch, Throttled, InsufficientSpace, NoDestinationConfigured,
+    NoSourcesConfigured, InvalidSettings,
+}
+
+/// <summary>NotRunReason.InvalidSettings の中身 (それ以外の報告では None)。</summary>
+public enum SettingsIssue
+{
+    None,
+
+    /// <summary>有効な対象に id が無い (Guid.Empty。手書きの JSON で省いた)。state.json の対象ごとの状態が潰れる。</summary>
+    MissingId,
+
+    /// <summary>有効な対象の id が重なっている。</summary>
+    DuplicateId,
+
+    /// <summary>有効な対象の表示名が、大文字小文字を区別せずに重なっている (同じ複製フォルダー・退避フォルダーになる)。</summary>
+    DuplicateDisplayName,
+
+    /// <summary>データの置き場 (設定・状態・ログ) が保存先か有効な対象と同じか入れ子。</summary>
+    DataRootOverlap,
+}
 
 /// <summary>保存先の空き容量が足りなかった (その対象は失敗)。</summary>
 /// <param name="RequiredBytes">一覧から見込んだ、この対象で書き込む量 (新規 + 上書き)。</param>
@@ -36,6 +60,7 @@ public sealed record SourceReport(
     int StagingFailures = 0,
     SpaceShortage? Space = null);
 
+/// <param name="SettingsIssue">NotRun が InvalidSettings のときの中身。それ以外は None。</param>
 public sealed record RunReport(
     RunOutcome Outcome,
     NotRunReason NotRun,
@@ -43,7 +68,8 @@ public sealed record RunReport(
     DateTimeOffset EndedAt,
     IReadOnlyList<SourceReport> Sources,
     long DestinationFreeBytes,
-    bool DryRun)
+    bool DryRun,
+    SettingsIssue SettingsIssue = SettingsIssue.None)
 {
     /// <summary>プロセスの終了コード。成功と警告つき成功は 0、失敗は 1、実行せずは 2。</summary>
     [JsonIgnore]
@@ -75,13 +101,14 @@ public sealed record RunReport(
            && EndedAt == other.EndedAt
            && DestinationFreeBytes == other.DestinationFreeBytes
            && DryRun == other.DryRun
+           && SettingsIssue == other.SettingsIssue
            && Sources.SequenceEqual(other.Sources);
 
     public override int GetHashCode()
     {
         var h = new HashCode();
         h.Add(Outcome); h.Add(NotRun); h.Add(StartedAt); h.Add(EndedAt);
-        h.Add(DestinationFreeBytes); h.Add(DryRun);
+        h.Add(DestinationFreeBytes); h.Add(DryRun); h.Add(SettingsIssue);
         foreach (var s in Sources) h.Add(s);
         return h.ToHashCode();
     }

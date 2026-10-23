@@ -40,7 +40,12 @@ public class BackupRunnerTests
         public string Root { get; } = TestDir.New();
         public string Src { get; }
         public string Dest { get; }
-        public string Data { get; }
+
+        /// <summary>
+        /// データの置き場。元・保存先と重なると実行しないので (BackupRunner の前提確認)、Root の外の別フォルダーに置く
+        /// (Root を元にする「保存先が元の中」のテストで、置き場まで元の中に入らないように)。
+        /// </summary>
+        public string Data { get; set; } = Path.Combine(TestDir.New(), "data");
         public Guid MarkerId { get; }
         public FakeFileSystemProbe Fs { get; } = new();
         public FakeRobocopyRunner Robo { get; } = new();
@@ -55,7 +60,6 @@ public class BackupRunnerTests
         {
             Src = Path.Combine(Root, "src");
             Dest = Path.Combine(Root, "dest");
-            Data = Path.Combine(Root, "data");
             Directory.CreateDirectory(Src);
             Directory.CreateDirectory(Dest);
             MarkerId = DestinationMarker.Create(Dest, "PC-A", "1.0.0").Id;
@@ -256,6 +260,142 @@ public class BackupRunnerTests
         Assert.Equal(RunOutcome.NotRun, r.Outcome);
         Assert.Equal(NotRunReason.NoDestinationConfigured, r.NotRun);
         Assert.Empty(env.Robo.Calls);
+    }
+
+    // ---- 設定の前提確認 (対象 0 件 / 表示名・Id の衝突 / データの置き場の重なり) -------------------------
+
+    /// <summary>実行しなかったうえに、保存先に何も書いていない (PC 名の登録も、PC 名フォルダーも無い)。</summary>
+    static void AssertNothingWritten(Env env)
+    {
+        Assert.Empty(env.Robo.Calls);
+        Assert.Equal(new[] { "PC-A" }, env.Machines());
+        Assert.False(Directory.Exists(Path.Combine(env.Dest, "PC-B")));
+        Assert.False(Directory.Exists(env.MachineRoot));
+    }
+
+    [Theory]
+    [InlineData(false, false)]   // 対象が無い
+    [InlineData(true, false)]    // 全対象が無効
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task NoEnabledSources_NotRun_AndLastSuccessDoesNotAdvance(bool allDisabled, bool dryRun)
+    {
+        var env = new Env();
+        var settings = allDisabled ? env.Settings(env.Source with { Enabled = false }) : env.Settings() with { Sources = [] };
+        var prev = RunState.Empty with { LastSuccess = Start.AddDays(-2) };
+
+        var r = await env.Run(Env.Options(dryRun: dryRun, machine: "PC-B"), prev, settings);
+
+        Assert.Equal(RunOutcome.NotRun, r.Outcome);
+        Assert.Equal(NotRunReason.NoSourcesConfigured, r.NotRun);
+        Assert.Equal(2, r.ExitCode);
+        Assert.Empty(r.Sources);
+        Assert.Equal(prev.LastSuccess, StateStore.Apply(prev, r).LastSuccess);
+        AssertNothingWritten(env);
+        Assert.Contains(env.Log.Entries, e => e.Module == "run" && e.Level == "Warn" && e.Message.Contains("対象が設定されていません"));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DisplayNamesDifferingOnlyInCase_NotRun_InvalidSettings(bool dryRun)
+    {
+        // Docs と docs は Windows では同じ複製フォルダー・退避フォルダーになる
+        var env = new Env();
+        env.SeedHappy();
+        var src2 = Path.Combine(env.Root, "src2");
+        env.Write(Path.Combine(src2, "b.txt"), "b");
+        var other = new SourceSettings(Guid.NewGuid(), src2, "docs", true, [], []);
+
+        var r = await env.Run(Env.Options(dryRun: dryRun, machine: "PC-B"), settings: env.Settings(env.Source, other));
+
+        Assert.Equal(RunOutcome.NotRun, r.Outcome);
+        Assert.Equal(NotRunReason.InvalidSettings, r.NotRun);
+        Assert.Equal(SettingsIssue.DuplicateDisplayName, r.SettingsIssue);
+        Assert.Equal(2, r.ExitCode);
+        Assert.Empty(r.Sources);
+        Assert.Empty(env.Robo.Calls);
+        Assert.Equal(new[] { "PC-A" }, env.Machines());
+        Assert.Equal("old", File.ReadAllText(Path.Combine(env.Mirror, "old.txt")));
+        Assert.False(Directory.Exists(env.DeletedRoot));
+        Assert.Contains(env.Log.Entries, e => e.Module == "run" && e.Level == "Warn" && e.Message.Contains("Docs") && e.Message.Contains("docs"));
+    }
+
+    [Fact]
+    public async Task DisabledSourceWithSameDisplayName_DoesNotBlockRun()
+    {
+        var env = new Env();
+        env.SeedHappy();
+        var other = new SourceSettings(Guid.NewGuid(), Path.Combine(env.Root, "src2"), "docs", false, [], []);
+
+        var r = await env.Run(settings: env.Settings(env.Source, other));
+
+        Assert.Equal(RunOutcome.Success, r.Outcome);
+        Assert.Equal(2, env.Robo.Calls.Count);
+    }
+
+    [Fact]
+    public async Task DuplicateId_NotRun_InvalidSettings()
+    {
+        var env = new Env();
+        var src2 = Path.Combine(env.Root, "src2");
+        env.Write(Path.Combine(src2, "b.txt"), "b");
+        var sameId = new SourceSettings(env.Source.Id, src2, "Pics", true, [], []);
+
+        var r = await env.Run(Env.Options(machine: "PC-B"), settings: env.Settings(env.Source, sameId));
+
+        Assert.Equal(NotRunReason.InvalidSettings, r.NotRun);
+        Assert.Equal(SettingsIssue.DuplicateId, r.SettingsIssue);
+        AssertNothingWritten(env);
+        Assert.Contains(env.Log.Entries, e => e.Module == "run" && e.Level == "Warn" && e.Message.Contains(env.Source.Id.ToString()));
+    }
+
+    [Fact]
+    public async Task EmptyId_NotRun_InvalidSettings()
+    {
+        // 手書きの JSON で id を省くと Guid.Empty になり、state.json の対象ごとの状態が 1 件に潰れる
+        var env = new Env();
+        var source = env.Source with { Id = Guid.Empty };
+
+        var r = await env.Run(Env.Options(machine: "PC-B"), settings: env.Settings(source));
+
+        Assert.Equal(NotRunReason.InvalidSettings, r.NotRun);
+        Assert.Equal(SettingsIssue.MissingId, r.SettingsIssue);
+        AssertNothingWritten(env);
+        Assert.Contains(env.Log.Entries, e => e.Module == "run" && e.Level == "Warn" && e.Message.Contains("id が無い対象があります"));
+    }
+
+    [Theory]
+    [InlineData("insideDest", false)]
+    [InlineData("insideDest", true)]
+    [InlineData("isDest", false)]
+    [InlineData("containsDest", false)]
+    [InlineData("insideSource", false)]
+    [InlineData("insideSource", true)]
+    [InlineData("isSource", false)]
+    public async Task DataRootOverlappingDestinationOrSource_NotRun_InvalidSettings(string where, bool dryRun)
+    {
+        var env = new Env();
+        env.SeedHappy();
+        env.Data = where switch
+        {
+            "insideDest" => Path.Combine(env.Dest, "data"),
+            "isDest" => env.Dest,
+            "containsDest" => env.Root,
+            "insideSource" => Path.Combine(env.Src, "data"),
+            _ => env.Src,
+        };
+
+        var r = await env.Run(Env.Options(dryRun: dryRun, machine: "PC-B"));
+
+        Assert.Equal(RunOutcome.NotRun, r.Outcome);
+        Assert.Equal(NotRunReason.InvalidSettings, r.NotRun);
+        Assert.Equal(SettingsIssue.DataRootOverlap, r.SettingsIssue);
+        Assert.Empty(env.Robo.Calls);
+        Assert.Equal(new[] { "PC-A" }, env.Machines());
+        Assert.Equal("old", File.ReadAllText(Path.Combine(env.Mirror, "old.txt")));
+        Assert.False(Directory.Exists(env.DeletedRoot));
+        Assert.Contains(env.Log.Entries, e => e.Module == "run" && e.Level == "Warn" && e.Message.Contains("データの置き場"));
     }
 
     // ---- 空き容量 (対象ごと、一覧の直後の再確認で得た空きで判定) ------------------------------------

@@ -11,7 +11,8 @@ namespace TNDBackup.Core.Run;
 /// 1 回の実行の司令塔 (設計書 6.3 / 6.4)。保存先に触ってよいかをここで決める。
 /// state.json は読み書きしない (受け取った RunState を判定に使い、RunReport を返すだけ。記録は呼び出し側)。
 /// <para>
-/// 前提確認: 保存先の設定 → 間引き (dry run は間引かない) → 保存先の到達と目印 → PC 名の登録 (dry run はしない)。
+/// 前提確認: 保存先の設定 → 有効な対象の有無と設定の矛盾 (id・表示名・データの置き場の重なり) →
+/// 間引き (dry run は間引かない) → 保存先の到達と目印 → PC 名の登録 (dry run はしない)。
 /// 対象ごとの判定・空き容量・複製は SourcePipeline。最後に (本番のみ) 古い退避フォルダーとログを整理する。
 /// </para>
 /// <para>
@@ -74,9 +75,6 @@ public sealed class BackupRunner
             return NotRun(NotRunReason.NoDestinationConfigured, "保存先が正しく設定されていません", startedAt, DestinationCheck.UnknownFreeBytes, o, ct);
         }
 
-        if (!o.DryRun && Throttle.ShouldSkip(state, startedAt, settings.Schedule.MinHoursBetweenRuns, o.Force))
-            return NotRun(NotRunReason.Throttled, "前回の成功から間もないため実行しません", startedAt, DestinationCheck.UnknownFreeBytes, o, ct);
-
         DestinationLayout layout;
         try
         {
@@ -87,6 +85,16 @@ public sealed class BackupRunner
             _log.Error(Module, $"保存先の中の PC 名フォルダーを決められません (PC 名 {o.MachineName})。", e);
             return NotRun(NotRunReason.NoDestinationConfigured, "保存先の中の PC 名フォルダーを決められません", startedAt, DestinationCheck.UnknownFreeBytes, o, ct);
         }
+
+        // 設定の矛盾は保存先を見に行く前に止める (dry run も同じ)。利用者の設定は書き換えない。
+        var sources = settings.Sources.Where(s => s.Enabled).ToList();
+        if (sources.Count == 0)
+            return NotRun(NotRunReason.NoSourcesConfigured, "対象が設定されていません", startedAt, DestinationCheck.UnknownFreeBytes, o, ct);
+        if (FindSettingsIssue(sources, dest, layout) is { } invalid)
+            return NotRun(NotRunReason.InvalidSettings, invalid.Message, startedAt, DestinationCheck.UnknownFreeBytes, o, ct, invalid.Issue);
+
+        if (!o.DryRun && Throttle.ShouldSkip(state, startedAt, settings.Schedule.MinHoursBetweenRuns, o.Force))
+            return NotRun(NotRunReason.Throttled, "前回の成功から間もないため実行しません", startedAt, DestinationCheck.UnknownFreeBytes, o, ct);
 
         var check = _checkDestination(dest);
         switch (check.Status)
@@ -110,7 +118,7 @@ public sealed class BackupRunner
         var pipeline = new SourcePipeline(_paths, _fs, _robocopy, _log, _checkDestination, _getAttributes,
                                           dest, layout, today, startedAt, settings.BigChangeGuard, o, progress);
         var reports = new List<SourceReport>();
-        foreach (var source in settings.Sources.Where(s => s.Enabled))
+        foreach (var source in sources)
         {
             ct.ThrowIfCancellationRequested();
             reports.Add(await RunSourceAsync(pipeline, source, ct).ConfigureAwait(false));
@@ -150,14 +158,74 @@ public sealed class BackupRunner
     }
 
     /// <summary>実行せずの報告。取り消されていたら報告ではなく OperationCanceledException にする。</summary>
-    RunReport NotRun(NotRunReason reason, string message, DateTimeOffset startedAt, long freeBytes, RunOptions o, CancellationToken ct)
+    RunReport NotRun(NotRunReason reason, string message, DateTimeOffset startedAt, long freeBytes, RunOptions o, CancellationToken ct,
+                     SettingsIssue issue = SettingsIssue.None)
     {
         ct.ThrowIfCancellationRequested();
         if (reason == NotRunReason.Throttled)
             _log.Info(Module, $"実行しませんでした: {message}");
         else
             _log.Warn(Module, $"実行しませんでした: {message}");
-        return new RunReport(RunOutcome.NotRun, reason, startedAt, _clock(), [], freeBytes, o.DryRun);
+        return new RunReport(RunOutcome.NotRun, reason, startedAt, _clock(), [], freeBytes, o.DryRun, issue);
+    }
+
+    /// <summary>
+    /// 有効な対象とデータの置き場の矛盾を探す。問題が無ければ null。見る順: id が無い → id の重複 →
+    /// 表示名の重複 (複製フォルダーのパスを大文字小文字を区別せずに比べる) → データの置き場と保存先・対象の重なり。
+    /// 表示名をフォルダー名に使えない対象・完全なパスでない対象は、ここでは比べない (SourcePipeline がその対象を飛ばす)。
+    /// </summary>
+    (SettingsIssue Issue, string Message)? FindSettingsIssue(IReadOnlyList<SourceSettings> sources, DestinationSettings dest, DestinationLayout layout)
+    {
+        var missing = sources.Where(s => s.Id == Guid.Empty).Select(s => s.DisplayName).ToList();
+        if (missing.Count > 0)
+            return (SettingsIssue.MissingId, $"id が無い対象があります: {string.Join("、", missing)}");
+
+        var sameId = sources.GroupBy(s => s.Id).FirstOrDefault(g => g.Count() > 1);
+        if (sameId is not null)
+            return (SettingsIssue.DuplicateId, $"設定に同じ Id の対象があります: {sameId.Key} ({string.Join("、", sameId.Select(s => s.DisplayName))})");
+
+        var byMirror = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var s in sources)
+        {
+            string mirror;
+            try
+            {
+                mirror = layout.MirrorPath(s.DisplayName);
+            }
+            catch (ArgumentException)
+            {
+                continue;
+            }
+            if (byMirror.TryGetValue(mirror, out var first))
+                return (SettingsIssue.DuplicateDisplayName, $"設定に同じ表示名の対象があります: {first} と {s.DisplayName}");
+            byMirror.Add(mirror, s.DisplayName);
+        }
+
+        // データの置き場 (ログ・状態) が保存先か対象の中にあると、目印の照合の前や複製の最中に自分で書き込んでしまう。
+        try
+        {
+            if (PathRelation.IsSameOrNested(_paths.DataRoot, dest.Path))
+                return (SettingsIssue.DataRootOverlap, $"データの置き場が保存先と重なっています: {_paths.DataRoot}");
+        }
+        catch (ArgumentException)
+        {
+            return (SettingsIssue.DataRootOverlap, $"データの置き場が完全なパスではありません: {_paths.DataRoot}");
+        }
+        foreach (var s in sources)
+        {
+            bool overlaps;
+            try
+            {
+                overlaps = PathRelation.IsSameOrNested(_paths.DataRoot, s.Path);
+            }
+            catch (ArgumentException)
+            {
+                continue;
+            }
+            if (overlaps)
+                return (SettingsIssue.DataRootOverlap, $"データの置き場が対象 {s.DisplayName} と重なっています: {_paths.DataRoot}");
+        }
+        return null;
     }
 
     /// <summary>

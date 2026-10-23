@@ -213,6 +213,8 @@ public class StateStoreTests
     [Theory]
     [InlineData(NotRunReason.Throttled)]
     [InlineData(NotRunReason.NoDestinationConfigured)]
+    [InlineData(NotRunReason.NoSourcesConfigured)]
+    [InlineData(NotRunReason.InvalidSettings)]
     public void Apply_NotRunWithoutReachingDestination_LeavesDestinationMissingAlone(NotRunReason why)
     {
         var missing = new RunState(null, null, null, T, 2, Array.Empty<SourceState>(), null);

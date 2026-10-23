@@ -30,7 +30,7 @@ internal static class ReportText
     /// <param name="failureLogNote">失敗ありのときに添えるログの案内。ログに書けたかを確かめた呼び出し側が文を決める。</param>
     public static string FinalLine(RunReport report, BackupSettings settings, string failureLogNote) => report.Outcome switch
     {
-        RunOutcome.NotRun => $"実行しませんでした ({NotRunText(report.NotRun, settings)})",
+        RunOutcome.NotRun => $"実行しませんでした ({NotRunText(report.NotRun, report.SettingsIssue, settings)})",
         RunOutcome.Failed => $"失敗あり。{failureLogNote}",
         RunOutcome.SuccessWithWarnings when report.DryRun => "お試し実行を終えました (警告あり。保存先には何も書いていません)",
         RunOutcome.SuccessWithWarnings => "完了 (警告あり)",
@@ -85,7 +85,7 @@ internal static class ReportText
         SkipReason.None => "飛ばしていません",
     };
 
-    static string NotRunText(NotRunReason reason, BackupSettings settings) => reason switch
+    static string NotRunText(NotRunReason reason, SettingsIssue issue, BackupSettings settings) => reason switch
     {
         NotRunReason.NoDestinationConfigured when settings.Destination is null => "保存先が設定されていません",
         NotRunReason.NoDestinationConfigured => "保存先の設定が正しくありません",
@@ -94,6 +94,16 @@ internal static class ReportText
         NotRunReason.MarkerMismatch => "保存先の目印が違います",
         NotRunReason.Throttled => "前回の成功から間もないため",
         NotRunReason.InsufficientSpace => "保存先の空き容量が足りません",
+        NotRunReason.NoSourcesConfigured => "対象が設定されていません",
+        NotRunReason.InvalidSettings => SettingsIssueText(issue),
         NotRunReason.None => "理由不明",
+    };
+
+    static string SettingsIssueText(SettingsIssue issue) => issue switch
+    {
+        SettingsIssue.DuplicateDisplayName or SettingsIssue.DuplicateId => "設定に同じ表示名か同じ Id の対象があります",
+        SettingsIssue.MissingId => "設定に Id の無い対象があります",
+        SettingsIssue.DataRootOverlap => "データの置き場が保存先か対象のフォルダーと重なっています",
+        SettingsIssue.None => "設定が正しくありません",
     };
 }
