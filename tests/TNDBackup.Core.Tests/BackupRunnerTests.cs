@@ -100,14 +100,16 @@ public class BackupRunnerTests
         }
 
         /// <summary>元に a.txt (新) と new.txt、複製に a.txt (旧) と old.txt を置き、一覧と本番の結果を積む。</summary>
-        public void SeedHappy(int mirrorFilesCopied = 2)
+        /// <param name="mirrorFilesCopied">本番の集計のコピー件数。一覧の新規 1 + 上書き 1 = 2 より多いと、一覧の後の変更を意味する。</param>
+        /// <param name="mirrorFilesExtras">本番の集計の削除 (Extras) 件数。一覧の消える 1 件より多いと、一覧の後の変更を意味する。</param>
+        public void SeedHappy(int mirrorFilesCopied = 2, int mirrorFilesExtras = 1)
         {
             Write(Path.Combine(Src, "a.txt"), "new-a");
             Write(Path.Combine(Src, "new.txt"), "new");
             Write(Path.Combine(Mirror, "a.txt"), "old-a");
             Write(Path.Combine(Mirror, "old.txt"), "old");
             Robo.Results.Enqueue((3, HappyListLog()));
-            Robo.Results.Enqueue((3, SummaryLog(mirrorFilesCopied, 8)));
+            Robo.Results.Enqueue((3, SummaryLog(mirrorFilesCopied, 8, mirrorFilesExtras)));
         }
 
         public string[] HappyListLog()
@@ -124,14 +126,14 @@ public class BackupRunnerTests
     static string Newer(string full, long bytes = 5) => $"\t    Newer     \t\t       {bytes}\t{full}";
     static string NewFile(string full, long bytes = 3) => $"\t    New File  \t\t       {bytes}\t{full}";
 
-    static string[] SummaryRows(long filesCopied, long bytesCopied) =>
+    static string[] SummaryRows(long filesCopied, long bytesCopied, long filesExtras = 0) =>
     [
         "",
         "------------------------------------------------------------------------------",
         "",
         "               Total    Copied   Skipped  Mismatch    FAILED    Extras",
         "    Dirs :         1         0         1         0         0         0",
-        $"   Files :         {filesCopied}         {filesCopied}         0         0         0         0",
+        $"   Files :         {filesCopied}         {filesCopied}         0         0         0         {filesExtras}",
         $"   Bytes :         {bytesCopied}         {bytesCopied}         0         0         0         0",
         "   Times :   0:00:00   0:00:00                       0:00:00   0:00:00",
         "   Ended : Thursday, October 22, 2026 12:00:01 PM",
@@ -140,7 +142,7 @@ public class BackupRunnerTests
 
     static string[] ListLog(params string[] rows) => ["", .. rows, .. SummaryRows(rows.Length, 11)];
 
-    static string[] SummaryLog(long filesCopied, long bytesCopied) => SummaryRows(filesCopied, bytesCopied);
+    static string[] SummaryLog(long filesCopied, long bytesCopied, long filesExtras = 0) => SummaryRows(filesCopied, bytesCopied, filesExtras);
 
     static RunReport PreviousReport(Guid sourceId, long bytesCopied)
         => new(RunOutcome.Success, NotRunReason.None, Start.AddDays(-1), Start.AddDays(-1),
@@ -1199,6 +1201,55 @@ public class BackupRunnerTests
         Assert.Equal(Start, r.StartedAt);
         Assert.True(r.DestinationFreeBytes >= 0);
         Assert.Equal(new[] { "Docs: 一覧を確認中", "Docs: 退避中 2 件", "Docs: 複製中" }, env.Progress.Messages);
+    }
+
+    // ---- 一覧の後の変更 (一覧と本番の間に元が変わり、旧版を退避しないまま本番が上書き・削除した可能性) ----------
+
+    [Theory]
+    [InlineData(3, 1, 1)]   // 一覧の新規 + 上書きは 2 件なのに、本番は 3 件コピーした
+    [InlineData(2, 2, 1)]   // 一覧の消えるは 1 件なのに、本番は 2 件消した
+    [InlineData(4, 3, 4)]   // 両方
+    public async Task MirrorDidMoreThanList_SourceWarns_UnstagedChangesCounted(int copied, int extras, int expected)
+    {
+        var env = new Env();
+        env.SeedHappy(mirrorFilesCopied: copied, mirrorFilesExtras: extras);
+
+        var r = await env.Run();
+
+        var s = Assert.Single(r.Sources);
+        Assert.Equal(SkipReason.None, s.Skip);
+        Assert.Equal(3, s.RobocopyExitCode);
+        Assert.Equal(expected, s.UnstagedChanges);
+        Assert.Equal(RunOutcome.SuccessWithWarnings, r.Outcome);
+        Assert.Equal(0, r.ExitCode);
+        Assert.Contains(env.Log.Entries, e => e.Module == "run" && e.Level == "Warn" && e.Message.Contains("Docs")
+                                              && e.Message.Contains($"一覧の後に {expected} 件"));
+    }
+
+    [Fact]
+    public async Task MirrorMatchesList_NoUnstagedChanges_Success()
+    {
+        var env = new Env();
+        env.SeedHappy(mirrorFilesCopied: 2, mirrorFilesExtras: 1);
+
+        var r = await env.Run();
+
+        Assert.Equal(0, Assert.Single(r.Sources).UnstagedChanges);
+        Assert.Equal(RunOutcome.Success, r.Outcome);
+        Assert.DoesNotContain(env.Log.Entries, e => e.Level == "Warn");
+    }
+
+    [Fact]
+    public async Task MirrorDidLessThanList_NoWarning()
+    {
+        // 少ないのは旧版を失う方向ではない (失敗は終了コードと FAILED で別に見る)
+        var env = new Env();
+        env.SeedHappy(mirrorFilesCopied: 1, mirrorFilesExtras: 0);
+
+        var r = await env.Run();
+
+        Assert.Equal(0, Assert.Single(r.Sources).UnstagedChanges);
+        Assert.Equal(RunOutcome.Success, r.Outcome);
     }
 
     [Fact]

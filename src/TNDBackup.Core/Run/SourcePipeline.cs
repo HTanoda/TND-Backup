@@ -16,7 +16,7 @@ internal enum ChainEntry { Absent, Directory, ReparsePoint, Unreadable }
 /// (1) 複製フォルダー名 → (2) 保存先との重なり (文字列) → (3) 複製側のファイル数 → (4) 元の状態 →
 /// (4b) 保存先との重なり (実体のパス) → (5) 退避先の鎖の再解析ポイント →
 /// (6) 一覧 robocopy → (7) 一覧の解析 → (8) 保存先の再確認と空き容量 (足りなければ失敗) → (9) 歯止め → (10) dry run はここまで →
-/// (11) 退避 → (12) 本番 robocopy。
+/// (11) 退避 → (12) 本番 robocopy → (13) 本番の集計と一覧の突き合わせ (一覧の後の変更は警告)。
 /// 保存先に書くのは (11) と (12) だけで、どちらも (5) と (8) を通った後にしか届かない。
 /// 「見に行けなかった」は「無い」「空」とは扱わず、その対象の失敗 (終了コード 16) にする。
 /// </summary>
@@ -235,7 +235,27 @@ internal sealed class SourcePipeline(
             return new SourceReport(source.Id, name, SkipReason.None, RobocopyExitCode.Fatal, null, cs.Extras.Count, cs.Overwrites.Count, verdict);
         }
         log.Info(Module, $"{name}: 複製しました (終了コード {run.ExitCode}、コピー {summary.FilesCopied} 件、退避 {toStage} 件)");
-        return new SourceReport(source.Id, name, SkipReason.None, run.ExitCode, summary, cs.Extras.Count, cs.Overwrites.Count, verdict);
+
+        // (13) 一覧の後の変更。本番の /MIR は元を見直すので、一覧の後に変わったファイルの旧版は退避されずに上書き・削除されうる
+        // (設計書 6.3 手順 2 の「1 回だけ判定させる」が受け入れている競合の窓)。黙って失わないよう、本番が一覧より多く
+        // コピー・削除した件数を数えて警告にする。
+        var unstaged = UnstagedChanges(summary, cs);
+        if (unstaged > 0)
+        {
+            log.Warn(Module, $"{name}: 一覧の後に {unstaged} 件が変更され、旧版を退避できなかった可能性があります "
+                             + $"(コピー {summary.FilesCopied} 件 / 一覧の新規と上書き {cs.NewFiles + cs.Overwrites.Count} 件、"
+                             + $"削除 {summary.FilesExtras} 件 / 一覧の消える {cs.Extras.Count} 件)");
+        }
+        return new SourceReport(source.Id, name, SkipReason.None, run.ExitCode, summary, cs.Extras.Count, cs.Overwrites.Count, verdict,
+                                UnstagedChanges: unstaged);
+    }
+
+    /// <summary>本番の集計のコピー・削除の件数が、一覧の新規 + 上書き・消えるを超えた分の合計 (少ない分は数えない)。</summary>
+    internal static int UnstagedChanges(RobocopySummary mirrorSummary, ChangeSet cs)
+    {
+        var copied = Math.Max(0, mirrorSummary.FilesCopied - ((long)cs.NewFiles + cs.Overwrites.Count));
+        var removed = Math.Max(0, mirrorSummary.FilesExtras - cs.Extras.Count);
+        return (int)Math.Min(int.MaxValue, copied + removed);
     }
 
     string LogPath(string displayName, string kind)

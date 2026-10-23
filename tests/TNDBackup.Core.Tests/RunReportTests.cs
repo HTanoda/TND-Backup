@@ -14,6 +14,18 @@ public class RunReportTests
 
     [Fact] public void Classify_NoSources_Success() => Assert.Equal(RunOutcome.Success, RunReport.Classify(Array.Empty<SourceReport>()));
 
+    [Fact] public void Classify_UnstagedChanges_Warnings() => Assert.Equal(RunOutcome.SuccessWithWarnings, RunReport.Classify(new[] { Ok("a"), Ok("b") with { UnstagedChanges = 1 } }));
+
+    [Fact] public void Classify_UnstagedChangesWithFailure_Failed() => Assert.Equal(RunOutcome.Failed, RunReport.Classify(new[] { Ok("a") with { RobocopyExitCode = 16 }, Ok("b") with { UnstagedChanges = 1 } }));
+
+    [Fact]
+    public void Equality_ComparesSettingsIssue()
+    {
+        var t = DateTimeOffset.Now;
+        var a = new RunReport(RunOutcome.NotRun, NotRunReason.InvalidSettings, t, t, Array.Empty<SourceReport>(), 0, false, SettingsIssue.DuplicateId);
+        Assert.NotEqual(a, a with { SettingsIssue = SettingsIssue.MissingId });
+    }
+
     [Fact] public void Classify_ExitCode7_IsStillSuccess() => Assert.Equal(RunOutcome.Success, RunReport.Classify(new[] { Ok("a") with { RobocopyExitCode = 7 } }));
 
     [Fact] public void Classify_ExitCode16_Failed() => Assert.Equal(RunOutcome.Failed, RunReport.Classify(new[] { Ok("a") with { RobocopyExitCode = 16 } }));

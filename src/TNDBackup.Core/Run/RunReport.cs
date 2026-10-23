@@ -49,6 +49,10 @@ public sealed record SpaceShortage(long RequiredBytes, long FreeBytes);
 
 /// <param name="StagingFailures">退避できなかった項目の数。1 件でもあればその対象は本番の複製をせず失敗扱いにする。</param>
 /// <param name="Space">空き容量が足りずに失敗した (終了コード 16) ときの見込みと空き。それ以外は null。</param>
+/// <param name="UnstagedChanges">
+/// 本番の集計が一覧より多くコピー・削除した件数 (一覧の後に元が変わった分)。その旧版は退避されずに上書き・削除された
+/// 可能性がある。0 より大きければその対象は警告 (Classify で SuccessWithWarnings)。
+/// </param>
 public sealed record SourceReport(
     Guid SourceId,
     string DisplayName,
@@ -59,7 +63,8 @@ public sealed record SourceReport(
     int StagedOverwrites,
     GuardVerdict? Guard,
     int StagingFailures = 0,
-    SpaceShortage? Space = null);
+    SpaceShortage? Space = null,
+    int UnstagedChanges = 0);
 
 /// <param name="SettingsIssue">NotRun が InvalidSettings のときの中身。それ以外は None。</param>
 public sealed record RunReport(
@@ -83,12 +88,13 @@ public sealed record RunReport(
 
     /// <summary>
     /// 対象ごとの結果から全体の区分を決める。終了コードが 8 以上の対象が 1 つでもあれば Failed、
-    /// なければ飛ばした対象が 1 つでもあれば SuccessWithWarnings、どちらも無ければ Success (対象が 0 件でも Success)。
+    /// なければ飛ばした対象か、一覧の後の変更 (UnstagedChanges) がある対象が 1 つでもあれば SuccessWithWarnings、
+    /// どちらも無ければ Success (対象が 0 件でも Success。BackupRunner は 0 件なら NotRun にする)。
     /// </summary>
     public static RunOutcome Classify(IReadOnlyList<SourceReport> sources)
     {
         if (sources.Any(s => !RobocopyExitCode.IsSuccess(s.RobocopyExitCode))) return RunOutcome.Failed;
-        if (sources.Any(s => s.Skip != SkipReason.None)) return RunOutcome.SuccessWithWarnings;
+        if (sources.Any(s => s.Skip != SkipReason.None || s.UnstagedChanges > 0)) return RunOutcome.SuccessWithWarnings;
         return RunOutcome.Success;
     }
 

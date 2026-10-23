@@ -26,6 +26,20 @@ public class ReportTextTests
         Assert.Equal("Docs: 失敗しました (保存先の空き容量が足りません: 必要 3.0 MB / 空き 1.0 MB)", line);
     }
 
+    [Fact]
+    public void UnstagedChanges_SourceLine_SaysOldVersionsMayNotHaveBeenStaged()
+    {
+        var summary = new RobocopySummary(3, 3, 0, 0, 1, 3 * 1024 * 1024, 3 * 1024 * 1024);
+        var source = new SourceReport(Guid.NewGuid(), "Docs", SkipReason.None, 3, summary, 1, 1, null, UnstagedChanges: 2);
+        var report = Report(RunReport.Classify([source]), source);
+
+        var line = Assert.Single(ReportText.SourceLines(report, "--run --force --override-guard"));
+
+        Assert.Equal(RunOutcome.SuccessWithWarnings, report.Outcome);
+        Assert.Equal("Docs: コピー 3 件 3.0 MB / 退避 2 件 (消える 1、書き換え 1)。一覧の後に 2 件が変更され、旧版を退避できなかった可能性があります", line);
+        Assert.Equal("完了 (警告あり)", ReportText.FinalLine(report, BackupSettings.Default, "(log)"));
+    }
+
     [Theory]
     [InlineData(NotRunReason.NoSourcesConfigured, SettingsIssue.None, "実行しませんでした (対象が設定されていません)")]
     [InlineData(NotRunReason.AnotherRunInProgress, SettingsIssue.None, "実行しませんでした (別の実行が進行中です)")]

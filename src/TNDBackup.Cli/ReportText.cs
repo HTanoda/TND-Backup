@@ -52,7 +52,10 @@ internal static class ReportText
             ? $"コピー {summary.FilesCopied} 件 {Size(summary.BytesCopied)}"
             : "コピー 件数不明";
         var staged = s.StagedExtras + s.StagedOverwrites;
-        return $"{s.DisplayName}: {copied} / 退避 {staged} 件 (消える {s.StagedExtras}、書き換え {s.StagedOverwrites})";
+        var unstaged = s.UnstagedChanges > 0
+            ? $"。一覧の後に {s.UnstagedChanges} 件が変更され、旧版を退避できなかった可能性があります"
+            : "";
+        return $"{s.DisplayName}: {copied} / 退避 {staged} 件 (消える {s.StagedExtras}、書き換え {s.StagedOverwrites}){unstaged}";
     }
 
     static string GuardLine(SourceReport s, string guardOverrideCommand)
