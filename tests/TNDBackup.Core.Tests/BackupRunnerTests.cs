@@ -24,8 +24,16 @@ public class BackupRunnerTests
     {
         public List<(string Level, string Module, string Message)> Entries { get; } = new();
         public void Info(string module, string message) => Entries.Add(("Info", module, message));
-        public void Warn(string module, string message) => Entries.Add(("Warn", module, message));
+        public void Warn(string module, string message)
+        {
+            Entries.Add(("Warn", module, message));
+            if (ThrowOnWarn?.Invoke(message) == true)
+                throw new InvalidOperationException("注入: ログに書けない");
+        }
         public void Error(string module, string message, Exception? ex = null) => Entries.Add(("Error", module, message));
+
+        /// <summary>true を返した Warn の後で例外を投げる (ログへの書き込みの失敗の注入)。</summary>
+        public Func<string, bool>? ThrowOnWarn { get; set; }
     }
 
     /// <summary>同期で控える IProgress (Progress&lt;T&gt; は非同期に投げるので使わない)。</summary>
@@ -398,7 +406,32 @@ public class BackupRunnerTests
     }
 
     [Fact]
-    public async Task GlobalLockCannotBeCreated_FallsBackToLocalName_WithWarn()
+    public async Task GlobalLockAccessDenied_TreatedAsAnotherRunInProgress_NoFallback()
+    {
+        // 名前付き Mutex は Global\ でも通常の利用者が作れるので、アクセス拒否は「同名の Mutex を別のアカウント・
+        // 別の昇格状態の実行がいま持っている」とき。前置なしの名前に落とすと、その実行と並走してしまう。
+        var env = new Env();
+        env.SeedHappy();
+        var tried = new List<string>();
+        env.CreateMutex = name =>
+        {
+            tried.Add(name);
+            return name.StartsWith(@"Global\", StringComparison.Ordinal)
+                ? throw new UnauthorizedAccessException("注入: 別のアカウントの Mutex")
+                : new Mutex(false, name);
+        };
+
+        var r = await env.Run();
+
+        Assert.Equal(new[] { RunLock.NameFor(env.MachineRoot) }, tried);
+        Assert.Equal(RunOutcome.NotRun, r.Outcome);
+        Assert.Equal(NotRunReason.AnotherRunInProgress, r.NotRun);
+        Assert.Empty(env.Robo.Calls);
+        Assert.Contains(env.Log.Entries, e => e.Module == "run" && e.Level == "Warn" && e.Message.Contains(@"Global\"));
+    }
+
+    [Fact]
+    public async Task GlobalLockIOError_FallsBackToLocalName_WithWarn()
     {
         var env = new Env();
         env.SeedHappy();
@@ -407,7 +440,7 @@ public class BackupRunnerTests
         {
             tried.Add(name);
             return name.StartsWith(@"Global\", StringComparison.Ordinal)
-                ? throw new UnauthorizedAccessException("注入: Global\\ を作れない")
+                ? throw new IOException("注入: Global\\ を作れない")
                 : new Mutex(false, name);
         };
 
@@ -425,6 +458,32 @@ public class BackupRunnerTests
         var after = await env.Run();
         Assert.Equal(RunOutcome.Success, after.Outcome);
         Assert.Equal(2, env.Robo.Calls.Count);
+    }
+
+    [Fact]
+    public async Task LockAcquired_ButFailingBeforeReturn_ReleasesTheMutex()
+    {
+        // 前置なしの名前で取れた後、RunLock を返す前の Warn が投げても、Mutex を握ったままにしない
+        var env = new Env();
+        env.SeedHappy();
+        env.CreateMutex = name => name.StartsWith(@"Global\", StringComparison.Ordinal)
+            ? throw new IOException("注入: Global\\ を作れない")
+            : new Mutex(false, name);
+        env.Log.ThrowOnWarn = m => m.Contains(@"Global\");
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => env.Run());
+
+        Assert.Empty(env.Robo.Calls);
+        using var next = new Mutex(false, RunLock.LocalNameFor(env.MachineRoot));
+        bool? got = null;
+        var t = new Thread(() =>
+        {
+            try { got = next.WaitOne(0); if (got == true) next.ReleaseMutex(); }
+            catch (AbandonedMutexException) { got = false; next.ReleaseMutex(); }   // 放棄 = 解放されずに残っていた
+        });
+        t.Start();
+        Assert.True(t.Join(TimeSpan.FromSeconds(10)));
+        Assert.True(got);
     }
 
     [Theory]

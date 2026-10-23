@@ -77,7 +77,7 @@ public static class StateStore
 
     /// <summary>
     /// 実行せずの理由のうち、保存先まで見に行って着いたもの。理由を足したらここで分けること
-    /// (switch 式なので、分け忘れはコンパイラーの警告 CS8524 で分かる)。
+    /// (switch 式なので、分け忘れはビルドエラー CS8509 で分かる。Directory.Build.props)。
     /// </summary>
     private static bool ReachedDestination(NotRunReason reason) => reason switch
     {

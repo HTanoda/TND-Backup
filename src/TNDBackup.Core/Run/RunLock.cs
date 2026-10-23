@@ -10,9 +10,10 @@ namespace TNDBackup.Core.Run;
 /// <para>
 /// 名前は "Global\TNDBackup-" + 正規化した MachineRoot の小文字の SHA-256 (16 進)。Global\ の後ろには区切り (\) を含めない
 /// (Mutex の名前の \ は名前空間の区切りになる)。Global\ 名前空間なので、タスク スケジューラからの起動 (別のセッション) と
-/// 対話の起動も排他になる (名前付き Mutex の Global\ は通常の利用者でも作れる)。Global\ で作れない
-/// (UnauthorizedAccessException / IOException) ときだけ、前置なしの名前 (ログオン セッションの中だけの排他) に落として続け、
-/// Warn を残す。同じ共有を別の綴り (割り当てたドライブ文字と UNC など) で指したものは別の名前になる。
+/// 対話の起動も排他になる (名前付き Mutex の Global\ は通常の利用者でも作れる)。Global\ がアクセス拒否
+/// (UnauthorizedAccessException) なら、別のアカウント・別の昇格状態の実行が同名の Mutex を持っているので「取れなかった」
+/// (別の実行が進行中) とする。IOException のときだけ前置なしの名前 (ログオン セッションの中だけの排他) に落として続ける。
+/// どちらも Warn を残す。同じ共有を別の綴り (割り当てたドライブ文字と UNC など) で指したものは別の名前になる。
 /// </para>
 /// <para>
 /// Mutex はそれを取ったスレッドに属し、別のスレッドからは解放できない。RunAsync は await をまたいで別のスレッドで
@@ -57,6 +58,7 @@ internal sealed class RunLock : IDisposable
         var release = new ManualResetEventSlim();
         var acquired = false;
         Exception? error = null;
+        Exception? globalDenied = null;
         Exception? globalFailure = null;
 
         var owner = new Thread(() =>
@@ -68,7 +70,15 @@ internal sealed class RunLock : IDisposable
                 {
                     mutex = create(globalName);
                 }
-                catch (Exception e) when (e is UnauthorizedAccessException or IOException)
+                catch (UnauthorizedAccessException e)
+                {
+                    // 名前付き Mutex は Global\ でも通常の利用者が作れるので、拒否は「同名の Mutex を別のアカウント・
+                    // 別の昇格状態の実行がいま持っている」とき。前置なしの名前に落とすとその実行と並走するので、取れなかったとする。
+                    globalDenied = e;
+                    decided.Set();
+                    return;
+                }
+                catch (IOException e)
                 {
                     globalFailure = e;
                     mutex = create(localName);
@@ -109,23 +119,36 @@ internal sealed class RunLock : IDisposable
         decided.Wait();
         decided.Dispose();
 
-        if (globalFailure is not null)
+        // ここから RunLock を返すまでに投げたら (ログに書けないなど)、取れた Mutex を解放してスレッドを終わらせる。
+        RunLock? result = null;
+        try
         {
-            log.Warn(BackupRunner.Module,
-                $"実行の排他を {GlobalPrefix} 名前空間で作れなかったため、このログオン セッションの中だけの排他にします ({globalFailure.Message})");
+            if (globalDenied is not null)
+            {
+                log.Warn(BackupRunner.Module,
+                    $"実行の排他 ({GlobalPrefix}) を開けませんでした。別のアカウントか別の昇格状態の実行が進行中とみなします ({globalDenied.Message})");
+            }
+            if (globalFailure is not null)
+            {
+                log.Warn(BackupRunner.Module,
+                    $"実行の排他を {GlobalPrefix} 名前空間で作れなかったため、このログオン セッションの中だけの排他にします ({globalFailure.Message})");
+            }
+            if (error is not null)
+                throw error;
+            if (!acquired)
+                return null;
+            result = new RunLock(release, owner);
+            return result;
         }
-        if (error is not null)
+        finally
         {
-            release.Dispose();
-            throw error;
+            if (result is null)
+            {
+                release.Set(); // 取れていれば、専用のスレッドが ReleaseMutex して終わる。取れていなければ既に終わっている
+                owner.Join();
+                release.Dispose();
+            }
         }
-        if (!acquired)
-        {
-            owner.Join();
-            release.Dispose();
-            return null;
-        }
-        return new RunLock(release, owner);
     }
 
     /// <summary>解放する (専用のスレッドが ReleaseMutex して終わるまで待つ)。</summary>
