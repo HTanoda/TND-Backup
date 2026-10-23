@@ -237,24 +237,28 @@ internal sealed class SourcePipeline(
         log.Info(Module, $"{name}: 複製しました (終了コード {run.ExitCode}、コピー {summary.FilesCopied} 件、退避 {toStage} 件)");
 
         // (13) 一覧の後の変更。本番の /MIR は元を見直すので、一覧の後に変わったファイルの旧版は退避されずに上書き・削除されうる
-        // (設計書 6.3 手順 2 の「1 回だけ判定させる」が受け入れている競合の窓)。黙って失わないよう、本番が一覧より多く
-        // コピー・削除した件数を数えて警告にする。
+        // (設計書 6.3 手順 2 の「1 回だけ判定させる」が受け入れている競合の窓)。黙って失わないよう、退避しなかったのに
+        // 本番がコピー・削除した件数を数えて警告にする。
         var unstaged = UnstagedChanges(summary, cs);
         if (unstaged > 0)
         {
             log.Warn(Module, $"{name}: 一覧の後に {unstaged} 件が変更され、旧版を退避できなかった可能性があります "
                              + $"(コピー {summary.FilesCopied} 件 / 一覧の新規と上書き {cs.NewFiles + cs.Overwrites.Count} 件、"
-                             + $"削除 {summary.FilesExtras} 件 / 一覧の消える {cs.Extras.Count} 件)");
+                             + $"削除 {summary.FilesExtras} 件 (一覧の消える {cs.Extras.Count} 件は退避済み))");
         }
         return new SourceReport(source.Id, name, SkipReason.None, run.ExitCode, summary, cs.Extras.Count, cs.Overwrites.Count, verdict,
                                 UnstagedChanges: unstaged);
     }
 
-    /// <summary>本番の集計のコピー・削除の件数が、一覧の新規 + 上書き・消えるを超えた分の合計 (少ない分は数えない)。</summary>
+    /// <summary>
+    /// 退避しなかったのに本番がコピー・削除した件数。一覧の消える・上書きは退避で本番の前に複製側から移してあるので、
+    /// 本番の集計では上書き分は新規のコピーとして数えられ (コピー = 一覧の新規 + 上書き)、消える分は削除に現れない。
+    /// したがって コピーの超過 (FilesCopied − (新規 + 上書き)、少ない分は数えない) + 削除 (FilesExtras) の全部。
+    /// </summary>
     internal static int UnstagedChanges(RobocopySummary mirrorSummary, ChangeSet cs)
     {
         var copied = Math.Max(0, mirrorSummary.FilesCopied - ((long)cs.NewFiles + cs.Overwrites.Count));
-        var removed = Math.Max(0, mirrorSummary.FilesExtras - cs.Extras.Count);
+        var removed = Math.Max(0, mirrorSummary.FilesExtras);
         return (int)Math.Min(int.MaxValue, copied + removed);
     }
 

@@ -104,8 +104,11 @@ public class BackupRunnerTests
 
         /// <summary>元に a.txt (新) と new.txt、複製に a.txt (旧) と old.txt を置き、一覧と本番の結果を積む。</summary>
         /// <param name="mirrorFilesCopied">本番の集計のコピー件数。一覧の新規 1 + 上書き 1 = 2 より多いと、一覧の後の変更を意味する。</param>
-        /// <param name="mirrorFilesExtras">本番の集計の削除 (Extras) 件数。一覧の消える 1 件より多いと、一覧の後の変更を意味する。</param>
-        public void SeedHappy(int mirrorFilesCopied = 2, int mirrorFilesExtras = 1)
+        /// <param name="mirrorFilesExtras">
+        /// 本番の集計の削除 (Extras) 件数。一覧の消える分は退避で本番の前に複製側から移してあるので、実機の本番では 0。
+        /// 1 以上は一覧の後に元から消えたファイル (旧版を退避せずに消した) を意味する。
+        /// </param>
+        public void SeedHappy(int mirrorFilesCopied = 2, int mirrorFilesExtras = 0)
         {
             Write(Path.Combine(Src, "a.txt"), "new-a");
             Write(Path.Combine(Src, "new.txt"), "new");
@@ -1258,9 +1261,9 @@ public class BackupRunnerTests
     // ---- 一覧の後の変更 (一覧と本番の間に元が変わり、旧版を退避しないまま本番が上書き・削除した可能性) ----------
 
     [Theory]
-    [InlineData(3, 1, 1)]   // 一覧の新規 + 上書きは 2 件なのに、本番は 3 件コピーした
-    [InlineData(2, 2, 1)]   // 一覧の消えるは 1 件なのに、本番は 2 件消した
-    [InlineData(4, 3, 4)]   // 両方
+    [InlineData(3, 0, 1)]   // 一覧の新規 + 上書きは 2 件なのに、本番は 3 件コピーした
+    [InlineData(2, 1, 1)]   // 一覧の消える 1 件は退避済みなので、本番が消した 1 件は一覧の後に元から消えた分
+    [InlineData(4, 3, 5)]   // 両方 (コピーの超過 2 + 削除 3)
     public async Task MirrorDidMoreThanList_SourceWarns_UnstagedChangesCounted(int copied, int extras, int expected)
     {
         var env = new Env();
@@ -1282,7 +1285,7 @@ public class BackupRunnerTests
     public async Task MirrorMatchesList_NoUnstagedChanges_Success()
     {
         var env = new Env();
-        env.SeedHappy(mirrorFilesCopied: 2, mirrorFilesExtras: 1);
+        env.SeedHappy(mirrorFilesCopied: 2, mirrorFilesExtras: 0);
 
         var r = await env.Run();
 

@@ -50,7 +50,8 @@ public sealed record SpaceShortage(long RequiredBytes, long FreeBytes);
 /// <param name="StagingFailures">退避できなかった項目の数。1 件でもあればその対象は本番の複製をせず失敗扱いにする。</param>
 /// <param name="Space">空き容量が足りずに失敗した (終了コード 16) ときの見込みと空き。それ以外は null。</param>
 /// <param name="UnstagedChanges">
-/// 本番の集計が一覧より多くコピー・削除した件数 (一覧の後に元が変わった分)。その旧版は退避されずに上書き・削除された
+/// 退避しなかったのに本番がコピー・削除した件数 (コピーの一覧の新規 + 上書きからの超過 + 本番の削除。一覧の後に元が変わった分)。
+/// その旧版は退避されずに上書き・削除された
 /// 可能性がある。0 より大きければその対象は警告 (Classify で SuccessWithWarnings)。
 /// </param>
 public sealed record SourceReport(
