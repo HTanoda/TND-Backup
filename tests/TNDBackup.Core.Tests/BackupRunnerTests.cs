@@ -55,6 +55,9 @@ public class BackupRunnerTests
         public Func<DestinationSettings, DestinationCheck>? CheckDestination { get; set; }
         public Func<string, FileAttributes>? GetAttributes { get; set; }
 
+        /// <summary>実行の排他の Mutex の作成 (既定は new Mutex(false, name))。Global\ を作れない場合の注入に使う。</summary>
+        public Func<string, Mutex>? CreateMutex { get; set; }
+
         /// <summary>実体のパスの解決 (既定は FinalPath.Resolve)。「見に行けなかった」の注入に使う。</summary>
         public Func<string, string>? ResolveFinalPath { get; set; }
         public SourceSettings Source { get; }
@@ -88,7 +91,7 @@ public class BackupRunnerTests
         public static RunOptions Options(bool dryRun = false, bool force = false, bool overrideGuard = false, string machine = "PC-A")
             => new(dryRun, force, overrideGuard, machine, "1.0.0");
 
-        public BackupRunner Runner() => new(new AppPaths(Data), Fs, Robo, Log, Clock, CheckDestination, GetAttributes, ResolveFinalPath);
+        public BackupRunner Runner() => new(new AppPaths(Data), Fs, Robo, Log, Clock, CheckDestination, GetAttributes, ResolveFinalPath, CreateMutex);
 
         public Task<RunReport> Run(RunOptions? o = null, RunState? state = null, BackupSettings? settings = null, CancellationToken ct = default)
             => Runner().RunAsync(settings ?? Settings(), state ?? RunState.Empty, o ?? Options(), Progress, ct);
@@ -380,11 +383,45 @@ public class BackupRunnerTests
     [Theory]
     [InlineData(@"C:\Backup\PC-A", @"c:\backup\pc-a\")]
     [InlineData(@"\\nas\share\PC-A", @"\\NAS\Share\pc-a")]
-    public void LockName_SameForSpellingsOfTheSameFolder_AndHasNoSeparators(string a, string b)
+    public void LockName_IsGlobal_SameForSpellingsOfTheSameFolder_AndHasNoOtherSeparators(string a, string b)
     {
-        Assert.Equal(RunLock.NameFor(a), RunLock.NameFor(b));
-        Assert.DoesNotContain('\\', RunLock.NameFor(a));
-        Assert.NotEqual(RunLock.NameFor(a), RunLock.NameFor(a + "2"));
+        // Global\ 名前空間: タスク スケジューラ (別のセッション) と対話の起動の同時実行も排他にする
+        var name = RunLock.NameFor(a);
+        Assert.StartsWith(@"Global\TNDBackup-", name);
+        Assert.Equal(name, RunLock.NameFor(b));
+        Assert.DoesNotContain('\\', name[@"Global\".Length..]);
+        Assert.Equal(name[@"Global\".Length..], RunLock.LocalNameFor(a));
+        Assert.NotEqual(name, RunLock.NameFor(a + "2"));
+    }
+
+    [Fact]
+    public async Task GlobalLockCannotBeCreated_FallsBackToLocalName_WithWarn()
+    {
+        var env = new Env();
+        env.SeedHappy();
+        var tried = new List<string>();
+        env.CreateMutex = name =>
+        {
+            tried.Add(name);
+            return name.StartsWith(@"Global\", StringComparison.Ordinal)
+                ? throw new UnauthorizedAccessException("注入: Global\\ を作れない")
+                : new Mutex(false, name);
+        };
+
+        // 前置なしの名前を別の実行が握っていれば、落としたあとの名前で排他が効く
+        RunReport blocked;
+        using (new HeldMutex(RunLock.LocalNameFor(env.MachineRoot)))
+            blocked = await env.Run();
+
+        Assert.Equal(new[] { RunLock.NameFor(env.MachineRoot), RunLock.LocalNameFor(env.MachineRoot) }, tried);
+        Assert.Equal(NotRunReason.AnotherRunInProgress, blocked.NotRun);
+        Assert.Contains(env.Log.Entries, e => e.Module == "run" && e.Level == "Warn" && e.Message.Contains(@"Global\"));
+        Assert.Empty(env.Robo.Calls);
+
+        // 解放後は前置なしの名前で取れて実行する
+        var after = await env.Run();
+        Assert.Equal(RunOutcome.Success, after.Outcome);
+        Assert.Equal(2, env.Robo.Calls.Count);
     }
 
     [Theory]

@@ -6,7 +6,7 @@
 
 - ブランチ `feature/core` (main から分岐)。計画 1/2 ([docs/superpowers/plans/2026-10-22-tnd-backup-core.md](superpowers/plans/2026-10-22-tnd-backup-core.md)): **Task 1〜10 完了。最終の全体レビュー実施済み、その修正波 (F1〜F5、F7〜F12) を実装済み。修正波の再レビュー待ち。**
 - Core (`src/TNDBackup.Core`) と画面なしの Cli (`src/TNDBackup.Cli`、`--run` / `--dry-run`) が動く。UI (WinUI 3)、予約登録、通知、インストーラーは未着手 (計画 2)。
-- テスト: 446 件合格 (統合テストは実 `robocopy.exe` を使う)。
+- テスト: 447 件合格 (統合テストは実 `robocopy.exe` を使う)。
 - 台帳 (ledger): `.superpowers/sdd/2026-10-22-tnd-backup-core/progress.md` (作者のローカル、git 管理外。公開リポジトリには無い)。`Task N: complete` の行があるタスクは再実行しない。各タスクの Minor (deferred) は台帳の `minor (deferred)` 行に、最終レビューの指摘と裁定は同じフォルダーの `final-fix-findings.md` にある (どちらも作者のローカル)。
 
 ## 次にやること (この順)
@@ -77,7 +77,7 @@ dotnet run --project src/TNDBackup.Cli -- --dry-run --data-root %TEMP%\tndb-manu
 - ドライブの根 (`D:\`) を対象にすると、System Volume Information / $RECYCLE.BIN で毎回失敗する → 計画 2 で既定の除外名に入れる。
 - `JsonFile.Options` が public な可変 static。`RunAsync` に Clamp を通らない設定 (Sources が null など) を渡すと NullReferenceException (Cli は必ず `SettingsStore.Load` を通すので起きない。画面側も Load / Clamp を通すこと)。
 - データの置き場が保存先と同じ・入れ子なら実行しない (`InvalidSettings`/`DataRootOverlap`)。置き場が対象の中にあるのは許す (ユーザー フォルダーの根 `C:\Users\<名前>` を対象にすると、既定の置き場 `%LOCALAPPDATA%\TND\TNDBackup` はその中に入る)。そのときはログと `state.json` も複製される (無害。保存先への書き込みは目印の照合の後という規則は破れない)。
-- 実行の排他は Mutex のローカル名前空間 (同じログオン セッションの中) だけで効く。同じ共有を別の綴り (割り当てたドライブ文字と UNC) で指した実行も別の名前になる。予約は「ログオン中のみ」で同じセッションに入る前提 (README の制限事項に記載)。
+- 実行の排他の Mutex は `Global\` 名前空間 (タスク スケジューラの別のセッションと対話の起動も排他)。`Global\` で作れない (UnauthorizedAccessException / IOException) ときだけ前置なしの名前 (同じログオン セッションの中だけ) に落として Warn を残す。落ちた実行と `Global\` で取れた別の実行どうしは排他にならない。同じ共有を別の綴り (割り当てたドライブ文字と UNC) で指した実行も別の名前になる (README の制限事項に記載)。
 - `NotRun(AnotherRunInProgress)` も Cli は `state.json` に記録する。後から来た実行が状態を読んでから保存するまでの間に先の実行が保存を終えると、先の実行の記録 (最終成功) を古い状態で上書きしうる (窓は短い。未対処。計画 2 で「実行せず (別の実行が進行中)」は状態に記録しない、を検討)。
 - `SkipReason.InsufficientSpace` を削除したので、開発中に作った `state.json` にこの値が残っていると読めない (`StateLoadException` → Cli は Warn して空の状態から続ける)。配布前なので移行は用意していない。
 

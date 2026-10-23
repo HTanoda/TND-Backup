@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using TNDBackup.Core.Logging;
 
 namespace TNDBackup.Core.Run;
 
@@ -7,10 +8,11 @@ namespace TNDBackup.Core.Run;
 /// 保存先の PC 名フォルダーごとの実行の排他 (名前付き Mutex)。同じ複製先へ 2 つの実行が同時に書くと、
 /// 片方の退避の後にもう片方の本番が上書きして、旧版を退避しないまま失いうる。
 /// <para>
-/// 名前は "TNDBackup-" + 正規化した MachineRoot の小文字の SHA-256 (16 進)。区切り (\) を含めない
-/// (Mutex の名前の \ は名前空間の区切りになる)。名前空間はログオン セッション内 (Local) で、別の利用者・別のセッションの
-/// 実行とは排他にならない (予約は「ログオン中のみ」で同じセッションに入る想定)。同じ共有を別の綴り
-/// (割り当てたドライブ文字と UNC など) で指したものは別の名前になる。
+/// 名前は "Global\TNDBackup-" + 正規化した MachineRoot の小文字の SHA-256 (16 進)。Global\ の後ろには区切り (\) を含めない
+/// (Mutex の名前の \ は名前空間の区切りになる)。Global\ 名前空間なので、タスク スケジューラからの起動 (別のセッション) と
+/// 対話の起動も排他になる (名前付き Mutex の Global\ は通常の利用者でも作れる)。Global\ で作れない
+/// (UnauthorizedAccessException / IOException) ときだけ、前置なしの名前 (ログオン セッションの中だけの排他) に落として続け、
+/// Warn を残す。同じ共有を別の綴り (割り当てたドライブ文字と UNC など) で指したものは別の名前になる。
 /// </para>
 /// <para>
 /// Mutex はそれを取ったスレッドに属し、別のスレッドからは解放できない。RunAsync は await をまたいで別のスレッドで
@@ -19,6 +21,8 @@ namespace TNDBackup.Core.Run;
 /// </summary>
 internal sealed class RunLock : IDisposable
 {
+    const string GlobalPrefix = @"Global\";
+
     readonly ManualResetEventSlim _release;
     readonly Thread _owner;
     bool _disposed;
@@ -29,28 +33,46 @@ internal sealed class RunLock : IDisposable
         _owner = owner;
     }
 
-    public static string NameFor(string machineRoot)
+    /// <summary>排他に使う名前 (Global\ 名前空間)。</summary>
+    public static string NameFor(string machineRoot) => GlobalPrefix + LocalNameFor(machineRoot);
+
+    /// <summary>Global\ で作れなかったときに落とす、前置なしの名前 (ログオン セッションの中だけ)。</summary>
+    public static string LocalNameFor(string machineRoot)
     {
         var normalized = Path.TrimEndingDirectorySeparator(Path.GetFullPath(machineRoot)).ToLowerInvariant();
         return "TNDBackup-" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(normalized)));
     }
 
     /// <summary>待たずに取る。別の実行が持っていれば null。</summary>
-    /// <exception cref="Exception">Mutex を作れなかった (同名の別の種類のオブジェクト、権限など)。取れたとは扱わない。</exception>
-    public static RunLock? TryAcquire(string machineRoot)
+    /// <param name="createMutex">テスト用の差し込み口 (既定は new Mutex(false, name))。</param>
+    /// <exception cref="Exception">
+    /// Mutex を作れなかった (前置なしの名前でも作れない、同名の別の種類のオブジェクトなど)。取れたとは扱わない。
+    /// </exception>
+    public static RunLock? TryAcquire(string machineRoot, ILogger log, Func<string, Mutex>? createMutex = null)
     {
-        var name = NameFor(machineRoot);
+        var create = createMutex ?? (n => new Mutex(false, n));
+        var globalName = NameFor(machineRoot);
+        var localName = LocalNameFor(machineRoot);
         var decided = new ManualResetEventSlim();
         var release = new ManualResetEventSlim();
         var acquired = false;
         Exception? error = null;
+        Exception? globalFailure = null;
 
         var owner = new Thread(() =>
         {
             Mutex mutex;
             try
             {
-                mutex = new Mutex(false, name);
+                try
+                {
+                    mutex = create(globalName);
+                }
+                catch (Exception e) when (e is UnauthorizedAccessException or IOException)
+                {
+                    globalFailure = e;
+                    mutex = create(localName);
+                }
             }
             catch (Exception e)
             {
@@ -87,6 +109,11 @@ internal sealed class RunLock : IDisposable
         decided.Wait();
         decided.Dispose();
 
+        if (globalFailure is not null)
+        {
+            log.Warn(BackupRunner.Module,
+                $"実行の排他を {GlobalPrefix} 名前空間で作れなかったため、このログオン セッションの中だけの排他にします ({globalFailure.Message})");
+        }
         if (error is not null)
         {
             release.Dispose();

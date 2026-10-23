@@ -33,6 +33,7 @@ public sealed class BackupRunner
     readonly Func<DestinationSettings, DestinationCheck> _checkDestination;
     readonly Func<string, FileAttributes> _getAttributes;
     readonly Func<string, string> _resolveFinalPath;
+    readonly Func<string, Mutex>? _createMutex;
 
     public BackupRunner(AppPaths paths, IFileSystemProbe fs, IRobocopyRunner robocopy, ILogger log, Func<DateTimeOffset> clock)
         : this(paths, fs, robocopy, log, clock, null, null)
@@ -42,12 +43,14 @@ public sealed class BackupRunner
     /// <summary>
     /// テスト用の差し込み口: 保存先の確認 (既定は DestinationProbe.Check。空き容量を不明にするなど)、
     /// 鎖の確認に使う属性の読み取り (既定は File.GetAttributes。「見に行けなかった」を注入する)、
-    /// 元と保存先の実体のパスの解決 (既定は FinalPath.Resolve。解決できない場合を注入する) を差し替える。
+    /// 元と保存先の実体のパスの解決 (既定は FinalPath.Resolve。解決できない場合を注入する)、
+    /// 実行の排他の Mutex の作成 (既定は new Mutex(false, name)。Global\ を作れない場合を注入する) を差し替える。
     /// </summary>
     internal BackupRunner(AppPaths paths, IFileSystemProbe fs, IRobocopyRunner robocopy, ILogger log, Func<DateTimeOffset> clock,
                           Func<DestinationSettings, DestinationCheck>? checkDestination, Func<string, FileAttributes>? getAttributes,
-                          Func<string, string>? resolveFinalPath = null)
+                          Func<string, string>? resolveFinalPath = null, Func<string, Mutex>? createMutex = null)
     {
+        _createMutex = createMutex;
         _paths = paths;
         _fs = fs;
         _robocopy = robocopy;
@@ -100,7 +103,7 @@ public sealed class BackupRunner
 
         // 同じ PC 名フォルダーへの実行は 1 つだけ (dry run も。お試しの一覧の最中に本番が書き換えないように)。待たない。
         ct.ThrowIfCancellationRequested();
-        var runLock = RunLock.TryAcquire(layout.MachineRoot);
+        var runLock = RunLock.TryAcquire(layout.MachineRoot, _log, _createMutex);
         if (runLock is null)
             return NotRun(NotRunReason.AnotherRunInProgress, $"別の実行が進行中です ({layout.MachineRoot})", startedAt, DestinationCheck.UnknownFreeBytes, o, ct);
         using (runLock)
