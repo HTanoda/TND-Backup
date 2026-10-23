@@ -13,8 +13,9 @@ internal enum ChainEntry { Absent, Directory, ReparsePoint, Unreadable }
 
 /// <summary>
 /// 1 つの対象についての判定と複製 (設計書 6.3 手順 1〜5)。順序は固定:
-/// (1) 複製フォルダー名 → (2) 保存先との重なり → (3) 複製側のファイル数 → (4) 元の状態 → (5) 退避先の鎖の再解析ポイント →
-/// (6) 一覧 robocopy → (7) 一覧の解析 → (8) 保存先の再確認と空き容量 → (9) 歯止め → (10) dry run はここまで →
+/// (1) 複製フォルダー名 → (2) 保存先との重なり (文字列) → (3) 複製側のファイル数 → (4) 元の状態 →
+/// (4b) 保存先との重なり (実体のパス) → (5) 退避先の鎖の再解析ポイント →
+/// (6) 一覧 robocopy → (7) 一覧の解析 → (8) 保存先の再確認と空き容量 (足りなければ失敗) → (9) 歯止め → (10) dry run はここまで →
 /// (11) 退避 → (12) 本番 robocopy。
 /// 保存先に書くのは (11) と (12) だけで、どちらも (5) と (8) を通った後にしか届かない。
 /// 「見に行けなかった」は「無い」「空」とは扱わず、その対象の失敗 (終了コード 16) にする。
@@ -26,6 +27,7 @@ internal sealed class SourcePipeline(
     ILogger log,
     Func<DestinationSettings, DestinationCheck> checkDestination,
     Func<string, FileAttributes> getAttributes,
+    Func<string, string> resolveFinalPath,
     DestinationSettings dest,
     DestinationLayout layout,
     DateOnly today,
@@ -107,6 +109,30 @@ internal sealed class SourcePipeline(
             case SourceStatus.Empty:
                 return Skip(source, SkipReason.SourceEmpty, "元フォルダーが空です。外付けが外れていませんか");
         }
+
+        // (4b) 実体のパスでの重なり。ジャンクション・割り当てたドライブなどの別名を通すと、(2) の文字列の判定では
+        // 重なりが見えない。実体のパスを確かめられなければ「重なっていない」とは言わない (その対象の失敗)。
+        string finalSource, finalDest;
+        try
+        {
+            finalSource = resolveFinalPath(source.Path);
+            finalDest = resolveFinalPath(dest.Path);
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            return Fail(source, "元フォルダーか保存先の実体のパスを確かめられません", e);
+        }
+        bool nestedFinal;
+        try
+        {
+            nestedFinal = PathRelation.IsSameOrNested(finalSource, finalDest);
+        }
+        catch (ArgumentException e)
+        {
+            return Fail(source, $"元フォルダーか保存先の実体のパスを比べられません ({finalSource} / {finalDest})", e);
+        }
+        if (nestedFinal)
+            return Skip(source, SkipReason.NestedWithDestination, $"元フォルダーと保存先が実体で重なっています ({finalSource} / {finalDest})");
 
         // (5) 退避先の鎖。Staging は保存先の根を知らないので、ここで 1 回確かめる。
         if (FindChainProblem(mirror, name) is { } chainProblem)

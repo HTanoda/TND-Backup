@@ -53,6 +53,41 @@ public class SourceProbeTests
     }
 
     [Fact]
+    public void Ok_WhenOnlyHiddenSystemFileExists()
+    {
+        // 隠し・システム属性のファイルも「ファイルが有る」に数える (EnumerationOptions の既定は飛ばすので明示している)
+        var src = TestDir.New();
+        var f = Path.Combine(src, "a", "desktop.ini");
+        Directory.CreateDirectory(Path.GetDirectoryName(f)!);
+        File.WriteAllText(f, "x");
+        File.SetAttributes(f, FileAttributes.Hidden | FileAttributes.System);
+        Assert.Equal(SourceStatus.Ok, new SourceProbe(new RealFileSystemProbe()).Check(src, mirrorHasFiles: true));
+    }
+
+    [Fact]
+    public void Empty_WhenFilesExistOnlyBehindJunction()
+    {
+        // ジャンクションの先は robocopy (/XJ) も複製しない。そこにだけファイルがあっても「元が空」とみなす
+        // (たどって Ok にすると、空の元で複製を空にしてしまう)。
+        var root = TestDir.New();
+        var src = Path.Combine(root, "src");
+        var elsewhere = Path.Combine(root, "elsewhere");
+        Directory.CreateDirectory(src);
+        Directory.CreateDirectory(elsewhere);
+        File.WriteAllText(Path.Combine(elsewhere, "f.txt"), "x");
+        var link = Path.Combine(src, "link");
+        Junction.Create(link, elsewhere);
+        try
+        {
+            Assert.Equal(SourceStatus.Empty, new SourceProbe(new RealFileSystemProbe()).Check(src, mirrorHasFiles: true));
+        }
+        finally
+        {
+            Junction.Remove(link);
+        }
+    }
+
+    [Fact]
     public void Missing_WhenProbeSaysExists_ButEnumerationFindsNoDirectory()
     {
         // 判定と列挙の間に消えた、を模す。列挙中の DirectoryNotFound は「無い」。

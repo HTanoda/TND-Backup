@@ -1,3 +1,5 @@
+using System.IO.Enumeration;
+
 namespace TNDBackup.Core.Sources;
 
 /// <summary>元フォルダーを見に行った結果。</summary>
@@ -40,9 +42,7 @@ public sealed class SourceProbe(IFileSystemProbe fs)
         try
         {
             // サブフォルダーを含めて 1 つでもファイルが有れば Ok。
-            return Directory.EnumerateFiles(sourcePath, "*", SearchOption.AllDirectories).Any()
-                ? SourceStatus.Ok
-                : SourceStatus.Empty;
+            return HasAnyFile(sourcePath) ? SourceStatus.Ok : SourceStatus.Empty;
         }
         catch (DirectoryNotFoundException)
         {
@@ -55,6 +55,38 @@ public sealed class SourceProbe(IFileSystemProbe fs)
             // サブフォルダー 1 つの権限拒否でも全体を Unreachable にする (安全側の設計判断)。
             // 拒否されたフォルダーに届く前にファイルが見つかれば Ok になるため、結果は列挙順に依存しうる。
             return SourceStatus.Unreachable;
+        }
+    }
+
+    /// <summary>
+    /// 配下に 1 つでもファイルが有るか。隠し・システム属性のファイルも数える。リンク (ジャンクション・シンボリック リンク) の
+    /// フォルダーには入らない: robocopy (/XJ) もその先を複製しないので、そこにだけファイルが有っても元は空として扱う。
+    /// 再解析ポイントでもリンクでないもの (OneDrive のクラウド上のフォルダー・ファイルなど) は普通のフォルダー・ファイルとして見る
+    /// (属性だけで除くと、OneDrive に移したドキュメントを「空」と誤る)。リンクかを確かめられなければ入らない
+    /// (少なく数える側 = 空とみなしてミラーを変更しない側に倒す)。
+    /// </summary>
+    static bool HasAnyFile(string root)
+    {
+        var options = new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = 0, IgnoreInaccessible = false };
+        var files = new FileSystemEnumerable<bool>(root, (ref FileSystemEntry _) => true, options)
+        {
+            ShouldIncludePredicate = (ref FileSystemEntry e) => !e.IsDirectory,
+            ShouldRecursePredicate = (ref FileSystemEntry e) => !IsLink(ref e),
+        };
+        return files.Any();
+    }
+
+    static bool IsLink(ref FileSystemEntry e)
+    {
+        if ((e.Attributes & FileAttributes.ReparsePoint) == 0)
+            return false;
+        try
+        {
+            return e.ToFileSystemInfo().LinkTarget is not null;
+        }
+        catch (Exception)
+        {
+            return true;
         }
     }
 }

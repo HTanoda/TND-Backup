@@ -54,6 +54,9 @@ public class BackupRunnerTests
         public Func<DateTimeOffset> Clock { get; set; } = () => Start;
         public Func<DestinationSettings, DestinationCheck>? CheckDestination { get; set; }
         public Func<string, FileAttributes>? GetAttributes { get; set; }
+
+        /// <summary>実体のパスの解決 (既定は FinalPath.Resolve)。「見に行けなかった」の注入に使う。</summary>
+        public Func<string, string>? ResolveFinalPath { get; set; }
         public SourceSettings Source { get; }
 
         public Env()
@@ -85,7 +88,7 @@ public class BackupRunnerTests
         public static RunOptions Options(bool dryRun = false, bool force = false, bool overrideGuard = false, string machine = "PC-A")
             => new(dryRun, force, overrideGuard, machine, "1.0.0");
 
-        public BackupRunner Runner() => new(new AppPaths(Data), Fs, Robo, Log, Clock, CheckDestination, GetAttributes);
+        public BackupRunner Runner() => new(new AppPaths(Data), Fs, Robo, Log, Clock, CheckDestination, GetAttributes, ResolveFinalPath);
 
         public Task<RunReport> Run(RunOptions? o = null, RunState? state = null, BackupSettings? settings = null, CancellationToken ct = default)
             => Runner().RunAsync(settings ?? Settings(), state ?? RunState.Empty, o ?? Options(), Progress, ct);
@@ -611,6 +614,82 @@ public class BackupRunnerTests
         Assert.Empty(env.Robo.Calls);
         Assert.Contains(env.Log.Entries, e => e.Module == "run" && e.Level == "Warn" && e.Message.Contains("Docs"));
         Assert.StartsWith("Docs: 飛ばしました (", Assert.Single(env.Progress.Messages));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SourceAliasThroughJunction_ContainingDestination_SkippedNested_NothingWritten(bool dryRun)
+    {
+        // 元 Root\alias は Root (保存先 Root\dest を含む) へのジャンクション。文字列では無関係に見えるが、実体では保存先が元の中。
+        var env = new Env();
+        env.Write(Path.Combine(env.Src, "a.txt"), "a");
+        env.Write(Path.Combine(env.Mirror, "old.txt"), "old");
+        var alias = Path.Combine(TestDir.New(), "alias");
+        Junction.Create(alias, env.Root);
+        try
+        {
+            Assert.False(PathRelation.IsSameOrNested(alias, env.Dest));          // 文字列の判定では見逃す形
+            var source = env.Source with { Path = alias };
+
+            var r = await env.Run(Env.Options(dryRun: dryRun), settings: env.Settings(source));
+
+            var s = Assert.Single(r.Sources);
+            Assert.Equal(SkipReason.NestedWithDestination, s.Skip);
+            Assert.Equal(RunOutcome.SuccessWithWarnings, r.Outcome);
+            Assert.Empty(env.Robo.Calls);
+            Assert.Equal("old", File.ReadAllText(Path.Combine(env.Mirror, "old.txt")));
+            Assert.False(Directory.Exists(env.DeletedRoot));
+            Assert.Contains(env.Log.Entries, e => e.Module == "run" && e.Level == "Warn" && e.Message.Contains("実体"));
+        }
+        finally
+        {
+            Junction.Remove(alias);
+        }
+    }
+
+    [Theory]
+    [InlineData("source")]
+    [InlineData("destination")]
+    public async Task FinalPathUnresolvable_FailsSource_NotSkip(string which)
+    {
+        var env = new Env();
+        env.SeedHappy();
+        var target = which == "source" ? env.Src : env.Dest;
+        var calls = 0;
+        env.ResolveFinalPath = p =>
+        {
+            if (string.Equals(p, target, StringComparison.OrdinalIgnoreCase))
+            {
+                calls++;
+                throw new IOException("見に行けませんでした");
+            }
+            return FinalPath.Resolve(p);
+        };
+
+        var r = await env.Run();
+
+        Assert.Equal(1, calls);
+        var s = Assert.Single(r.Sources);
+        Assert.Equal(SkipReason.None, s.Skip);
+        Assert.Equal(RobocopyExitCode.Fatal, s.RobocopyExitCode);
+        Assert.Equal(RunOutcome.Failed, r.Outcome);
+        Assert.Empty(env.Robo.Calls);
+        Assert.Equal("old", File.ReadAllText(Path.Combine(env.Mirror, "old.txt")));
+    }
+
+    [Fact]
+    public async Task SourceMissing_SkipsBeforeFinalPathCheck()
+    {
+        var env = new Env();
+        env.Fs[env.Src] = DirectoryProbe.Missing;
+        var calls = 0;
+        env.ResolveFinalPath = _ => { calls++; throw new IOException("呼ばれてはいけない"); };
+
+        var r = await env.Run();
+
+        Assert.Equal(SkipReason.SourceMissing, Assert.Single(r.Sources).Skip);
+        Assert.Equal(0, calls);
     }
 
     [Fact]

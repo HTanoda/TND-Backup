@@ -32,6 +32,7 @@ public sealed class BackupRunner
     readonly Func<DateTimeOffset> _clock;
     readonly Func<DestinationSettings, DestinationCheck> _checkDestination;
     readonly Func<string, FileAttributes> _getAttributes;
+    readonly Func<string, string> _resolveFinalPath;
 
     public BackupRunner(AppPaths paths, IFileSystemProbe fs, IRobocopyRunner robocopy, ILogger log, Func<DateTimeOffset> clock)
         : this(paths, fs, robocopy, log, clock, null, null)
@@ -39,11 +40,13 @@ public sealed class BackupRunner
     }
 
     /// <summary>
-    /// テスト用の差し込み口: 保存先の確認 (既定は DestinationProbe.Check。空き容量を不明にするなど) と、
-    /// 鎖の確認に使う属性の読み取り (既定は File.GetAttributes。「見に行けなかった」を注入する) を差し替える。
+    /// テスト用の差し込み口: 保存先の確認 (既定は DestinationProbe.Check。空き容量を不明にするなど)、
+    /// 鎖の確認に使う属性の読み取り (既定は File.GetAttributes。「見に行けなかった」を注入する)、
+    /// 元と保存先の実体のパスの解決 (既定は FinalPath.Resolve。解決できない場合を注入する) を差し替える。
     /// </summary>
     internal BackupRunner(AppPaths paths, IFileSystemProbe fs, IRobocopyRunner robocopy, ILogger log, Func<DateTimeOffset> clock,
-                          Func<DestinationSettings, DestinationCheck>? checkDestination, Func<string, FileAttributes>? getAttributes)
+                          Func<DestinationSettings, DestinationCheck>? checkDestination, Func<string, FileAttributes>? getAttributes,
+                          Func<string, string>? resolveFinalPath = null)
     {
         _paths = paths;
         _fs = fs;
@@ -52,6 +55,7 @@ public sealed class BackupRunner
         _clock = clock;
         _checkDestination = checkDestination ?? new DestinationProbe(fs).Check;
         _getAttributes = getAttributes ?? File.GetAttributes;
+        _resolveFinalPath = resolveFinalPath ?? FinalPath.Resolve;
     }
 
     /// <exception cref="OperationCanceledException">取り消された。</exception>
@@ -130,7 +134,7 @@ public sealed class BackupRunner
             RegisterMachine(check, dest, o.MachineName);
         }
 
-        var pipeline = new SourcePipeline(_paths, _fs, _robocopy, _log, _checkDestination, _getAttributes,
+        var pipeline = new SourcePipeline(_paths, _fs, _robocopy, _log, _checkDestination, _getAttributes, _resolveFinalPath,
                                           dest, layout, today, startedAt, settings.BigChangeGuard, o, progress);
         var reports = new List<SourceReport>();
         foreach (var source in sources)
