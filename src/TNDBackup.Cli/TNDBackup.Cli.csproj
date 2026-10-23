@@ -11,4 +11,9 @@
     <ProjectReference Include="..\TNDBackup.Core\TNDBackup.Core.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- CliTests が取り消しの差し込み口 (CliApp.RunAsync の internal 版) と引数の組み立てを直接呼ぶ -->
+    <InternalsVisibleTo Include="TNDBackup.Core.Tests" />
+  </ItemGroup>
+
 </Project>

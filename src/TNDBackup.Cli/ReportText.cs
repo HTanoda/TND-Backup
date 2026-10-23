@@ -12,24 +12,26 @@ internal static class ReportText
     /// 対象ごとの行。複製した (またはお試しで見込んだ) 対象と失敗した対象を設定の順に、
     /// 次に飛ばした対象 (歯止め以外)、最後に歯止めで止めた対象。
     /// </summary>
-    public static IEnumerable<string> SourceLines(RunReport report)
+    /// <param name="guardOverrideCommand">歯止めで止めた対象の行に添える、実行し直すための引数 (呼び出し側が組み立てる)。</param>
+    public static IEnumerable<string> SourceLines(RunReport report, string guardOverrideCommand)
     {
         foreach (var s in report.Sources.Where(s => s.Skip == SkipReason.None))
             yield return ResultLine(s);
         foreach (var s in report.Sources.Where(s => s.Skip is not (SkipReason.None or SkipReason.GuardBlocked)))
             yield return $"{s.DisplayName}: 飛ばしました ({SkipText(s.Skip)})";
         foreach (var s in report.Sources.Where(s => s.Skip == SkipReason.GuardBlocked))
-            yield return GuardLine(s);
+            yield return GuardLine(s, guardOverrideCommand);
     }
 
     /// <summary>
-    /// 最後の 1 行 (全体の結果)。実行せずは理由を、失敗ありはログの場所を添える。
+    /// 最後の 1 行 (全体の結果)。実行せずは理由を、失敗ありはログの案内を添える。
     /// 保存先が無いのか、在るが正しくないのかは設定を見て言い分ける。
     /// </summary>
-    public static string FinalLine(RunReport report, BackupSettings settings, string logFile) => report.Outcome switch
+    /// <param name="failureLogNote">失敗ありのときに添えるログの案内。ログに書けたかを確かめた呼び出し側が文を決める。</param>
+    public static string FinalLine(RunReport report, BackupSettings settings, string failureLogNote) => report.Outcome switch
     {
         RunOutcome.NotRun => $"実行しませんでした ({NotRunText(report.NotRun, settings)})",
-        RunOutcome.Failed => $"失敗あり。詳細はログ ({logFile}) を確認してください。",
+        RunOutcome.Failed => $"失敗あり。{failureLogNote}",
         RunOutcome.SuccessWithWarnings when report.DryRun => "お試し実行を終えました (警告あり。保存先には何も書いていません)",
         RunOutcome.SuccessWithWarnings => "完了 (警告あり)",
         _ when report.DryRun => "お試し実行を終えました (保存先には何も書いていません)",
@@ -51,13 +53,13 @@ internal static class ReportText
         return $"{s.DisplayName}: {copied} / 退避 {staged} 件 (消える {s.StagedExtras}、書き換え {s.StagedOverwrites})";
     }
 
-    static string GuardLine(SourceReport s)
+    static string GuardLine(SourceReport s, string guardOverrideCommand)
     {
         if (s.Guard is not { } g)
             return $"{s.DisplayName}: 変更が大きすぎるため止めました";
         var percent = (g.Ratio * 100).ToString("0", CultureInfo.InvariantCulture);
         return $"{s.DisplayName}: 変更が大きすぎるため止めました (退避 {g.StagedCount} 件 / 複製側 {g.MirrorFiles} 件、{percent}%)。"
-               + "確かめたうえで実行するには --run --override-guard";
+               + $"確かめたうえで実行するには {guardOverrideCommand}";
     }
 
     /// <summary>1 GB 未満は MB、それ以上は GB。小数 1 桁 (1024 倍単位、InvariantCulture)。</summary>

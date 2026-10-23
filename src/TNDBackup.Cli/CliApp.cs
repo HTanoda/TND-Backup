@@ -18,7 +18,14 @@ internal static class CliApp
 {
     const string Module = "cli";
 
-    public static async Task<int> RunAsync(IReadOnlyList<string> args, TextWriter output)
+    public static Task<int> RunAsync(IReadOnlyList<string> args, TextWriter output)
+        => RunAsync(args, output, afterRunnerReturned: null);
+
+    /// <param name="afterRunnerReturned">
+    /// テスト用の差し込み口。BackupRunner が報告を返した直後 (CLI が取り消しを確かめ直す前) に呼ぶ。
+    /// Ctrl+C を自動で起こす手段が無いので、「Core の最後の取り消し確認を通ったあとに Ctrl+C が届いた」をこれで再現する。
+    /// </param>
+    internal static async Task<int> RunAsync(IReadOnlyList<string> args, TextWriter output, Action<CancellationTokenSource>? afterRunnerReturned)
     {
         var parsed = CliArguments.Parse(args);
         if (parsed is null)
@@ -45,24 +52,42 @@ internal static class CliApp
         }
 
         using (log)
+        using (var cts = new CancellationTokenSource())
         {
-            int exitCode;
+            // Ctrl+C は処理の最後 (結果の表示と状態の保存) まで受け止める。購読の間はプロセスを既定の終了で止めないので、
+            // どの時点で押されても終了コードと締めの 1 行を出して終わる。取り消しとして扱うのは BackupRunner が返るまでで、
+            // それより後 (表示・保存の最中) に届いた Ctrl+C は保存を最後まで行い、通常の締めで終わる。
+            ConsoleCancelEventHandler onCancel = (_, e) =>
+            {
+                e.Cancel = true; // プロセスをすぐには終わらせず、robocopy を止めてから抜ける
+                try { cts.Cancel(); } catch (ObjectDisposedException) { /* 終わった後の Ctrl+C */ }
+            };
+            Console.CancelKeyPress += onCancel;
             try
             {
-                exitCode = await RunWithLogAsync(parsed, paths, log, output).ConfigureAwait(false);
+                int exitCode;
+                try
+                {
+                    exitCode = await RunWithLogAsync(parsed, paths, log, output, cts, afterRunnerReturned).ConfigureAwait(false);
+                }
+                catch (Exception e)
+                {
+                    var file = log.TryError(Module, "処理に失敗しました。", e);
+                    output.WriteLine($"処理に失敗しました。{SeeLog(file, paths)}");
+                    exitCode = 1;
+                }
+                log.Info(Module, $"終了コード {exitCode} で終わります。");
+                return exitCode;
             }
-            catch (Exception e)
+            finally
             {
-                var file = log.TryError(Module, "処理に失敗しました。", e);
-                output.WriteLine($"処理に失敗しました。{SeeLog(file, paths)}");
-                exitCode = 1;
+                Console.CancelKeyPress -= onCancel;
             }
-            log.Info(Module, $"終了コード {exitCode} で終わります。");
-            return exitCode;
         }
     }
 
-    static async Task<int> RunWithLogAsync(CliArguments parsed, AppPaths paths, DailyFileLogger log, TextWriter output)
+    static async Task<int> RunWithLogAsync(CliArguments parsed, AppPaths paths, DailyFileLogger log, TextWriter output,
+                                           CancellationTokenSource cts, Action<CancellationTokenSource>? afterRunnerReturned)
     {
         BackupSettings settings;
         try
@@ -91,17 +116,14 @@ internal static class CliApp
         var options = new RunOptions(parsed.DryRun, parsed.Force, parsed.OverrideGuard, Environment.MachineName, AppVersion());
         var runner = new BackupRunner(paths, new RealFileSystemProbe(), new ProcessRobocopyRunner(), log, () => DateTimeOffset.Now);
 
-        using var cts = new CancellationTokenSource();
-        ConsoleCancelEventHandler onCancel = (_, e) =>
-        {
-            e.Cancel = true; // プロセスをすぐには終わらせず、robocopy を止めてから抜ける
-            try { cts.Cancel(); } catch (ObjectDisposedException) { /* 終わった後の Ctrl+C */ }
-        };
-        Console.CancelKeyPress += onCancel;
         RunReport report;
         try
         {
             report = await runner.RunAsync(settings, state, options, null, cts.Token).ConfigureAwait(false);
+            afterRunnerReturned?.Invoke(cts);
+            // Core の最後の取り消し確認を通ったあとに届いた Ctrl+C も中断として扱い、結果を表示も記録もしない
+            // (記録しないのは安全側: 次回は間引かれずに実行される)。
+            cts.Token.ThrowIfCancellationRequested();
         }
         catch (OperationCanceledException)
         {
@@ -115,31 +137,43 @@ internal static class CliApp
             output.WriteLine($"robocopy を停止できませんでした。タスク マネージャーで robocopy.exe を確認してください。{SeeLog(file, paths)}");
             return 1;
         }
-        finally
-        {
-            Console.CancelKeyPress -= onCancel;
-        }
 
-        foreach (var line in ReportText.SourceLines(report))
+        var guardOverride = CliArguments.GuardOverrideCommand(parsed.DataRoot is null ? null : paths.DataRoot);
+        foreach (var line in ReportText.SourceLines(report, guardOverride))
             output.WriteLine(line);
-        output.WriteLine(ReportText.FinalLine(report, settings, TodayLogFile(paths)));
 
+        // 失敗ありの案内は、失敗を実際に書けたログのファイルだけを指す (日付をまたいだ実行でも、書けなかったときも食い違わない)。
+        var failureLog = report.Outcome == RunOutcome.Failed ? log.TryError(Module, FailureSummary(report)) : null;
+
+        // 締めの 1 行は記録の成否を見てから出す (保存に失敗したら、結果の締めの代わりに記録の失敗を締めにする)。
         // お試し実行は何も記録しない (state.json に触れない)。
-        if (report.DryRun)
-            return report.ExitCode;
+        if (!report.DryRun)
+        {
+            try
+            {
+                StateStore.Save(paths.StatePath, StateStore.Apply(state, report));
+            }
+            catch (Exception e)
+            {
+                // 複製は済んでいる (または実行しなかった) が、その記録が無いと次回の間引きと通知が正しく判断できない。
+                var file = log.TryError(Module, "実行の結果を状態ファイルに記録できませんでした。", e);
+                output.WriteLine($"実行の結果を記録できませんでした。{SeeLog(file, paths)}");
+                return 1;
+            }
+        }
 
-        try
-        {
-            StateStore.Save(paths.StatePath, StateStore.Apply(state, report));
-        }
-        catch (Exception e)
-        {
-            // 複製は済んでいる (または実行しなかった) が、その記録が無いと次回の間引きと通知が正しく判断できない。
-            var file = log.TryError(Module, "実行の結果を状態ファイルに記録できませんでした。", e);
-            output.WriteLine($"実行の結果を記録できませんでした。{SeeLog(file, paths)}");
-            return 1;
-        }
+        output.WriteLine(ReportText.FinalLine(report, settings, SeeLog(failureLog, paths)));
         return report.ExitCode;
+    }
+
+    static string FailureSummary(RunReport report)
+    {
+        var failed = report.Sources
+            .Where(s => !RobocopyExitCode.IsSuccess(s.RobocopyExitCode))
+            .Select(s => s.StagingFailures > 0
+                ? $"{s.DisplayName} (終了コード {s.RobocopyExitCode}、退避できなかった項目 {s.StagingFailures} 件)"
+                : $"{s.DisplayName} (終了コード {s.RobocopyExitCode})");
+        return $"失敗した対象があります: {string.Join("、", failed)}";
     }
 
     /// <summary>ログの場所の案内。ログに書けなかったときは「ログを見て」とは言わない。</summary>
@@ -147,8 +181,6 @@ internal static class CliApp
         => logFile is not null
             ? $"詳細はログ ({logFile}) を確認してください。"
             : $"ログにも記録できませんでした (ログの置き場: {paths.LogDir})。";
-
-    static string TodayLogFile(AppPaths paths) => Path.Combine(paths.LogDir, AppPaths.LogFileName(DateTime.Now));
 
     /// <summary>Core の製品バージョン (x.y.z)。ビルドが付ける "+コミット" は除く。</summary>
     static string AppVersion()

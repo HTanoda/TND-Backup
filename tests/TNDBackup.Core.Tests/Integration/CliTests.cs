@@ -92,6 +92,9 @@ public class CliTests
     [InlineData("--force")]
     [InlineData("--run", "--run")]
     [InlineData("--run", "--data-root")]
+    // --data-root の値の位置に別の引数が来たら、それを置き場のフォルダー名として取らない (矛盾した指定を本番実行にしない)
+    [InlineData("--run", "--data-root", "--dry-run")]
+    [InlineData("--dry-run", "--data-root", "--run")]
     public async Task InvalidArgs_PrintsUsage_Exit2(params string[] args)
     {
         var (exitCode, lines) = await RunMainAsync(args);
@@ -115,4 +118,174 @@ public class CliTests
         Assert.DoesNotContain("Exception", line);
         Assert.False(File.Exists(new AppPaths(data).StatePath));
     }
+
+    /// <summary>保存先 (目印つき) と元フォルダー 1 件 (表示名 Docs) の設定を書いた置き場。</summary>
+    sealed class Backup
+    {
+        public string Src { get; }
+        public string Dest { get; }
+        public string Data { get; }
+        public AppPaths Paths => new(Data);
+        public string Mirror => Path.Combine(Dest, Environment.MachineName, "Docs");
+
+        public Backup(BigChangeGuardSettings? guard = null)
+        {
+            var root = TestDir.New();
+            Src = Path.Combine(root, "src");
+            Dest = Path.Combine(root, "dest");
+            Data = Path.Combine(root, "data");
+            Directory.CreateDirectory(Src);
+            Directory.CreateDirectory(Dest);
+            var marker = DestinationMarker.Create(Dest, "PC-A", "0.1.0");
+            SettingsStore.Save(Paths.SettingsPath, BackupSettings.Default with
+            {
+                Destination = new DestinationSettings(Dest, marker.Id),
+                Sources = [new SourceSettings(Guid.NewGuid(), Src, "Docs", true, [], [])],
+                BigChangeGuard = guard ?? BackupSettings.Default.BigChangeGuard,
+            });
+        }
+
+        public string WriteSource(string name, string text)
+        {
+            var path = Path.Combine(Src, name);
+            File.WriteAllText(path, text);
+            return path;
+        }
+    }
+
+    static string[] SplitLines(string text) => text.Split(["\r\n", "\n"], StringSplitOptions.RemoveEmptyEntries);
+
+    /// <summary>「詳細はログ (パス) を確認してください。」の パス を取り出す。</summary>
+    static string LogFileIn(string line)
+    {
+        const string Lead = "詳細はログ (";
+        const string Tail = ") を確認してください。";
+        Assert.Contains(Lead, line);
+        Assert.EndsWith(Tail, line);
+        var start = line.IndexOf(Lead, StringComparison.Ordinal) + Lead.Length;
+        return line[start..^Tail.Length];
+    }
+
+    [Fact]
+    public async Task Failed_ClosingLine_NamesTheLogFileThatRecordedTheFailure()
+    {
+        var b = new Backup();
+        var locked = b.WriteSource("a.txt", "hello");
+
+        (int ExitCode, string[] Lines) result;
+        // 元のファイルを排他で開いたままにして、robocopy の複製を失敗させる (終了コード 8 以上)
+        using (new FileStream(locked, FileMode.Open, FileAccess.Read, FileShare.None))
+            result = await RunMainAsync("--run", "--data-root", b.Data);
+
+        Assert.Equal(1, result.ExitCode);
+        Assert.Equal(2, result.Lines.Length); // 対象の行 + 締めの 1 行
+        Assert.StartsWith("Docs: 失敗しました (終了コード ", result.Lines[0]);
+        Assert.StartsWith("失敗あり。", result.Lines[1]);
+        // 案内したファイルは在り、CLI の失敗の記録がそこに書かれている
+        var logFile = LogFileIn(result.Lines[1]);
+        Assert.True(File.Exists(logFile), logFile);
+        Assert.Contains("[ERROR] cli: ", File.ReadAllText(logFile));
+    }
+
+    [Fact]
+    public async Task Failed_LogNotWritable_ClosingLineSaysSo_InsteadOfPointingAtTheLog()
+    {
+        var b = new Backup();
+        var locked = b.WriteSource("a.txt", "hello");
+        var logDir = Path.Combine(b.Data, "logs");
+        // 今日の日次ログと同じ名前のフォルダーを置いて、日次ログを書けなくする
+        Directory.CreateDirectory(Path.Combine(logDir, AppPaths.LogFileName(DateTime.Now)));
+
+        (int ExitCode, string[] Lines) result;
+        using (new FileStream(locked, FileMode.Open, FileAccess.Read, FileShare.None))
+            result = await RunMainAsync("--run", "--data-root", b.Data);
+
+        Assert.Equal(1, result.ExitCode);
+        Assert.Equal(2, result.Lines.Length);
+        Assert.StartsWith("Docs: 失敗しました (終了コード ", result.Lines[0]);
+        Assert.Equal($"失敗あり。ログにも記録できませんでした (ログの置き場: {logDir})。", result.Lines[1]);
+    }
+
+    [Fact]
+    public async Task CancelArrivingAfterRunnerReturned_Exit1_WithoutRecording()
+    {
+        var b = new Backup();
+        b.WriteSource("a.txt", "hello");
+        var output = new StringWriter();
+        var hookCalls = 0;
+
+        // Core の最後の取り消し確認を通って報告が返った直後に Ctrl+C が届いた、を再現する
+        var exitCode = await CliApp.RunAsync(["--run", "--data-root", b.Data], output, cts =>
+        {
+            hookCalls++;
+            cts.Cancel();
+        });
+
+        Assert.Equal(1, hookCalls);
+        Assert.Equal(1, exitCode);
+        Assert.Equal(["中断しました。"], SplitLines(output.ToString()));
+        Assert.False(File.Exists(b.Paths.StatePath)); // 取り消した実行は記録しない (次回は間引かれずに実行される)
+    }
+
+    [Fact]
+    public async Task StateSaveFails_PrintsOneClosingLine_Exit1()
+    {
+        var data = Path.Combine(TestDir.New(), "data");
+        var statePath = new AppPaths(data).StatePath;
+        Directory.CreateDirectory(Path.GetDirectoryName(statePath)!);
+        File.WriteAllText(statePath, "{}");
+        // 読み取り専用の state.json には差し替え (File.Move の上書き) ができない
+        File.SetAttributes(statePath, FileAttributes.ReadOnly);
+        (int ExitCode, string[] Lines) result;
+        try
+        {
+            result = await RunMainAsync("--run", "--data-root", data);
+        }
+        finally
+        {
+            File.SetAttributes(statePath, FileAttributes.Normal);
+        }
+
+        Assert.Equal(1, result.ExitCode);
+        var line = Assert.Single(result.Lines); // 「実行しませんでした」は出さず、記録の失敗だけが締めの 1 行
+        Assert.StartsWith("実行の結果を記録できませんでした。", line);
+        Assert.True(File.Exists(LogFileIn(line)));
+    }
+
+    [Fact]
+    public async Task GuardBlocked_HintedCommand_RunsImmediately_WithoutBeingThrottled()
+    {
+        var b = new Backup(new BigChangeGuardSettings(Ratio: 0.5, MinFiles: 1));
+        var aFile = b.WriteSource("a.txt", "a");
+        var bFile = b.WriteSource("b.txt", "b");
+        b.WriteSource("c.txt", "c");
+        var first = await RunMainAsync("--run", "--data-root", b.Data);
+        Assert.Equal(0, first.ExitCode);
+
+        // 3 件中 2 件を消す: 退避 2 件 > 0.5 × 3 件 なので歯止めで止まる (直前に成功しているので --force で間引きを外す)
+        File.Delete(aFile);
+        File.Delete(bFile);
+        var second = await RunMainAsync("--run", "--force", "--data-root", b.Data);
+        Assert.Equal(0, second.ExitCode);
+        var guardLine = Assert.Single(second.Lines, l => l.StartsWith("Docs: 変更が大きすぎるため止めました", StringComparison.Ordinal));
+        const string Lead = "確かめたうえで実行するには ";
+        Assert.Contains(Lead, guardLine);
+        var hint = guardLine[(guardLine.IndexOf(Lead, StringComparison.Ordinal) + Lead.Length)..];
+        Assert.Equal($"--run --force --override-guard --data-root {b.Data}", hint);
+
+        // 案内どおりにすぐ実行すると、間引かれずに複製まで進む
+        var third = await RunMainAsync(hint.Split(' '));
+        Assert.Equal(0, third.ExitCode);
+        Assert.Equal("完了 (すべて成功)", third.Lines[^1]);
+        Assert.Equal(["c.txt"], Directory.GetFiles(b.Mirror).Select(Path.GetFileName));
+    }
+
+    [Theory]
+    [InlineData(null, "--run --force --override-guard")]
+    [InlineData(@"C:\data", @"--run --force --override-guard --data-root C:\data")]
+    [InlineData(@"C:\my data", @"--run --force --override-guard --data-root ""C:\my data""")]
+    // 閉じの " の直前の \ は 2 つにする (1 つだと " が打ち消されて引数が閉じない)
+    [InlineData(@"C:\my data\", @"--run --force --override-guard --data-root ""C:\my data\\""")]
+    public void GuardOverrideCommand_KeepsDataRoot_AsOneArgument(string? dataRoot, string expected)
+        => Assert.Equal(expected, CliArguments.GuardOverrideCommand(dataRoot));
 }
