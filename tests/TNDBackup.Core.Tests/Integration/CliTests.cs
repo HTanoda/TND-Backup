@@ -128,9 +128,10 @@ public class CliTests
         public AppPaths Paths => new(Data);
         public string Mirror => Path.Combine(Dest, Environment.MachineName, "Docs");
 
-        public Backup(BigChangeGuardSettings? guard = null)
+        /// <param name="rootName">null でなければ、置き場・元・保存先をこの名前のフォルダー (空白を含めてよい) の下に作る。</param>
+        public Backup(BigChangeGuardSettings? guard = null, string? rootName = null)
         {
-            var root = TestDir.New();
+            var root = rootName is null ? TestDir.New() : Path.Combine(TestDir.New(), rootName);
             Src = Path.Combine(root, "src");
             Dest = Path.Combine(root, "dest");
             Data = Path.Combine(root, "data");
@@ -252,10 +253,12 @@ public class CliTests
         Assert.True(File.Exists(LogFileIn(line)));
     }
 
-    [Fact]
-    public async Task GuardBlocked_HintedCommand_RunsImmediately_WithoutBeingThrottled()
+    [Theory]
+    [InlineData(null)]
+    [InlineData("with space")]   // 置き場のパスに空白があっても、案内の引数は 1 つの引数として読める
+    public async Task GuardBlocked_HintedCommand_RunsImmediately_WithoutBeingThrottled(string? rootName)
     {
-        var b = new Backup(new BigChangeGuardSettings(Ratio: 0.5, MinFiles: 1));
+        var b = new Backup(new BigChangeGuardSettings(Ratio: 0.5, MinFiles: 1), rootName);
         var aFile = b.WriteSource("a.txt", "a");
         var bFile = b.WriteSource("b.txt", "b");
         b.WriteSource("c.txt", "c");
@@ -271,10 +274,12 @@ public class CliTests
         const string Lead = "確かめたうえで実行するには ";
         Assert.Contains(Lead, guardLine);
         var hint = guardLine[(guardLine.IndexOf(Lead, StringComparison.Ordinal) + Lead.Length)..];
-        Assert.Equal($"--run --force --override-guard --data-root {b.Data}", hint);
+        Assert.Equal($"--run --force --override-guard --data-root {CliArguments.QuoteArg(b.Data)}", hint);
 
-        // 案内どおりにすぐ実行すると、間引かれずに複製まで進む
-        var third = await RunMainAsync(hint.Split(' '));
+        // 案内どおりにすぐ実行すると、間引かれずに複製まで進む (案内の文字列は Windows の規則で引数に分ける)
+        var hintArgs = SplitCommandLine(hint);
+        Assert.Equal(["--run", "--force", "--override-guard", "--data-root", b.Data], hintArgs);
+        var third = await RunMainAsync(hintArgs);
         Assert.Equal(0, third.ExitCode);
         Assert.Equal("完了 (すべて成功)", third.Lines[^1]);
         Assert.Equal(["c.txt"], Directory.GetFiles(b.Mirror).Select(Path.GetFileName));
@@ -287,5 +292,61 @@ public class CliTests
     // 閉じの " の直前の \ は 2 つにする (1 つだと " が打ち消されて引数が閉じない)
     [InlineData(@"C:\my data\", @"--run --force --override-guard --data-root ""C:\my data\\""")]
     public void GuardOverrideCommand_KeepsDataRoot_AsOneArgument(string? dataRoot, string expected)
-        => Assert.Equal(expected, CliArguments.GuardOverrideCommand(dataRoot));
+    {
+        Assert.Equal(expected, CliArguments.GuardOverrideCommand(dataRoot));
+        if (dataRoot is not null)
+            Assert.Equal(dataRoot, SplitCommandLine(expected)[^1]); // 分け直すと元の値に戻る
+    }
+
+    /// <summary>
+    /// コマンドラインの文字列を、Windows (CommandLineToArgvW / C ランタイム) の規則で引数に分ける (CliArguments.QuoteArg の逆)。
+    /// 引用の外の空白で区切る。" の直前の \ が 2n 個なら \ n 個 + 引用の開閉、2n+1 個なら \ n 個 + 文字の "。
+    /// " が続かない \ はそのまま。
+    /// </summary>
+    static string[] SplitCommandLine(string commandLine)
+    {
+        var args = new List<string>();
+        var current = new System.Text.StringBuilder();
+        var inQuotes = false;
+        var hasArg = false;
+        for (var i = 0; i < commandLine.Length; i++)
+        {
+            var c = commandLine[i];
+            if (c == '\\')
+            {
+                var n = 0;
+                while (i < commandLine.Length && commandLine[i] == '\\') { n++; i++; }
+                if (i < commandLine.Length && commandLine[i] == '"')
+                {
+                    current.Append('\\', n / 2);
+                    if (n % 2 == 1) current.Append('"');
+                    else inQuotes = !inQuotes;
+                }
+                else
+                {
+                    current.Append('\\', n);
+                    i--;
+                }
+                hasArg = true;
+            }
+            else if (c == '"')
+            {
+                inQuotes = !inQuotes;
+                hasArg = true;
+            }
+            else if (char.IsWhiteSpace(c) && !inQuotes)
+            {
+                if (hasArg) args.Add(current.ToString());
+                current.Clear();
+                hasArg = false;
+            }
+            else
+            {
+                current.Append(c);
+                hasArg = true;
+            }
+        }
+        if (hasArg) args.Add(current.ToString());
+        return args.ToArray();
+    }
 }
