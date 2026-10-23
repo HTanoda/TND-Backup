@@ -1,22 +1,54 @@
 # HANDOFF — TND Backup (次のセッションが最初に読む)
 
-更新: 2026-10-23 (セッション「セキュリティアラート確認」からの引き継ぎ)
+更新: 2026-10-23 (計画 1 の Task 10 で書き直し)
 
 ## いまの状態
 
-- ブランチ `feature/core` (main から分岐)。計画 1/2 ([docs/superpowers/plans/2026-10-22-tnd-backup-core.md](superpowers/plans/2026-10-22-tnd-backup-core.md)) の **Task 1〜8 が完了、Task 9 は実装済みでレビュー未実施、Task 10 (文書) は未着手**。
-- テスト: `dotnet test tests/TNDBackup.Core.Tests -c Debug` → 378 件合格 (統合テストは実 robocopy を使う。`[Trait("Category","Integration")]`)。
-- 手動確認: `dotnet run --project src/TNDBackup.Cli -- --dry-run --data-root %TEMP%\tndb-manual` → 「実行しませんでした (保存先が設定されていません)」、終了コード 2。
-- 作業ツリーはクリーン。最新コミットは `50fc732 feat: Cli と実 robocopy の統合テスト`。
+- ブランチ `feature/core` (main から分岐)。計画 1/2 ([docs/superpowers/plans/2026-10-22-tnd-backup-core.md](superpowers/plans/2026-10-22-tnd-backup-core.md)): **Task 1〜10 完了。最終の全体レビュー未実施。**
+- Core (`src/TNDBackup.Core`) と画面なしの Cli (`src/TNDBackup.Cli`、`--run` / `--dry-run`) が動く。UI (WinUI 3)、予約登録、通知、インストーラーは未着手 (計画 2)。
+- テスト: 389 件合格 (統合テストは実 `robocopy.exe` を使う)。
+- 台帳 (ledger): `.superpowers/sdd/2026-10-22-tnd-backup-core/progress.md` (git 管理外)。`Task N: complete` の行があるタスクは再実行しない。各タスクの Minor (deferred) は台帳の `minor (deferred)` 行にある。
 
-## 進め方 (superpowers の subagent-driven-development を継続)
+## 次にやること (この順)
 
-- 台帳 (ledger): `.superpowers/sdd/2026-10-22-tnd-backup-core/progress.md` (git 管理外。1 行目が計画ファイル名。`Task N: complete` 行があるタスクは再実行しない)。ブリーフ `task-N-brief.md`、実装者の報告 `task-N-report.md`、レビュー用 diff `review-<base>..<head>.diff`、Codex のプロンプトと結果 `codex-*-taskN-*.md` も同じフォルダー。
-- 次にやること (この順):
-  1. **Task 9 のレビュー**: `bash <skill>/scripts/review-package docs/superpowers/plans/2026-10-22-tnd-backup-core.md 1f35174 50fc732` → Claude (opus) の task-reviewer と Codex の読み取り専用レビューを並列に。Codex は `cd "D:/TND Backup" && node C:/Users/htano/.claude/plugins/cache/openai-codex/codex/1.0.6/scripts/codex-companion.mjs task --prompt-file <prompt>.md > <result>.md` (プロンプトの 1 行目は「Start immediately — … complete report …」、スキルの語を書かない。実行前に `~/.codex/.sandbox/sandbox.<日付>.log` 末尾に `completed with errors` が無いか確認)。
-  2. Task 10 (CLAUDE.md / HANDOFF.md / README.md の骨子)。本ファイルは Task 10 で書き直してよい。
-  3. 最終の全体レビュー (`git merge-base main HEAD`..HEAD、最上位モデル + Codex)、1 回の修正波、`finishing-a-development-branch`。
-  4. 計画 2 (WinUI 3 の画面・予約登録・通知・インストーラー) の計画書を書く (設計書 §6.5〜6.8、§8)。
+1. 最終の全体レビュー (`git merge-base main HEAD`..HEAD)。
+2. `finishing-a-development-branch` でブランチを仕上げる。
+3. 計画 2 の計画書を書く (設計書 §6.5〜6.8、§8)。画面・復元・予約 (タスク スケジューラ)・多言語・インストーラー。
+
+## 検証手順
+
+```
+dotnet build TNDBackup.sln -c Debug
+dotnet test tests/TNDBackup.Core.Tests -c Debug
+dotnet test tests/TNDBackup.Core.Tests -c Debug --filter "Category=Integration"
+dotnet run --project src/TNDBackup.Cli -- --dry-run --data-root %TEMP%\tndb-manual
+```
+
+- 手動確認 (保存先が未設定の空のデータ置き場): 「実行しませんでした (保存先が設定されていません)」、終了コード 2。`--data-root` を付けると、設定・状態・ログを `%LOCALAPPDATA%\TND\TNDBackup` ではなく指定フォルダーに置く (本物のデータを触らない)。
+- 実機での通し確認が要るときは、`settings.json` に架空のフォルダー (元と保存先) を書いて `--dry-run` → `--run` の順に実行し、`logs\app-YYYYMMDD.log` と `logs\robocopy\` を見る。
+- publish (計画 2 で確定): `dotnet publish src/TNDBackup.Cli -c Release -r win-x64 --self-contained`。
+
+## 計画 2 で使う Core のエントリ
+
+使い方の手本は `src/TNDBackup.Cli/CliApp.cs`。画面側もこの順に組み立てる。
+
+| 型 | 役割 |
+|---|---|
+| `AppPaths` (`TNDBackup.Core`) | データの置き場。`AppPaths.Default` は `%LOCALAPPDATA%\TND\TNDBackup`、テストや `--data-root` は `new AppPaths(root)`。`SettingsPath` / `StatePath` / `LogDir` / `RobocopyLogDir`。`LogDir` と `RobocopyLogDir` は呼び出し側が先に `Directory.CreateDirectory` する。 |
+| `DailyFileLogger` | `new DailyFileLogger(paths.LogDir)`。`ILogger` と `IDisposable`。`TryError` は書けたログのファイル名を返す (書けなければ null)。利用者向けの案内は、書けたファイルだけを指す。 |
+| `SettingsStore` | `Load(path)` / `Save(path, settings)` / `Clamp`。壊れていれば `SettingsLoadException` (CLI は終了コード 2)。ファイルが無ければ既定値。 |
+| `StateStore` | `Load(path)` / `Apply(prev, report)` / `Save(path, state)`。壊れていれば `StateLoadException` (CLI は Warn して `RunState.Empty` から続ける)。**お試し実行 (`report.DryRun`) の結果は `Apply` も `Save` もしない。** |
+| `BackupRunner` | `new BackupRunner(paths, new RealFileSystemProbe(), new ProcessRobocopyRunner(), log, () => DateTimeOffset.Now)`。`RunAsync(settings, state, options, progress, ct)` が `RunReport` を返す。`progress` は `IProgress<string>?`。 |
+| `RunOptions` | `RunOptions(DryRun, Force, OverrideGuard, MachineName, AppVersion)`。`Force` は間引きを無視、`OverrideGuard` は大量変更の歯止めを外す。 |
+| `RunReport` | `Outcome` (`RunOutcome`: Success / SuccessWithWarnings / Failed / NotRun)、`ExitCode` (0 / 1 / 2)、`Sources` (`SourceReport`: 対象ごとの `Skip`、robocopy の終了コード、集計、退避の数・失敗数、歯止めの判定)、`NotRunReason` (実行せずの理由、`NotRun` のとき)、`DryRun`、`StartedAt` / `EndedAt`、`DestinationFreeBytes`。 |
+| `ProcessRobocopyRunner` / `RealFileSystemProbe` | 実機用の実装。`IRobocopyRunner` / `IFileSystemProbe` は単体テスト用の差し込み口。 |
+| `RobocopyStopFailedException` | 取り消しで robocopy を止められたと確かめられなかった。握りつぶさず、利用者に「タスク マネージャーで robocopy.exe を確認」と案内する。取り消し (`OperationCanceledException`) は別に扱う。 |
+
+画面で使うときの注意:
+
+- `RunAsync` の取り消しは各境界で確認される。`OperationCanceledException` が出たら、報告も状態の保存もしない (次回は間引かれずに実行される = 安全側)。
+- 実行の結果を `state.json` に残す前に、複製は済んでいる。保存に失敗したら「実行の結果を記録できませんでした」と案内し、複製の失敗とは言い分ける。
+- UI の文言は `NotRunReason.NoDestinationConfigured` を「未設定か正しくありません」と書く (下の保留を参照)。
 
 ## 実装時に決めた主な裁定 (設計書・計画書にも反映済み)
 
@@ -42,3 +74,11 @@
 - `\\?\` 前置と `Path.GetFullPath` の正規化の組み合わせ (末尾空白名、末尾ドットのルート)。
 - `.ps1` / `.iss` は UTF-8 BOM + CRLF、ソースは UTF-8 BOM なし LF (`.gitattributes` 済み)。Write ツールが CRLF を出すことがあるので `git ls-files --eol` で確認。
 - Codex の `setup refresh had errors` は古いランタイム残骸が原因 (`~/.claude/rules/codex-setup-refresh-error-is-stale-runtime.md`)。
+
+## 落とし穴 (計画 2 で踏みやすいもの)
+
+- お試し実行の結果を `state.json` に書かない (Cli の取り決め)。`StateStore.Apply` はお試し実行なら `LastReport` だけを差し替えて最終成功などは動かさないが、お試しの結果を「前回の実行」として残さないため、呼び出し側が `report.DryRun` で `Apply` / `Save` ごと飛ばす。
+- 存在確認 (`File.Exists` / `Directory.Exists`) の false を「無い」と読まない。届かない共有・権限のないフォルダーも false になる。`File.GetAttributes` など例外を投げ分ける API を使い、不在と見なすのは FileNotFound / DirectoryNotFound だけ。
+- 日付フォルダー名・ログ名は `CultureInfo.InvariantCulture` (和暦 PC 対策。画面側で日付を整形して保存先のパスを作るときも同じ)。
+- 利用者に出す文は、確かめた範囲だけを言う (「複製しました」は robocopy の終了コードと集計を見てから)。確認が失敗しても本体の操作が成功していることがある。
+- 失敗は終了コード・ログ・画面の結果・通知の 4 か所に出す (設計書 §7-6)。

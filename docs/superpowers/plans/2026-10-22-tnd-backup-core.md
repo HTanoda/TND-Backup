@@ -87,10 +87,10 @@ docs/HANDOFF.md, CLAUDE.md, README.md
 - Produces: `AppPaths(string dataRoot)` with `static AppPaths Default` (`%LOCALAPPDATA%\TND\TNDBackup`), properties `DataRoot`, `SettingsPath`, `StatePath`, `LogDir`, `RobocopyLogDir`; `static string LogFileName(DateTime localNow)` → `app-yyyyMMdd.log` (InvariantCulture)。
 - Produces: `interface ILogger { void Info(string module, string message); void Warn(string module, string message); void Error(string module, string message, Exception? ex = null); }`、`sealed class DailyFileLogger : ILogger` (ctor `(string logDir, Func<DateTime>? clock = null)`)、`sealed class NullLogger : ILogger`。
 
-- [ ] **Step 1: `D:\TND Shuttle\Directory.Build.props`、`src\TNDShuttle.Core\TNDShuttle.Core.csproj`、`tests\TNDShuttle.Core.Tests\TNDShuttle.Core.Tests.csproj`、`src\TNDShuttle.Core\Logging\DailyFileLogger.cs` を読む** (流用元。読むだけ)
-- [ ] **Step 2: `Directory.Build.props` を作る**: Nullable / ImplicitUsings enable、LangVersion latest、`Version` 0.1.0、Authors / Company / Product / Copyright は Global Constraints の値、Platforms x64。
-- [ ] **Step 3: 3 プロジェクトと sln を作る**: Core は `net10.0-windows` のクラスライブラリ (PackageReference なし)、Cli は `net10.0-windows` の Exe (`AssemblyName` TNDBackup.Cli、Core を参照)、Tests は xUnit (版は Tech Stack のとおり、`<Using Include="Xunit" />`、IsPackable false、Core を参照)。`dotnet build` が通ること。
-- [ ] **Step 4: 失敗するテストを書く**
+- [x] **Step 1: `D:\TND Shuttle\Directory.Build.props`、`src\TNDShuttle.Core\TNDShuttle.Core.csproj`、`tests\TNDShuttle.Core.Tests\TNDShuttle.Core.Tests.csproj`、`src\TNDShuttle.Core\Logging\DailyFileLogger.cs` を読む** (流用元。読むだけ)
+- [x] **Step 2: `Directory.Build.props` を作る**: Nullable / ImplicitUsings enable、LangVersion latest、`Version` 0.1.0、Authors / Company / Product / Copyright は Global Constraints の値、Platforms x64。
+- [x] **Step 3: 3 プロジェクトと sln を作る**: Core は `net10.0-windows` のクラスライブラリ (PackageReference なし)、Cli は `net10.0-windows` の Exe (`AssemblyName` TNDBackup.Cli、Core を参照)、Tests は xUnit (版は Tech Stack のとおり、`<Using Include="Xunit" />`、IsPackable false、Core を参照)。`dotnet build` が通ること。
+- [x] **Step 4: 失敗するテストを書く**
 
 ```csharp
 public class AppPathsTests
@@ -133,10 +133,10 @@ public class DailyFileLoggerTests
 
 `TestDir.New()` は `tests/.../Fakes/TestDir.cs` に作る: `%TEMP%\TNDBackup.Tests\<GUID>` を作って返す静的ヘルパー。
 
-- [ ] **Step 5: テストを実行して失敗を確認**: `dotnet test tests/TNDBackup.Core.Tests -c Debug`。期待: コンパイルエラー (型が無い)。
-- [ ] **Step 6: `AppPaths`、`ILogger`、`DailyFileLogger`、`NullLogger` を実装する**: DailyFileLogger は Shuttle のものをコピーし、名前空間を `TNDBackup.Core.Logging` に変える。例外は HResult と StackTrace を 4 スペース字下げで続ける。
-- [ ] **Step 7: テストを実行して成功を確認**: 同じコマンド。期待: 3 件 PASS。
-- [ ] **Step 8: コミット**: `git add -A && git commit -m "feat: ソリューション骨組み、AppPaths、日次ログ"`
+- [x] **Step 5: テストを実行して失敗を確認**: `dotnet test tests/TNDBackup.Core.Tests -c Debug`。期待: コンパイルエラー (型が無い)。
+- [x] **Step 6: `AppPaths`、`ILogger`、`DailyFileLogger`、`NullLogger` を実装する**: DailyFileLogger は Shuttle のものをコピーし、名前空間を `TNDBackup.Core.Logging` に変える。例外は HResult と StackTrace を 4 スペース字下げで続ける。
+- [x] **Step 7: テストを実行して成功を確認**: 同じコマンド。期待: 3 件 PASS。
+- [x] **Step 8: コミット**: `git add -A && git commit -m "feat: ソリューション骨組み、AppPaths、日次ログ"`
 
 ---
 
@@ -152,8 +152,8 @@ public class DailyFileLoggerTests
   - `DestinationSettings(string Path, Guid MarkerId)`、`SourceSettings(Guid Id, string Path, string DisplayName, bool Enabled, IReadOnlyList<string> ExcludeDirNames, IReadOnlyList<string> ExcludePaths)`、`BigChangeGuardSettings(double Ratio, int MinFiles)`、`ScheduleSettings(string DailyAt, bool RunAtLogon, int MinHoursBetweenRuns)`、`NotificationSettings(bool OnFailure, int OnDestinationMissingDays)`。
   - `static class SettingsStore { static BackupSettings Load(string path); static void Save(string path, BackupSettings s); static BackupSettings Clamp(BackupSettings s); }`。`Load` はファイルが無ければ `Default`、壊れていれば `SettingsLoadException` (内側に元の例外) を投げる。
 
-- [ ] **Step 1: `D:\TNDrop\src\TNDrop.App\Core\SettingsStore.cs` を読む** (原子的保存と丸めの作法を流用。読むだけ)
-- [ ] **Step 2: 失敗するテストを書く**
+- [x] **Step 1: `D:\TNDrop\src\TNDrop.App\Core\SettingsStore.cs` を読む** (原子的保存と丸めの作法を流用。読むだけ)
+- [x] **Step 2: 失敗するテストを書く**
 
 ```csharp
 public class SettingsStoreTests
@@ -210,10 +210,10 @@ public class SettingsStoreTests
 }
 ```
 
-- [ ] **Step 3: テストを実行して失敗を確認** (コンパイルエラー)
-- [ ] **Step 4: 型と `SettingsStore` を実装する**: `JsonSerializerOptions` は camelCase、`WriteIndented`、`JsonStringEnumConverter`、`DefaultIgnoreCondition = WhenWritingNull`。保存は `path + ".tmp"` に書いてから `File.Move(tmp, path, overwrite: true)`。`Load` は読み込み後に `Clamp` を通す。
-- [ ] **Step 5: テストを実行して成功を確認**
-- [ ] **Step 6: コミット**: `git commit -m "feat: 設定の型と SettingsStore"`
+- [x] **Step 3: テストを実行して失敗を確認** (コンパイルエラー)
+- [x] **Step 4: 型と `SettingsStore` を実装する**: `JsonSerializerOptions` は camelCase、`WriteIndented`、`JsonStringEnumConverter`、`DefaultIgnoreCondition = WhenWritingNull`。保存は `path + ".tmp"` に書いてから `File.Move(tmp, path, overwrite: true)`。`Load` は読み込み後に `Clamp` を通す。
+- [x] **Step 5: テストを実行して成功を確認**
+- [x] **Step 6: コミット**: `git commit -m "feat: 設定の型と SettingsStore"`
 
 ---
 
@@ -230,7 +230,7 @@ public class SettingsStoreTests
 - Produces: `sealed record DestinationCheck(DestinationStatus Status, MarkerFile? Marker, long FreeBytes)`、`enum DestinationStatus { Ok, Unreachable, MarkerMissing, MarkerMismatch }`、`sealed class DestinationProbe(IFileSystemProbe fs) { DestinationCheck Check(DestinationSettings d); }`。
 - Produces: `static class PathRelation { static bool IsSameOrNested(string a, string b); }` (正規化: `Path.GetFullPath`、末尾区切りを揃え、`OrdinalIgnoreCase`)。
 
-- [ ] **Step 1: 失敗するテストを書く**
+- [x] **Step 1: 失敗するテストを書く**
 
 ```csharp
 public class DestinationMarkerTests
@@ -312,10 +312,10 @@ public class PathRelationTests
 
 `FakeFileSystemProbe`: `Dictionary<string, DirectoryProbe>` のインデクサーで設定し、未設定のパスは実ファイルシステムの有無で `Exists` / `Missing` を返す。
 
-- [ ] **Step 2: テストを実行して失敗を確認**
-- [ ] **Step 3: 実装する**: `RealFileSystemProbe` は `Directory.Exists` を**使わない** (rules: 存在確認の false は不在の証拠にならない)。`DestinationProbe.Check` は Probe → `Unreachable` なら即返し、`Exists` なら `Verify` の結果を `MarkerMissing` / `MarkerMismatch` / `Ok` に写し、`Ok` のとき `DriveInfo` または `GetDiskFreeSpaceEx` で空きを取る (UNC でも取れる方法を選ぶ)。
-- [ ] **Step 4: テストを実行して成功を確認**
-- [ ] **Step 5: コミット**: `git commit -m "feat: 保存先の目印・階層・到達性と包含関係の判定"`
+- [x] **Step 2: テストを実行して失敗を確認**
+- [x] **Step 3: 実装する**: `RealFileSystemProbe` は `Directory.Exists` を**使わない** (rules: 存在確認の false は不在の証拠にならない)。`DestinationProbe.Check` は Probe → `Unreachable` なら即返し、`Exists` なら `Verify` の結果を `MarkerMissing` / `MarkerMismatch` / `Ok` に写し、`Ok` のとき `DriveInfo` または `GetDiskFreeSpaceEx` で空きを取る (UNC でも取れる方法を選ぶ)。
+- [x] **Step 4: テストを実行して成功を確認**
+- [x] **Step 5: コミット**: `git commit -m "feat: 保存先の目印・階層・到達性と包含関係の判定"`
 
 ---
 
@@ -330,7 +330,7 @@ public class PathRelationTests
 - Produces: `enum SourceStatus { Ok, Missing, Unreachable, Empty }`、`sealed class SourceProbe(IFileSystemProbe fs) { SourceStatus Check(string sourcePath, bool mirrorHasFiles); }` — `Empty` は「元にファイルが 1 つも無く (サブフォルダーを含めて)、かつ `mirrorHasFiles` が true」のときだけ。
 - Produces: `static class DisplayNames { static string Normalize(string folderName); static IReadOnlyList<string> MakeUnique(IEnumerable<string> names); }` — `Normalize` は `Path.GetInvalidFileNameChars()` を `_` に置換、末尾のドットと空白を除去、空になれば `Folder`、Windows の予約名 (`CON` `PRN` `AUX` `NUL` `COM1`〜`COM9` `LPT1`〜`LPT9`、大文字小文字無視) は末尾に `_` を付ける。`MakeUnique` は重複に ` (2)`、` (3)` を付ける (大文字小文字無視で比較)。
 
-- [ ] **Step 1: 失敗するテストを書く**
+- [x] **Step 1: 失敗するテストを書く**
 
 ```csharp
 public class SourceProbeTests
@@ -374,10 +374,10 @@ public class DisplayNamesTests
 }
 ```
 
-- [ ] **Step 2: テストを実行して失敗を確認**
-- [ ] **Step 3: 実装する**: `SourceProbe.Check` の「ファイルが 1 つも無い」は `Directory.EnumerateFiles(path, "*", SearchOption.AllDirectories).Any()` を try で包み、列挙中の例外は `Unreachable`。
-- [ ] **Step 4: テストを実行して成功を確認**
-- [ ] **Step 5: コミット**: `git commit -m "feat: 元フォルダーの判定と表示名の正規化"`
+- [x] **Step 2: テストを実行して失敗を確認**
+- [x] **Step 3: 実装する**: `SourceProbe.Check` の「ファイルが 1 つも無い」は `Directory.EnumerateFiles(path, "*", SearchOption.AllDirectories).Any()` を try で包み、列挙中の例外は `Unreachable`。
+- [x] **Step 4: テストを実行して成功を確認**
+- [x] **Step 5: コミット**: `git commit -m "feat: 元フォルダーの判定と表示名の正規化"`
 
 ---
 
@@ -394,7 +394,7 @@ public class DisplayNamesTests
 - Produces: `sealed record RobocopySummary(long FilesTotal, long FilesCopied, long FilesSkipped, long FilesFailed, long FilesExtras, long BytesTotal, long BytesCopied)`；`static class RobocopySummaryParser { static RobocopySummary? Parse(IEnumerable<string> logLines); }` (`Files :` / `ファイル:`、`Bytes :` / `バイト:` の行を、ラベル (ja/en) または区切り線後の固定順で読む。`/BYTES` 無しの `15.347 g` 形式も `k` `m` `g` 倍率で読む。どちらでも読めなければ null)。
 - Produces: `static class RobocopyExitCode { static bool IsSuccess(int code) => code is >= 0 and < 8; }`。
 
-- [ ] **Step 1: 失敗するテストを書く** (一覧の固定文字列は実機出力そのまま)
+- [x] **Step 1: 失敗するテストを書く** (一覧の固定文字列は実機出力そのまま)
 
 ```csharp
 public class RobocopyListParserTests
@@ -471,10 +471,10 @@ public class RobocopyExitCodeTests
 
 `FakeRobocopyRunner`: `Queue<(int exitCode, string[] logLines)>` を持ち、`RunAsync` で引数を記録し、`/UNILOG:` の先のパスに logLines を UTF-16 で書いてから exitCode を返す。logLines が null のときはファイルを書かない (Review Focus 5 用)。
 
-- [ ] **Step 2: テストを実行して失敗を確認**
-- [ ] **Step 3: 実装する**: `ForList` は Global Constraints の一覧引数 (`/L /MIR /XJ /NP /NJH /NDL /FP /BYTES /XA:SO /FFT /DST /UNILOG:` + `/XD`)。パーサーは行を `\t` で分割し、2 番目の要素を Trim してクラス、末尾をパスにする。
-- [ ] **Step 4: テストを実行して成功を確認**
-- [ ] **Step 5: コミット**: `git commit -m "feat: robocopy の引数・一覧と集計の読み取り・終了コード"`
+- [x] **Step 2: テストを実行して失敗を確認**
+- [x] **Step 3: 実装する**: `ForList` は Global Constraints の一覧引数 (`/L /MIR /XJ /NP /NJH /NDL /FP /BYTES /XA:SO /FFT /DST /UNILOG:` + `/XD`)。パーサーは行を `\t` で分割し、2 番目の要素を Trim してクラス、末尾をパスにする。
+- [x] **Step 4: テストを実行して成功を確認**
+- [x] **Step 5: コミット**: `git commit -m "feat: robocopy の引数・一覧と集計の読み取り・終了コード"`
 
 ---
 
@@ -490,7 +490,7 @@ public class RobocopyExitCodeTests
 - Produces: `sealed record StagingResult(int Moved, IReadOnlyList<(string RelativePath, string Error)> Failures)`；`sealed class Staging(ILogger log) { StagingResult Stage(ChangeSet cs, string mirrorRoot, string deletedDayPathForDisplayName); }` — 各 `ChangeItem` を `mirrorRoot\RelativePath` から `deletedDayPathForDisplayName\RelativePath` へ移動。`\\?\` 前置、`File.Move(..., overwrite: true)`、`IOException` で別ボリュームなら `Copy` + `Delete`。移動後に移動先の存在を確かめて数える (確かめられなければ Failures)。
 - Produces: `static class Retention { static IReadOnlyList<string> PurgeDeleted(string deletedRoot, DateOnly today, int retentionDays); static IReadOnlyList<string> PurgeLogs(string logDir, DateOnly today, int logRetentionDays); }` — `_deleted` は `yyyyMMdd` 名のフォルダーのうち `today - name > retentionDays` を削除。ログは `app-yyyyMMdd.log` と `logs\robocopy\yyyyMMdd-*.log` の名前の日付で判定 (更新時刻ではなく)。削除したパスを返す。
 
-- [ ] **Step 1: 失敗するテストを書く**
+- [x] **Step 1: 失敗するテストを書く**
 
 ```csharp
 public class BigChangeGuardTests
@@ -559,11 +559,11 @@ public class RetentionTests
 }
 ```
 
-- [ ] **Step 2: テストを実行して失敗を確認**
-- [ ] **Step 3: 実装する**: 長いパスは `path.StartsWith(@"\\?\") ? path : @"\\?\" + path` のヘルパーで統一 (UNC は `\\?\UNC\server\share`)。
-- [ ] **Step 4: テストを実行して成功を確認**
-- [ ] **Step 5: 変異確認**: `BigChangeGuard` の `>` を `>=` に変えて `NotBlocked_AtExactlyMinFiles` が落ちることを確認し、戻す。
-- [ ] **Step 6: コミット**: `git commit -m "feat: 歯止め・退避・整理"`
+- [x] **Step 2: テストを実行して失敗を確認**
+- [x] **Step 3: 実装する**: 長いパスは `path.StartsWith(@"\\?\") ? path : @"\\?\" + path` のヘルパーで統一 (UNC は `\\?\UNC\server\share`)。
+- [x] **Step 4: テストを実行して成功を確認**
+- [x] **Step 5: 変異確認**: `BigChangeGuard` の `>` を `>=` に変えて `NotBlocked_AtExactlyMinFiles` が落ちることを確認し、戻す。
+- [x] **Step 6: コミット**: `git commit -m "feat: 歯止め・退避・整理"`
 
 ---
 
@@ -579,7 +579,7 @@ public class RetentionTests
 - Produces: `sealed record SourceState(Guid SourceId, DateTimeOffset? LastSuccess, int ConsecutiveSkips, SkipReason LastSkip)`、`sealed record RunState(DateTimeOffset? LastSuccess, DateTimeOffset? LastRun, RunOutcome? LastOutcome, DateTimeOffset? DestinationMissingSince, int DestinationMissingRuns, IReadOnlyList<SourceState> Sources, RunReport? LastReport)`；`static class StateStore { static RunState Load(string path); static void Save(string path, RunState s); static RunState Apply(RunState prev, RunReport r); }` — `Apply` の規則は設計書 §6.3 手順 8 の表: Success / SuccessWithWarnings は `LastSuccess = r.EndedAt`、Failed / NotRun は据え置き。対象ごとに `Skip == None` かつ成功なら `LastSuccess` 更新・`ConsecutiveSkips = 0`、飛ばしたら `ConsecutiveSkips + 1`。`NotRun == DestinationUnreachable` なら `DestinationMissingSince` を初回のみ設定し `DestinationMissingRuns + 1`、保存先に到達できた実行で両方リセット。
 - Produces: `static class Throttle { static bool ShouldSkip(RunState s, DateTimeOffset now, int minHoursBetweenRuns, bool force); }`。
 
-- [ ] **Step 1: 失敗するテストを書く**
+- [x] **Step 1: 失敗するテストを書く**
 
 ```csharp
 public class RunReportTests
@@ -640,10 +640,10 @@ public class ThrottleTests
 }
 ```
 
-- [ ] **Step 2: テストを実行して失敗を確認**
-- [ ] **Step 3: 実装する** (`StateStore` の JSON 設定と原子的保存は `SettingsStore` と同じヘルパーを共有する。共通部分は `Settings/JsonFile.cs` に `static T? Read<T>(path)` / `static void WriteAtomic<T>(path, value)` として切り出し、`SettingsStore` もそれを使うように直す)
-- [ ] **Step 4: テストを実行して成功を確認** (Task 2 のテストも引き続き通ること)
-- [ ] **Step 5: コミット**: `git commit -m "feat: 状態・結果の区分・間引き"`
+- [x] **Step 2: テストを実行して失敗を確認**
+- [x] **Step 3: 実装する** (`StateStore` の JSON 設定と原子的保存は `SettingsStore` と同じヘルパーを共有する。共通部分は `Settings/JsonFile.cs` に `static T? Read<T>(path)` / `static void WriteAtomic<T>(path, value)` として切り出し、`SettingsStore` もそれを使うように直す)
+- [x] **Step 4: テストを実行して成功を確認** (Task 2 のテストも引き続き通ること)
+- [x] **Step 5: コミット**: `git commit -m "feat: 状態・結果の区分・間引き"`
 
 ---
 
@@ -669,7 +669,7 @@ public class ThrottleTests
 - 取り消し (**実装時に追加**): 各対象の前後・`AddMachine` 前・整理前・報告を返す前に `ct` を確認する。`Staging.Stage` にも `ct` を渡す。`RobocopyStopFailedException` は取り消し経路でしか発生しないので、`RunAsync` からそのまま投げ直す (整理も報告もしない)。
 - 本番 robocopy のログが無い・集計が読めないときは、終了コードが 8 未満でも `RobocopyExitCode = 16` の失敗にする (効果を確かめられないものを成功と言わない)。`DestinationLayout` の生成が ArgumentException なら `NotRun(NoDestinationConfigured)`。
 
-- [ ] **Step 1: 失敗するテストを書く** (`FakeRobocopyRunner` と `FakeFileSystemProbe` を使い、実ディレクトリは TestDir で作る)
+- [x] **Step 1: 失敗するテストを書く** (`FakeRobocopyRunner` と `FakeFileSystemProbe` を使い、実ディレクトリは TestDir で作る)
 
 ```csharp
 public class BackupRunnerTests
@@ -692,11 +692,11 @@ public class BackupRunnerTests
 
 各テストの主張は Interfaces の手順どおり。`HappyPath` は FakeRobocopyRunner の呼び出し順が `[一覧 args, 本番 args]` で、退避先に旧版が存在し、`SourceReport.Summary.FilesCopied` が偽ログの値であることを主張する。
 
-- [ ] **Step 2: テストを実行して失敗を確認**
-- [ ] **Step 3: `BackupRunner` を実装する**
-- [ ] **Step 4: テストを実行して成功を確認**
-- [ ] **Step 5: 変異確認**: 手順 5 の `Staging.Stage` 呼び出しを本番 robocopy の後ろへ動かし、`HappyPath_StagesThenMirrors_InThatOrder` が落ちることを確認して戻す。
-- [ ] **Step 6: コミット**: `git commit -m "feat: BackupRunner と dry run"`
+- [x] **Step 2: テストを実行して失敗を確認**
+- [x] **Step 3: `BackupRunner` を実装する**
+- [x] **Step 4: テストを実行して成功を確認**
+- [x] **Step 5: 変異確認**: 手順 5 の `Staging.Stage` 呼び出しを本番 robocopy の後ろへ動かし、`HappyPath_StagesThenMirrors_InThatOrder` が落ちることを確認して戻す。
+- [x] **Step 6: コミット**: `git commit -m "feat: BackupRunner と dry run"`
 
 ---
 
@@ -710,7 +710,7 @@ public class BackupRunnerTests
 - Consumes: `BackupRunner`, `SettingsStore`, `StateStore`, `AppPaths`, `DailyFileLogger`, `ProcessRobocopyRunner`, `RealFileSystemProbe`。
 - Produces: `TNDBackup.Cli.exe [--run [--force] [--override-guard] | --dry-run] [--data-root <dir>]`。終了コードは `RunReport.ExitCode`。`--dry-run` は結果を標準出力に 1 対象 1 行 (`Docs: コピー 12 件 3.4 MB / 退避 2 件 (消える 1、書き換え 1)`) で出し、警告と歯止めも出す。標準出力は UTF-8 (`Console.OutputEncoding = Encoding.UTF8`)。引数が無い・不明なら使い方を出して 2。
 
-- [ ] **Step 1: 失敗する統合テストを書く** (実 robocopy。`[Trait("Category","Integration")]`)
+- [x] **Step 1: 失敗する統合テストを書く** (実 robocopy。`[Trait("Category","Integration")]`)
 
 ```csharp
 public class RealRobocopyTests
@@ -741,11 +741,11 @@ public class CliTests
 
 CliTests は `Program.Main(string[])` を `public static Task<int>` にして直接呼ぶ (プロセス起動しない)。`--data-root` で TestDir を指す。
 
-- [ ] **Step 2: テストを実行して失敗を確認**
-- [ ] **Step 3: `Program.cs` を実装する**: 引数解釈は手書き (ライブラリを足さない)。`AppPaths` は `--data-root` があればそれ、無ければ `Default`。ログは `DailyFileLogger(paths.LogDir)`。実行後に `StateStore.Apply` → `Save`。
-- [ ] **Step 4: テストを実行して成功を確認**: `dotnet test tests/TNDBackup.Core.Tests -c Debug`。期待: 全件 PASS (統合テストを含む)。
-- [ ] **Step 5: 手動確認**: `dotnet run --project src/TNDBackup.Cli -- --dry-run --data-root %TEMP%\tndb-manual` で「保存先が設定されていません」相当の出力と終了コード 2。
-- [ ] **Step 6: コミット**: `git commit -m "feat: Cli と実 robocopy の統合テスト"`
+- [x] **Step 2: テストを実行して失敗を確認**
+- [x] **Step 3: `Program.cs` を実装する**: 引数解釈は手書き (ライブラリを足さない)。`AppPaths` は `--data-root` があればそれ、無ければ `Default`。ログは `DailyFileLogger(paths.LogDir)`。実行後に `StateStore.Apply` → `Save`。
+- [x] **Step 4: テストを実行して成功を確認**: `dotnet test tests/TNDBackup.Core.Tests -c Debug`。期待: 全件 PASS (統合テストを含む)。
+- [x] **Step 5: 手動確認**: `dotnet run --project src/TNDBackup.Cli -- --dry-run --data-root %TEMP%\tndb-manual` で「保存先が設定されていません」相当の出力と終了コード 2。
+- [x] **Step 6: コミット**: `git commit -m "feat: Cli と実 robocopy の統合テスト"`
 
 ---
 
@@ -755,10 +755,10 @@ CliTests は `Program.Main(string[])` を `public static Task<int>` にして直
 - Create: `CLAUDE.md` (プロジェクト固有、`D:\その他\templates\business-app\CLAUDE.project-starter.md` の見出し構成に従う)、`docs/HANDOFF.md`、`README.md` (骨子のみ: 名前、1 行の説明、状態「開発中 (計画 1/2 完了)」、ビルドとテストのコマンド、ライセンス)
 - Modify: `docs/superpowers/plans/2026-10-22-tnd-backup-core.md` (完了したタスクのチェック)
 
-- [ ] **Step 1: `CLAUDE.md` を書く**: §9 の 7 項目 (プロジェクト名 TND Backup / 想定利用者: 作者・同僚・不特定 / 設置先: 利用者の PC / ランタイム: .NET 10 self-contained / UI: WinUI 3 (計画 2) / DB: なし (JSON) / 配布: Inno Setup 7 + GitHub Releases)、ビルド・テスト・publish のコマンド、「壊しやすいところ」(robocopy の一覧形式に依存、`\\?\` 前置、InvariantCulture の日付)、リポジトリ構成、文書ポインタ (設計書と計画 1)。
-- [ ] **Step 2: `docs/HANDOFF.md` を書く**: いまの状態 (Core と Cli が動く、UI 未着手)、検証手順 (`dotnet test`、`--dry-run` の手動確認)、計画 2 で使う Core のエントリ (`BackupRunner.RunAsync`、`SettingsStore`、`StateStore`、`RunReport`)、落とし穴。
-- [ ] **Step 3: `README.md` の骨子を書く**
-- [ ] **Step 4: コミット**: `git add -A && git commit -m "docs: プロジェクト CLAUDE.md、HANDOFF、README 骨子"`
+- [x] **Step 1: `CLAUDE.md` を書く**: §9 の 7 項目 (プロジェクト名 TND Backup / 想定利用者: 作者・同僚・不特定 / 設置先: 利用者の PC / ランタイム: .NET 10 self-contained / UI: WinUI 3 (計画 2) / DB: なし (JSON) / 配布: Inno Setup 7 + GitHub Releases)、ビルド・テスト・publish のコマンド、「壊しやすいところ」(robocopy の一覧形式に依存、`\\?\` 前置、InvariantCulture の日付)、リポジトリ構成、文書ポインタ (設計書と計画 1)。
+- [x] **Step 2: `docs/HANDOFF.md` を書く**: いまの状態 (Core と Cli が動く、UI 未着手)、検証手順 (`dotnet test`、`--dry-run` の手動確認)、計画 2 で使う Core のエントリ (`BackupRunner.RunAsync`、`SettingsStore`、`StateStore`、`RunReport`)、落とし穴。
+- [x] **Step 3: `README.md` の骨子を書く**
+- [x] **Step 4: コミット**: `git add -A && git commit -m "docs: プロジェクト CLAUDE.md、HANDOFF、README 骨子"`
 
 ---
 
