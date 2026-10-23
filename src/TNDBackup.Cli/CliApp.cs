@@ -146,8 +146,10 @@ internal static class CliApp
         var failureLog = report.Outcome == RunOutcome.Failed ? log.TryError(Module, FailureSummary(report)) : null;
 
         // 締めの 1 行は記録の成否を見てから出す (保存に失敗したら、結果の締めの代わりに記録の失敗を締めにする)。
-        // お試し実行は何も記録しない (state.json に触れない)。
-        if (!report.DryRun)
+        // お試し実行は何も記録しない (state.json に触れない)。別の実行が進行中で実行しなかったときも記録しない:
+        // こちらが state.json を読んでから保存するまでの間に先の実行が保存を終えると、先の実行の記録を古い状態で上書きしてしまう。
+        var record = !report.DryRun && report.NotRun != NotRunReason.AnotherRunInProgress;
+        if (record)
         {
             try
             {

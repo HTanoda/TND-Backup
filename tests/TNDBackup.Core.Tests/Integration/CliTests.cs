@@ -229,6 +229,43 @@ public class CliTests
     }
 
     [Fact]
+    public async Task AnotherRunInProgress_Exit2_AndDoesNotRecordState()
+    {
+        // 後から来た実行が state.json を保存すると、先の実行の成功の記録を古い状態で上書きしうるので記録しない
+        var b = new Backup();
+        b.WriteSource("a.txt", "hello");
+        var lockName = TNDBackup.Core.Run.RunLock.NameFor(Path.Combine(b.Dest, Environment.MachineName));
+        using var held = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        var holder = new Thread(() =>
+        {
+            using var mutex = new Mutex(false, lockName);
+            mutex.WaitOne();
+            held.Set();
+            release.Wait();
+            mutex.ReleaseMutex();
+        }) { IsBackground = true };
+        holder.Start();
+        Assert.True(held.Wait(TimeSpan.FromSeconds(10)));
+
+        (int ExitCode, string[] Lines) result;
+        try
+        {
+            result = await RunMainAsync("--run", "--data-root", b.Data);
+        }
+        finally
+        {
+            release.Set();
+            Assert.True(holder.Join(TimeSpan.FromSeconds(10)));
+        }
+
+        Assert.Equal(2, result.ExitCode);
+        Assert.Equal("実行しませんでした (別の実行が進行中です)", Assert.Single(result.Lines));
+        Assert.False(File.Exists(b.Paths.StatePath));
+        Assert.False(Directory.Exists(b.Mirror));
+    }
+
+    [Fact]
     public async Task StateSaveFails_PrintsOneClosingLine_Exit1()
     {
         var data = Path.Combine(TestDir.New(), "data");

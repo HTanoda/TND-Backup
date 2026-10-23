@@ -6,7 +6,7 @@
 
 - ブランチ `feature/core` (main から分岐)。計画 1/2 ([docs/superpowers/plans/2026-10-22-tnd-backup-core.md](superpowers/plans/2026-10-22-tnd-backup-core.md)): **Task 1〜10 完了。最終の全体レビュー実施済み、その修正波 (F1〜F5、F7〜F12) を実装済み。修正波の再レビュー待ち。**
 - Core (`src/TNDBackup.Core`) と画面なしの Cli (`src/TNDBackup.Cli`、`--run` / `--dry-run`) が動く。UI (WinUI 3)、予約登録、通知、インストーラーは未着手 (計画 2)。
-- テスト: 447 件合格 (統合テストは実 `robocopy.exe` を使う)。
+- テスト: 450 件合格 (統合テストは実 `robocopy.exe` を使う)。
 - 台帳 (ledger): `.superpowers/sdd/2026-10-22-tnd-backup-core/progress.md` (作者のローカル、git 管理外。公開リポジトリには無い)。`Task N: complete` の行があるタスクは再実行しない。各タスクの Minor (deferred) は台帳の `minor (deferred)` 行に、最終レビューの指摘と裁定は同じフォルダーの `final-fix-findings.md` にある (どちらも作者のローカル)。
 
 ## 次にやること (この順)
@@ -50,7 +50,7 @@ dotnet run --project src/TNDBackup.Cli -- --dry-run --data-root %TEMP%\tndb-manu
 - 実行の結果を `state.json` に残す前に、複製は済んでいる。保存に失敗したら「実行の結果を記録できませんでした」と案内し、複製の失敗とは言い分ける。
 - UI の文言は `NotRunReason.NoDestinationConfigured` を「未設定か正しくありません」と書く (下の保留を参照)。
 - 文言の手本は `src/TNDBackup.Cli/ReportText.cs`。enum の switch 式は既定の腕 (`_`) を書かずに全部の値を並べる (`Directory.Build.props` で漏れ CS8509 をエラーにしてある)。理由を足したら画面側の switch もビルドで止まる。
-- 実行の排他 (`RunLock`、名前付き Mutex) は `RunAsync` の中で取る。画面の「今すぐバックアップ」と予約の実行が重なると、後から来たほうが `NotRun(AnotherRunInProgress)` で返る (待たない)。
+- 実行の排他 (`RunLock`、名前付き Mutex) は `RunAsync` の中で取る。画面の「今すぐバックアップ」と予約の実行が重なると、後から来たほうが `NotRun(AnotherRunInProgress)` で返る (待たない)。この報告は dry run と同じく `StateStore.Apply` / `Save` しない (先の実行の記録を古い状態で上書きしないため。Cli の取り決め)。
 - 対象 0 件は `NotRun(NoSourcesConfigured)` になる。初回起動 (settings が無い) の案内は画面側で別に扱う (Clamp が不正な対象を黙って落とす件は計画 2 の UI の入力検証で扱い、Clamp に ILogger は足していない)。
 
 ## 実装時に決めた主な裁定 (設計書・計画書にも反映済み)
@@ -60,7 +60,7 @@ dotnet run --project src/TNDBackup.Cli -- --dry-run --data-root %TEMP%\tndb-manu
 - 退避 (`Staging`) と整理 (`Retention`) の全ファイル操作は `\\?\` 前置 (`Run/LongPath.cs`)。再解析ポイント (ジャンクション) は追わない・触らない。Retention の根は `_deleted` / `logs` 名を要求。退避に 1 件でも失敗したら、その対象の本番 robocopy は実行しない。
 - Runner の前提確認: 保存先の設定 → 対象 0 件 (`NoSourcesConfigured`) → 設定の矛盾 (id 無し・id 重複・大文字小文字だけ違う表示名・データの置き場と保存先の重なり → `InvalidSettings`) → 実行の排他 (`AnotherRunInProgress`) → 間引き → 保存先の到達と目印 → PC 名の登録。設定の門と排他は dry run にも効く。
 - Runner の対象ごとの順序: MirrorPath → 包含判定 (文字列) → ミラー列挙 → SourceProbe → 包含判定 (実体のパス、`FinalPath`。確かめられなければ失敗 16) → 鎖の再解析ポイント → 一覧 → Unclassified/Errors → 保存先の再確認 → 空き容量 (対象単位、足りなければ失敗 16、`SourceReport.Space`) → 歯止め → (dry run はここまで) → 退避 → 本番 → 本番の集計と一覧の突き合わせ (多ければ警告、`UnstagedChanges`)。取り消しは各境界で確認し、`RobocopyStopFailedException` はそのまま投げ直す。本番の集計が読めなければ exit < 8 でも失敗 (16)。
-- Cli: dry run の結果は `state.json` に書かない。利用者にはスタックトレースを見せず、ログの場所を案内。`SettingsLoadException` は exit 2、`StateLoadException` は Warn して空の状態から。
+- Cli: dry run と `NotRun(AnotherRunInProgress)` の結果は `state.json` に書かない。利用者にはスタックトレースを見せず、ログの場所を案内。`SettingsLoadException` は exit 2、`StateLoadException` は Warn して空の状態から。
 - 設定 JSON は手書き前提: 省略キーは仕様の既定値、大文字小文字と末尾カンマに寛容。
 
 ## 保留 (parked) と申し送り
@@ -78,7 +78,9 @@ dotnet run --project src/TNDBackup.Cli -- --dry-run --data-root %TEMP%\tndb-manu
 - `JsonFile.Options` が public な可変 static。`RunAsync` に Clamp を通らない設定 (Sources が null など) を渡すと NullReferenceException (Cli は必ず `SettingsStore.Load` を通すので起きない。画面側も Load / Clamp を通すこと)。
 - データの置き場が保存先と同じ・入れ子なら実行しない (`InvalidSettings`/`DataRootOverlap`)。置き場が対象の中にあるのは許す (ユーザー フォルダーの根 `C:\Users\<名前>` を対象にすると、既定の置き場 `%LOCALAPPDATA%\TND\TNDBackup` はその中に入る)。そのときはログと `state.json` も複製される (無害。保存先への書き込みは目印の照合の後という規則は破れない)。
 - 実行の排他の Mutex は `Global\` 名前空間 (タスク スケジューラの別のセッションと対話の起動も排他)。`Global\` がアクセス拒否 (UnauthorizedAccessException) なら、別のアカウント・別の昇格状態の実行が同名の Mutex を持っているとみなして `NotRun(AnotherRunInProgress)` (Warn)。IOException のときだけ前置なしの名前 (同じログオン セッションの中だけ) に落として Warn を残す。落ちた実行と `Global\` で取れた別の実行どうしは排他にならない。同じ共有を別の綴り (割り当てたドライブ文字と UNC) で指した実行も別の名前になる (README の制限事項に記載)。
-- `NotRun(AnotherRunInProgress)` も Cli は `state.json` に記録する。後から来た実行が状態を読んでから保存するまでの間に先の実行が保存を終えると、先の実行の記録 (最終成功) を古い状態で上書きしうる (窓は短い。未対処。計画 2 で「実行せず (別の実行が進行中)」は状態に記録しない、を検討)。
+- (解消済み) 後から来た実行の `NotRun(AnotherRunInProgress)` が `state.json` を古い状態で上書きする競合: Cli はこの結果を記録しない (再レビュー M3)。
+- **受け入れ確認の項目**: NAS などで `GetFinalPathNameByHandleW` (`FinalPath`) が失敗する環境では、実体のパスでの重なりを確かめられず、毎回全対象が失敗 (16) になりうる。実機の NAS (SMB) と割り当てたドライブで、元・保存先の最終パスが取れることを確かめる。
+- `SourceProbe.HasAnyFile` はシンボリック リンクのファイルも「ファイルが有る」に数える (フォルダーのリンクだけたどらない)。
 - `SkipReason.InsufficientSpace` を削除したので、開発中に作った `state.json` にこの値が残っていると読めない (`StateLoadException` → Cli は Warn して空の状態から続ける)。配布前なので移行は用意していない。
 
 ## 壊しやすいところ
