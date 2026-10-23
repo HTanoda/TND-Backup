@@ -87,7 +87,7 @@ docs/HANDOFF.md, CLAUDE.md, README.md
 - Produces: `AppPaths(string dataRoot)` with `static AppPaths Default` (`%LOCALAPPDATA%\TND\TNDBackup`), properties `DataRoot`, `SettingsPath`, `StatePath`, `LogDir`, `RobocopyLogDir`; `static string LogFileName(DateTime localNow)` → `app-yyyyMMdd.log` (InvariantCulture)。
 - Produces: `interface ILogger { void Info(string module, string message); void Warn(string module, string message); void Error(string module, string message, Exception? ex = null); }`、`sealed class DailyFileLogger : ILogger` (ctor `(string logDir, Func<DateTime>? clock = null)`)、`sealed class NullLogger : ILogger`。
 
-- [x] **Step 1: `D:\TND Shuttle\Directory.Build.props`、`src\TNDShuttle.Core\TNDShuttle.Core.csproj`、`tests\TNDShuttle.Core.Tests\TNDShuttle.Core.Tests.csproj`、`src\TNDShuttle.Core\Logging\DailyFileLogger.cs` を読む** (流用元。読むだけ)
+- [x] **Step 1: 作者の別プロジェクト (TND Shuttle) の `Directory.Build.props`、Core の csproj、テストの csproj、同名クラス `DailyFileLogger` を読む** (流用元。読むだけ)
 - [x] **Step 2: `Directory.Build.props` を作る**: Nullable / ImplicitUsings enable、LangVersion latest、`Version` 0.1.0、Authors / Company / Product / Copyright は Global Constraints の値、Platforms x64。
 - [x] **Step 3: 3 プロジェクトと sln を作る**: Core は `net10.0-windows` のクラスライブラリ (PackageReference なし)、Cli は `net10.0-windows` の Exe (`AssemblyName` TNDBackup.Cli、Core を参照)、Tests は xUnit (版は Tech Stack のとおり、`<Using Include="Xunit" />`、IsPackable false、Core を参照)。`dotnet build` が通ること。
 - [x] **Step 4: 失敗するテストを書く**
@@ -152,7 +152,7 @@ public class DailyFileLoggerTests
   - `DestinationSettings(string Path, Guid MarkerId)`、`SourceSettings(Guid Id, string Path, string DisplayName, bool Enabled, IReadOnlyList<string> ExcludeDirNames, IReadOnlyList<string> ExcludePaths)`、`BigChangeGuardSettings(double Ratio, int MinFiles)`、`ScheduleSettings(string DailyAt, bool RunAtLogon, int MinHoursBetweenRuns)`、`NotificationSettings(bool OnFailure, int OnDestinationMissingDays)`。
   - `static class SettingsStore { static BackupSettings Load(string path); static void Save(string path, BackupSettings s); static BackupSettings Clamp(BackupSettings s); }`。`Load` はファイルが無ければ `Default`、壊れていれば `SettingsLoadException` (内側に元の例外) を投げる。
 
-- [x] **Step 1: `D:\TNDrop\src\TNDrop.App\Core\SettingsStore.cs` を読む** (原子的保存と丸めの作法を流用。読むだけ)
+- [x] **Step 1: 作者の別プロジェクト (TNDrop) の同名クラス `SettingsStore` を読む** (原子的保存と丸めの作法を流用。読むだけ)
 - [x] **Step 2: 失敗するテストを書く**
 
 ```csharp
@@ -665,7 +665,8 @@ public class ThrottleTests
 5. 各 `Enabled` な対象について順に: `PathRelation.IsSameOrNested(source, destination)` → `Skip = NestedWithDestination`；`SourceProbe.Check(source, mirrorHasFiles)` が Ok 以外 → 対応する `Skip`；一覧 robocopy (`RobocopyArgs.ForList`) → ログが無い・集計が無い・終了コード ≥ 8 → その対象は `RobocopyExitCode = 16` で失敗扱い；`RobocopyListParser.Parse` → **`Unclassified > 0` または `Errors > 0` (robocopy のエラー行: 一覧時に複製先へ届かなくても終了コードは 0/1 のまま) ならその対象は失敗扱い (黙って退避を飛ばさない)**；**退避先の根の鎖を 1 回確かめる (実装時の追加規則): `MachineRoot` から `MirrorPath` まで、および `MachineRoot` → `_deleted` → `yyyyMMdd` → 表示名 までの各フォルダーのうち存在するものを `File.GetAttributes` で見て、`ReparsePoint` が立っていればその対象は失敗扱い (Stage は保存先の根を知らないため runner が確かめる)**；**一覧の直後に保存先をもう一度確かめる: `DestinationProbe.Check` が Ok で、かつ `IFileSystemProbe.ProbeDirectory(MirrorPath)` が Exists (初回で複製フォルダーが無い場合は親の MachineRoot が Exists) でなければ、その対象は失敗扱い** (共有だけが消えた場合は robocopy がエラー行を出さず exit 1・全件新規になるため)；`BigChangeGuard.Evaluate` (Blocked → `Skip = GuardBlocked`)；**空き容量の判定は `DestinationCheck.FreeBytes < 0` (不明) のとき飛ばす**；`PathRelation.IsSameOrNested` と `DestinationLayout.MirrorPath` の `ArgumentException` は捕まえて `Skip = NestedWithDestination` / 失敗に写す (例外を上に漏らさない)；dry run ならここで集計して次へ；`Staging.Stage` (`DeletedDayPath(today)` + displayName)；**`StagingResult.Failures` が 1 件でもあれば、その対象の本番 robocopy は実行せず失敗扱い** (退避できなかった旧版を `/MIR` で失わないため。実装時の追加規則)；本番 robocopy (`ForMirror`) → 集計と終了コード。
 6. (本番のみ) `Retention.PurgeDeleted` と `PurgeLogs`。
 7. `RunReport` を組み立て、空き容量は手順 3 の値。途中の `progress` には対象名と段階 (`一覧を確認中` / `退避中 N 件` / `複製中`) を報告する。
-- 空き容量の判定 (**実装時に変更**): 前提確認での「前回の `BytesCopied` 合計」による見込みは、初回の全量コピー直後に誤って止まるため廃止。代わりに対象ごとに一覧の直後、再確認で得た `FreeBytes` に対して `cs.NewBytes + Overwrites のバイト合計 > FreeBytes` なら **Skip `InsufficientSpace`** (`SkipReason` に追加)。`FreeBytes < 0` (不明) なら判定しない。`NotRunReason.InsufficientSpace` は Runner からは使わない。
+- 空き容量の判定 (**実装時に変更**): 前提確認での「前回の `BytesCopied` 合計」による見込みは、初回の全量コピー直後に誤って止まるため廃止。代わりに対象ごとに一覧の直後、再確認で得た `FreeBytes` に対して `cs.NewBytes + Overwrites のバイト合計 > FreeBytes` なら **Skip `InsufficientSpace`** (`SkipReason` に追加)。`FreeBytes < 0` (不明) なら判定しない。`NotRunReason.InsufficientSpace` は Runner からは使わない。**最終レビューの修正 (F8) で、Skip ではなくその対象の失敗 (終了コード 16、`SourceReport.Space` に必要量と空き) に変更し、`SkipReason.InsufficientSpace` は削除した** (設計書 6.3 手順 8 の「赤」に合わせる)。
+- 最終レビューの修正で足した前提確認と規則 (正は設計書 6.3): 有効な対象 0 件 → `NotRun(NoSourcesConfigured)`、id が無い・id の重複・大文字小文字だけ違う表示名・データの置き場と保存先/対象の重なり → `NotRun(InvalidSettings)` (`RunReport.SettingsIssue`)、保存先の PC 名フォルダーごとの名前付き Mutex (`RunLock`) が取れなければ `NotRun(AnotherRunInProgress)`、`SourceProbe` の後に実体のパス (`GetFinalPathNameByHandleW`) でも重なりを確かめる、本番の集計が一覧より多くコピー・削除したら `SourceReport.UnstagedChanges` で警告。
 - 取り消し (**実装時に追加**): 各対象の前後・`AddMachine` 前・整理前・報告を返す前に `ct` を確認する。`Staging.Stage` にも `ct` を渡す。`RobocopyStopFailedException` は取り消し経路でしか発生しないので、`RunAsync` からそのまま投げ直す (整理も報告もしない)。
 - 本番 robocopy のログが無い・集計が読めないときは、終了コードが 8 未満でも `RobocopyExitCode = 16` の失敗にする (効果を確かめられないものを成功と言わない)。`DestinationLayout` の生成が ArgumentException なら `NotRun(NoDestinationConfigured)`。
 
@@ -752,7 +753,7 @@ CliTests は `Program.Main(string[])` を `public static Task<int>` にして直
 ### Task 10: プロジェクト文書
 
 **Files:**
-- Create: `CLAUDE.md` (プロジェクト固有、`D:\その他\templates\business-app\CLAUDE.project-starter.md` の見出し構成に従う)、`docs/HANDOFF.md`、`README.md` (骨子のみ: 名前、1 行の説明、状態「開発中 (計画 1/2 完了)」、ビルドとテストのコマンド、ライセンス)
+- Create: `CLAUDE.md` (プロジェクト固有、作者の業務アプリ開発ガイドの雛形 (プロジェクト用 CLAUDE.md) の見出し構成に従う)、`docs/HANDOFF.md`、`README.md` (骨子のみ: 名前、1 行の説明、状態「開発中 (計画 1/2 完了)」、ビルドとテストのコマンド、ライセンス)
 - Modify: `docs/superpowers/plans/2026-10-22-tnd-backup-core.md` (完了したタスクのチェック)
 
 - [x] **Step 1: `CLAUDE.md` を書く**: §9 の 7 項目 (プロジェクト名 TND Backup / 想定利用者: 作者・同僚・不特定 / 設置先: 利用者の PC / ランタイム: .NET 10 self-contained / UI: WinUI 3 (計画 2) / DB: なし (JSON) / 配布: Inno Setup 7 + GitHub Releases)、ビルド・テスト・publish のコマンド、「壊しやすいところ」(robocopy の一覧形式に依存、`\\?\` 前置、InvariantCulture の日付)、リポジトリ構成、文書ポインタ (設計書と計画 1)。

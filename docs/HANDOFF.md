@@ -1,17 +1,17 @@
 # HANDOFF — TND Backup (次のセッションが最初に読む)
 
-更新: 2026-10-23 (計画 1 の Task 10 で書き直し)
+更新: 2026-10-23 (計画 1 の最終レビューの修正波 F1〜F12 の後)
 
 ## いまの状態
 
-- ブランチ `feature/core` (main から分岐)。計画 1/2 ([docs/superpowers/plans/2026-10-22-tnd-backup-core.md](superpowers/plans/2026-10-22-tnd-backup-core.md)): **Task 1〜10 完了。最終の全体レビュー未実施。**
+- ブランチ `feature/core` (main から分岐)。計画 1/2 ([docs/superpowers/plans/2026-10-22-tnd-backup-core.md](superpowers/plans/2026-10-22-tnd-backup-core.md)): **Task 1〜10 完了。最終の全体レビュー実施済み、その修正波 (F1〜F5、F7〜F12) を実装済み。修正波の再レビュー待ち。**
 - Core (`src/TNDBackup.Core`) と画面なしの Cli (`src/TNDBackup.Cli`、`--run` / `--dry-run`) が動く。UI (WinUI 3)、予約登録、通知、インストーラーは未着手 (計画 2)。
-- テスト: 389 件合格 (統合テストは実 `robocopy.exe` を使う)。
-- 台帳 (ledger): `.superpowers/sdd/2026-10-22-tnd-backup-core/progress.md` (git 管理外)。`Task N: complete` の行があるタスクは再実行しない。各タスクの Minor (deferred) は台帳の `minor (deferred)` 行にある。
+- テスト: 446 件合格 (統合テストは実 `robocopy.exe` を使う)。
+- 台帳 (ledger): `.superpowers/sdd/2026-10-22-tnd-backup-core/progress.md` (作者のローカル、git 管理外。公開リポジトリには無い)。`Task N: complete` の行があるタスクは再実行しない。各タスクの Minor (deferred) は台帳の `minor (deferred)` 行に、最終レビューの指摘と裁定は同じフォルダーの `final-fix-findings.md` にある (どちらも作者のローカル)。
 
 ## 次にやること (この順)
 
-1. 最終の全体レビュー (`git merge-base main HEAD`..HEAD)。
+1. 修正波の再レビュー (最終レビューの指摘 F1〜F12 の範囲)。
 2. `finishing-a-development-branch` でブランチを仕上げる。
 3. 計画 2 の計画書を書く (設計書 §6.5〜6.8、§8)。画面・復元・予約 (タスク スケジューラ)・多言語・インストーラー。
 
@@ -40,7 +40,7 @@ dotnet run --project src/TNDBackup.Cli -- --dry-run --data-root %TEMP%\tndb-manu
 | `StateStore` | `Load(path)` / `Apply(prev, report)` / `Save(path, state)`。壊れていれば `StateLoadException` (CLI は Warn して `RunState.Empty` から続ける)。**お試し実行 (`report.DryRun`) の結果は `Apply` も `Save` もしない。** |
 | `BackupRunner` | `new BackupRunner(paths, new RealFileSystemProbe(), new ProcessRobocopyRunner(), log, () => DateTimeOffset.Now)`。`RunAsync(settings, state, options, progress, ct)` が `RunReport` を返す。`progress` は `IProgress<string>?`。 |
 | `RunOptions` | `RunOptions(DryRun, Force, OverrideGuard, MachineName, AppVersion)`。`Force` は間引きを無視、`OverrideGuard` は大量変更の歯止めを外す。 |
-| `RunReport` | `Outcome` (`RunOutcome`: Success / SuccessWithWarnings / Failed / NotRun)、`ExitCode` (0 / 1 / 2)、`Sources` (`SourceReport`: 対象ごとの `Skip`、robocopy の終了コード、集計、退避の数・失敗数、歯止めの判定)、`NotRunReason` (実行せずの理由、`NotRun` のとき)、`DryRun`、`StartedAt` / `EndedAt`、`DestinationFreeBytes`。 |
+| `RunReport` | `Outcome` (`RunOutcome`: Success / SuccessWithWarnings / Failed / NotRun)、`ExitCode` (0 / 1 / 2)、`Sources` (`SourceReport`: 対象ごとの `Skip`、robocopy の終了コード、集計、退避の数・失敗数、歯止めの判定、空き容量不足の `Space` (必要量と空き)、一覧の後の変更の `UnstagedChanges`)、`NotRunReason` (実行せずの理由、`NotRun` のとき。`NoSourcesConfigured` / `InvalidSettings` / `AnotherRunInProgress` を含む)、`SettingsIssue` (`InvalidSettings` の中身)、`DryRun`、`StartedAt` / `EndedAt`、`DestinationFreeBytes`。 |
 | `ProcessRobocopyRunner` / `RealFileSystemProbe` | 実機用の実装。`IRobocopyRunner` / `IFileSystemProbe` は単体テスト用の差し込み口。 |
 | `RobocopyStopFailedException` | 取り消しで robocopy を止められたと確かめられなかった。握りつぶさず、利用者に「タスク マネージャーで robocopy.exe を確認」と案内する。取り消し (`OperationCanceledException`) は別に扱う。 |
 
@@ -49,13 +49,17 @@ dotnet run --project src/TNDBackup.Cli -- --dry-run --data-root %TEMP%\tndb-manu
 - `RunAsync` の取り消しは各境界で確認される。`OperationCanceledException` が出たら、報告も状態の保存もしない (次回は間引かれずに実行される = 安全側)。
 - 実行の結果を `state.json` に残す前に、複製は済んでいる。保存に失敗したら「実行の結果を記録できませんでした」と案内し、複製の失敗とは言い分ける。
 - UI の文言は `NotRunReason.NoDestinationConfigured` を「未設定か正しくありません」と書く (下の保留を参照)。
+- 文言の手本は `src/TNDBackup.Cli/ReportText.cs`。enum の switch 式は既定の腕 (`_`) を書かずに全部の値を並べる (`Directory.Build.props` で漏れ CS8509 をエラーにしてある)。理由を足したら画面側の switch もビルドで止まる。
+- 実行の排他 (`RunLock`、名前付き Mutex) は `RunAsync` の中で取る。画面の「今すぐバックアップ」と予約の実行が重なると、後から来たほうが `NotRun(AnotherRunInProgress)` で返る (待たない)。
+- 対象 0 件は `NotRun(NoSourcesConfigured)` になる。初回起動 (settings が無い) の案内は画面側で別に扱う (Clamp が不正な対象を黙って落とす件は計画 2 の UI の入力検証で扱い、Clamp に ILogger は足していない)。
 
 ## 実装時に決めた主な裁定 (設計書・計画書にも反映済み)
 
 - robocopy の一覧 (`/L`) の判定は**クラス名 (言語) に依存しない**: パスがどちらの root 配下か + ミラー側の存在 (`File.GetAttributes`、FNF/DNF のみ不在) で Extras / New / Overwrites。分類できない行は `Unclassified`、エラー行 (`(0x` + 16 進 8 桁 `)`) は `Errors` に数え、どちらも > 0 でその対象は失敗。集計は見出しでなく固定順でも読む。理由: 日本語 Windows の CP932 では robocopy の出力が日本語になる。
 - 保存先の門: 目印 (`.tndbackup\marker.json`) の id 一致が無ければ書かない。Guid.Empty は不一致。壊れた目印は Mismatch。目印の作成は一時ファイルから `File.Move(overwrite:false)` で公開。保存先の階層は `<保存先>\<PC名>\<表示名>` と `<保存先>\<PC名>\_deleted\yyyyMMdd\<表示名>`。
 - 退避 (`Staging`) と整理 (`Retention`) の全ファイル操作は `\\?\` 前置 (`Run/LongPath.cs`)。再解析ポイント (ジャンクション) は追わない・触らない。Retention の根は `_deleted` / `logs` 名を要求。退避に 1 件でも失敗したら、その対象の本番 robocopy は実行しない。
-- Runner の対象ごとの順序: MirrorPath → 包含判定 → ミラー列挙 → SourceProbe → 鎖の再解析ポイント → 一覧 → Unclassified/Errors → 保存先の再確認 → 空き容量 (対象単位、Skip `InsufficientSpace`) → 歯止め → (dry run はここまで) → 退避 → 本番。取り消しは各境界で確認し、`RobocopyStopFailedException` はそのまま投げ直す。本番の集計が読めなければ exit < 8 でも失敗 (16)。
+- Runner の前提確認: 保存先の設定 → 対象 0 件 (`NoSourcesConfigured`) → 設定の矛盾 (id 無し・id 重複・大文字小文字だけ違う表示名・データの置き場の重なり → `InvalidSettings`) → 実行の排他 (`AnotherRunInProgress`) → 間引き → 保存先の到達と目印 → PC 名の登録。設定の門と排他は dry run にも効く。
+- Runner の対象ごとの順序: MirrorPath → 包含判定 (文字列) → ミラー列挙 → SourceProbe → 包含判定 (実体のパス、`FinalPath`。確かめられなければ失敗 16) → 鎖の再解析ポイント → 一覧 → Unclassified/Errors → 保存先の再確認 → 空き容量 (対象単位、足りなければ失敗 16、`SourceReport.Space`) → 歯止め → (dry run はここまで) → 退避 → 本番 → 本番の集計と一覧の突き合わせ (多ければ警告、`UnstagedChanges`)。取り消しは各境界で確認し、`RobocopyStopFailedException` はそのまま投げ直す。本番の集計が読めなければ exit < 8 でも失敗 (16)。
 - Cli: dry run の結果は `state.json` に書かない。利用者にはスタックトレースを見せず、ログの場所を案内。`SettingsLoadException` は exit 2、`StateLoadException` は Warn して空の状態から。
 - 設定 JSON は手書き前提: 省略キーは仕様の既定値、大文字小文字と末尾カンマに寛容。
 
@@ -65,15 +69,24 @@ dotnet run --project src/TNDBackup.Cli -- --dry-run --data-root %TEMP%\tndb-manu
 - `FileAttributes.ReparsePoint` は重複除去や OneDrive プレースホルダーにも付くため、そういう NAS では旧版が退避されず複製が止まりうる → README/HANDOFF に明記、`LinkTarget` 判定への絞り込みを計画 2 で検討。
 - 全対象が Skip でも全体の `LastSuccess` が進む (設計どおり)。計画 2 で間引きの起点にするかを判断。
 - `NoDestinationConfigured` は「未設定」と「設定が正しくない」の両方を指す → UI 文言は「未設定か正しくありません」。
-- 元側の行ごとの `GetAttributes` は NAS で件数分の往復 (未計測)。
-- 各タスクの Minor (deferred) 一覧は台帳の `minor (deferred)` 行を参照。最終レビューで要否を判断する。
+- 元側の行ごとの `GetAttributes` は NAS で件数分の往復 (未計測)。Retention の NAS での性能も未計測。
+- 各タスクの Minor (deferred) 一覧は台帳の `minor (deferred)` 行を参照 (作者のローカル)。最終レビューで要否を判断済み (下の項目のほかは修正波で対処)。
+- **一覧と本番の間の変更 (最終レビュー F1)**: 計画 1 は「検知して警告」(`UnstagedChanges`) まで。旧版を確実に残す完全な解決 (ボリューム シャドウ コピーのスナップショットから複製する、または本番の破壊操作を退避済みの項目に限る) は計画 2 以降で検討する。README の制限事項に記載済み。
+- **元が到達不能 (アクセス拒否など) のときの区分 (最終レビュー F6、利用者の判断待ち)**: 設計書 6.3 どおり Skip = 警告・exit 0 で、全体の `LastSuccess` は進む (ミラーは変更しないので旧版は失われない)。「外付けが外れている」(Missing) は日常の事象なので失敗にしない。「アクセス拒否」(Unreachable) を失敗に格上げするかは設計の変更なので利用者に確認する。あわせて計画 2 の課題: **警告の通知** (通知が onFailure だけだと、Skip が続く対象を見逃す。連続日数のトーストを必ず実装する)。
+- Process.Start の失敗の理由が終了コード 16 にしか残らない (`ProcessRobocopyRunner.cs` の起動失敗。ログに理由を足すのは計画 2 で)。
+- ドライブの根 (`D:\`) を対象にすると、System Volume Information / $RECYCLE.BIN で毎回失敗する → 計画 2 で既定の除外名に入れる。
+- `JsonFile.Options` が public な可変 static。`RunAsync` に Clamp を通らない設定 (Sources が null など) を渡すと NullReferenceException (Cli は必ず `SettingsStore.Load` を通すので起きない。画面側も Load / Clamp を通すこと)。
+- データの置き場が対象の中にあると実行しない (`InvalidSettings`/`DataRootOverlap`)。既定の置き場は `%LOCALAPPDATA%` の下なので、**ユーザー フォルダーの根 (`C:\Users\<名前>`) を対象にすると毎回実行されない**。計画 2 の設定画面で、そのような対象を選んだときに案内する (または AppData を除外にする) こと。
+- 実行の排他は Mutex のローカル名前空間 (同じログオン セッションの中) だけで効く。同じ共有を別の綴り (割り当てたドライブ文字と UNC) で指した実行も別の名前になる。予約は「ログオン中のみ」で同じセッションに入る前提 (README の制限事項に記載)。
+- `NotRun(AnotherRunInProgress)` も Cli は `state.json` に記録する。後から来た実行が状態を読んでから保存するまでの間に先の実行が保存を終えると、先の実行の記録 (最終成功) を古い状態で上書きしうる (窓は短い。未対処。計画 2 で「実行せず (別の実行が進行中)」は状態に記録しない、を検討)。
+- `SkipReason.InsufficientSpace` を削除したので、開発中に作った `state.json` にこの値が残っていると読めない (`StateLoadException` → Cli は Warn して空の状態から続ける)。配布前なので移行は用意していない。
 
 ## 壊しやすいところ
 
 - robocopy の出力形式 (タブ区切り、`/FP`、`/UNILOG` は UTF-16 LE BOM)。フィクスチャは実機ログ。
 - `\\?\` 前置と `Path.GetFullPath` の正規化の組み合わせ (末尾空白名、末尾ドットのルート)。
 - `.ps1` / `.iss` は UTF-8 BOM + CRLF、ソースは UTF-8 BOM なし LF (`.gitattributes` 済み)。Write ツールが CRLF を出すことがあるので `git ls-files --eol` で確認。
-- Codex の `setup refresh had errors` は古いランタイム残骸が原因 (`~/.claude/rules/codex-setup-refresh-error-is-stale-runtime.md`)。
+- レビューを Codex に任せたときの `setup refresh had errors` は、Codex 側の古いランタイムの残骸が原因 (このリポジトリの問題ではない。作者のローカルのメモに手順あり)。
 
 ## 落とし穴 (計画 2 で踏みやすいもの)
 

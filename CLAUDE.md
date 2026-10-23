@@ -35,7 +35,8 @@ dotnet run --project src/TNDBackup.Cli -- --dry-run --data-root %TEMP%\tndb-manu
 dotnet publish src/TNDBackup.Cli -c Release -r win-x64 --self-contained
 ```
 
-- テストは現在 389 件合格。統合テストは実 `robocopy.exe` を使う (`[Trait("Category","Integration")]`)。
+- テストは現在 446 件合格。統合テストは実 `robocopy.exe` を使う (`[Trait("Category","Integration")]`)。
+- enum の switch 式は既定の腕 (`_`) を書かずに全部の値を並べる (`Directory.Build.props` で CS8509 をエラー、CS8524 を抑止)。`NotRunReason` / `SkipReason` / `SettingsIssue` に値を足すと、文言 (Cli の `ReportText`) と `StateStore` の書き忘れがビルドで止まる。
 - 手動確認 (保存先が未設定の状態): 「実行しませんでした (保存先が設定されていません)」、終了コード 2。
 - Cli の引数: `--run [--force] [--override-guard]` / `--dry-run` / `--data-root <フォルダー>`。終了コード 0 成功、1 失敗あり、2 実行せず。
 - publish のコマンドは計画 2 で確定する (WinUI 3 とインストーラーの形に合わせる)。
