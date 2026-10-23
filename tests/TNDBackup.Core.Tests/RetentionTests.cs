@@ -62,9 +62,73 @@ public class RetentionTests
         Assert.Empty(Directory.GetDirectories(root));
     }
 
+    /// <summary>
+    /// 保存先のパスが非正規形 (/ 区切り、.. を含む、末尾のドット) でも、検証と同じ正規化後のパスで整理する
+    /// (\\?\ を付けたパスは Win32 の正規化を受けないので、生の文字列のままだと「無い」と読んで黙って何も消さない)。
+    /// </summary>
+    [Theory]
+    [InlineData("dotdot")]
+    [InlineData("slash")]
+    [InlineData("trailingdot")]
+    public void PurgeDeleted_NonCanonicalRoot_StillRemovesExpiredFolders(string form)
+    {
+        var root = NewDeletedRoot();
+        var parent = Path.GetDirectoryName(root)!;
+        Directory.CreateDirectory(Path.Combine(root, "20260901", "Docs"));
+        Directory.CreateDirectory(Path.Combine(root, "20261022"));
+        var given = form switch
+        {
+            "dotdot" => Path.Combine(parent, "x") + @"\..\_deleted",
+            "slash" => root.Replace('\\', '/'),
+            _ => root + ".",
+        };
+
+        var removed = new Retention(new NullLogger()).PurgeDeleted(given, Today, 30);
+
+        Assert.Equal(new[] { Path.Combine(root, "20260901") }, removed);
+        Assert.False(Directory.Exists(Path.Combine(root, "20260901")));
+        Assert.True(Directory.Exists(Path.Combine(root, "20261022")));
+    }
+
+    [Fact]
+    public void PurgeLogs_NonCanonicalRoot_StillRemovesExpiredFiles()
+    {
+        var logDir = NewLogDir();
+        var rc = Path.Combine(logDir, "robocopy");
+        Directory.CreateDirectory(rc);
+        File.WriteAllText(Path.Combine(logDir, "app-20200101.log"), "x");
+        File.WriteAllText(Path.Combine(rc, "20200101-000000-Docs-list.log"), "x");
+
+        var removed = new Retention(new NullLogger()).PurgeLogs(logDir.Replace('\\', '/'), Today, 30);
+
+        Assert.Equal(new[] { Path.Combine(logDir, "app-20200101.log"), Path.Combine(rc, "20200101-000000-Docs-list.log") }, removed);
+        Assert.False(File.Exists(Path.Combine(logDir, "app-20200101.log")));
+        Assert.False(File.Exists(Path.Combine(rc, "20200101-000000-Docs-list.log")));
+    }
+
     [Fact]
     public void PurgeDeleted_MissingRoot_ReturnsEmpty()
         => Assert.Empty(new Retention(new NullLogger()).PurgeDeleted(Path.Combine(TestDir.New(), "_deleted"), Today, 30));
+
+    [Fact]
+    public void PurgeDeleted_MissingRoot_WarnsInsteadOfStayingSilent()
+    {
+        var log = new ListLogger();
+        var root = Path.Combine(TestDir.New(), "_deleted");
+
+        Assert.Empty(new Retention(log).PurgeDeleted(root, Today, 30));
+
+        var warn = Assert.Single(log.Entries, e => e.Level == "Warn");
+        Assert.Contains(root, warn.Message);
+    }
+
+    sealed class ListLogger : ILogger
+    {
+        public List<(string Level, string Module, string Message)> Entries { get; } = new();
+        public void Info(string module, string message) => Entries.Add(("Info", module, message));
+        public void Warn(string module, string message) => Entries.Add(("Warn", module, message));
+        public void Error(string module, string message, Exception? ex = null) => Entries.Add(("Error", module, message));
+    }
 
     [Fact]
     public void PurgeDeleted_RejectsRelativeRoot()

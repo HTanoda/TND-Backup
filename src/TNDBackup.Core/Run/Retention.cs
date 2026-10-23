@@ -34,13 +34,14 @@ public sealed class Retention(ILogger log)
     /// <exception cref="OperationCanceledException">取り消された (それまでに消したものは消えたまま)。</exception>
     public IReadOnlyList<string> PurgeDeleted(string deletedRoot, DateOnly today, int retentionDays, CancellationToken ct = default)
     {
-        ValidateRoot(deletedRoot, DestinationLayout.DeletedDirName, nameof(deletedRoot));
+        // 以降の一覧・削除は、検証した正規化後のパスだけを使う (\\?\ を付けると Win32 の正規化を受けないため)
+        var root = ValidateRoot(deletedRoot, DestinationLayout.DeletedDirName, nameof(deletedRoot));
         var removed = new List<string>();
-        foreach (var (name, attributes) in ListEntries(deletedRoot, directories: true))
+        foreach (var (name, attributes) in ListEntries(root, directories: true))
         {
             if (!TryParseDay(name, out var day) || !IsExpired(day, today, retentionDays))
                 continue;
-            var path = Path.Combine(deletedRoot, name);
+            var path = Path.Combine(root, name);
             if ((attributes & FileAttributes.ReparsePoint) != 0)
             {
                 log.Warn(Module, $"再解析ポイントの退避フォルダーは削除しません: {path}");
@@ -65,10 +66,10 @@ public sealed class Retention(ILogger log)
     /// <exception cref="OperationCanceledException">取り消された (それまでに消したものは消えたまま)。</exception>
     public IReadOnlyList<string> PurgeLogs(string logDir, DateOnly today, int logRetentionDays, CancellationToken ct = default)
     {
-        ValidateRoot(logDir, AppPaths.LogDirName, nameof(logDir));
+        var root = ValidateRoot(logDir, AppPaths.LogDirName, nameof(logDir));
         var removed = new List<string>();
-        PurgeFiles(logDir, TryParseAppLogDay, today, logRetentionDays, removed, ct);
-        PurgeFiles(Path.Combine(logDir, AppPaths.RobocopyLogDirName), TryParseRobocopyLogDay, today, logRetentionDays, removed, ct);
+        PurgeFiles(root, TryParseAppLogDay, today, logRetentionDays, removed, ct);
+        PurgeFiles(Path.Combine(root, AppPaths.RobocopyLogDirName), TryParseRobocopyLogDay, today, logRetentionDays, removed, ct);
         if (removed.Count > 0)
             log.Info(Module, $"古いログを削除しました: {removed.Count} 件");
         return removed;
@@ -103,8 +104,11 @@ public sealed class Retention(ILogger log)
     static bool IsExpired(DateOnly day, DateOnly today, int retentionDays)
         => today.DayNumber - day.DayNumber > retentionDays;
 
-    /// <summary>完全修飾で、ドライブ・共有の直下ではなく、末尾のフォルダー名が expectedName (大文字小文字は区別しない) であること。</summary>
-    static void ValidateRoot(string root, string expectedName, string paramName)
+    /// <summary>
+    /// 完全修飾で、ドライブ・共有の直下ではなく、末尾のフォルダー名が expectedName (大文字小文字は区別しない) であること。
+    /// 戻り値は検証に使った正規化後のパス (末尾の区切りなし)。呼び出し側は以降これだけを使う。
+    /// </summary>
+    static string ValidateRoot(string root, string expectedName, string paramName)
     {
         if (string.IsNullOrEmpty(root) || !Path.IsPathFullyQualified(root))
             throw new ArgumentException($"完全修飾のパスではありません: {root}", paramName);
@@ -115,6 +119,7 @@ public sealed class Retention(ILogger log)
             throw new ArgumentException($"ドライブや共有の直下は指定できません: {root}", paramName);
         if (!string.Equals(Path.GetFileName(full), expectedName, StringComparison.OrdinalIgnoreCase))
             throw new ArgumentException($"{expectedName} フォルダーではありません: {root}", paramName);
+        return full;
     }
 
     /// <summary>ちょうど 8 文字の ASCII 数字で、yyyyMMdd として実在する日付 (20260230 は不可)。</summary>
@@ -155,7 +160,8 @@ public sealed class Retention(ILogger log)
 
     /// <summary>
     /// dir 直下のフォルダー (またはファイル) の名前と属性を名前順で返す。隠し・システム属性のものも含める。
-    /// dir が無ければ空。dir 自体が再解析ポイントなら中を見ずに空 (ログに残す)。
+    /// dir が無ければ空 (整理するものが無いことを Warn で 1 行残す。根を取り違えて黙って整理されないのを見逃さないため)。
+    /// dir 自体が再解析ポイントなら中を見ずに空 (ログに残す)。
     /// 見に行けなかったときも空を返すが、「無い」とは扱わずログに残す。
     /// </summary>
     List<(string Name, FileAttributes Attributes)> ListEntries(string dir, bool directories)
@@ -176,12 +182,9 @@ public sealed class Retention(ILogger log)
             entries.Sort((a, b) => StringComparer.Ordinal.Compare(a.Name, b.Name));
             return entries;
         }
-        catch (FileNotFoundException)
+        catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException)
         {
-            return [];
-        }
-        catch (DirectoryNotFoundException)
-        {
+            log.Warn(Module, $"整理するフォルダーがありません: {dir}");
             return [];
         }
         catch (Exception e)
