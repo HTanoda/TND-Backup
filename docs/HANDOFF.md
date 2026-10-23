@@ -58,7 +58,7 @@ dotnet run --project src/TNDBackup.Cli -- --dry-run --data-root %TEMP%\tndb-manu
 - robocopy の一覧 (`/L`) の判定は**クラス名 (言語) に依存しない**: パスがどちらの root 配下か + ミラー側の存在 (`File.GetAttributes`、FNF/DNF のみ不在) で Extras / New / Overwrites。分類できない行は `Unclassified`、エラー行 (`(0x` + 16 進 8 桁 `)`) は `Errors` に数え、どちらも > 0 でその対象は失敗。集計は見出しでなく固定順でも読む。理由: 日本語 Windows の CP932 では robocopy の出力が日本語になる。
 - 保存先の門: 目印 (`.tndbackup\marker.json`) の id 一致が無ければ書かない。Guid.Empty は不一致。壊れた目印は Mismatch。目印の作成は一時ファイルから `File.Move(overwrite:false)` で公開。保存先の階層は `<保存先>\<PC名>\<表示名>` と `<保存先>\<PC名>\_deleted\yyyyMMdd\<表示名>`。
 - 退避 (`Staging`) と整理 (`Retention`) の全ファイル操作は `\\?\` 前置 (`Run/LongPath.cs`)。再解析ポイント (ジャンクション) は追わない・触らない。Retention の根は `_deleted` / `logs` 名を要求。退避に 1 件でも失敗したら、その対象の本番 robocopy は実行しない。
-- Runner の前提確認: 保存先の設定 → 対象 0 件 (`NoSourcesConfigured`) → 設定の矛盾 (id 無し・id 重複・大文字小文字だけ違う表示名・データの置き場の重なり → `InvalidSettings`) → 実行の排他 (`AnotherRunInProgress`) → 間引き → 保存先の到達と目印 → PC 名の登録。設定の門と排他は dry run にも効く。
+- Runner の前提確認: 保存先の設定 → 対象 0 件 (`NoSourcesConfigured`) → 設定の矛盾 (id 無し・id 重複・大文字小文字だけ違う表示名・データの置き場と保存先の重なり → `InvalidSettings`) → 実行の排他 (`AnotherRunInProgress`) → 間引き → 保存先の到達と目印 → PC 名の登録。設定の門と排他は dry run にも効く。
 - Runner の対象ごとの順序: MirrorPath → 包含判定 (文字列) → ミラー列挙 → SourceProbe → 包含判定 (実体のパス、`FinalPath`。確かめられなければ失敗 16) → 鎖の再解析ポイント → 一覧 → Unclassified/Errors → 保存先の再確認 → 空き容量 (対象単位、足りなければ失敗 16、`SourceReport.Space`) → 歯止め → (dry run はここまで) → 退避 → 本番 → 本番の集計と一覧の突き合わせ (多ければ警告、`UnstagedChanges`)。取り消しは各境界で確認し、`RobocopyStopFailedException` はそのまま投げ直す。本番の集計が読めなければ exit < 8 でも失敗 (16)。
 - Cli: dry run の結果は `state.json` に書かない。利用者にはスタックトレースを見せず、ログの場所を案内。`SettingsLoadException` は exit 2、`StateLoadException` は Warn して空の状態から。
 - 設定 JSON は手書き前提: 省略キーは仕様の既定値、大文字小文字と末尾カンマに寛容。
@@ -76,7 +76,7 @@ dotnet run --project src/TNDBackup.Cli -- --dry-run --data-root %TEMP%\tndb-manu
 - Process.Start の失敗の理由が終了コード 16 にしか残らない (`ProcessRobocopyRunner.cs` の起動失敗。ログに理由を足すのは計画 2 で)。
 - ドライブの根 (`D:\`) を対象にすると、System Volume Information / $RECYCLE.BIN で毎回失敗する → 計画 2 で既定の除外名に入れる。
 - `JsonFile.Options` が public な可変 static。`RunAsync` に Clamp を通らない設定 (Sources が null など) を渡すと NullReferenceException (Cli は必ず `SettingsStore.Load` を通すので起きない。画面側も Load / Clamp を通すこと)。
-- データの置き場が対象の中にあると実行しない (`InvalidSettings`/`DataRootOverlap`)。既定の置き場は `%LOCALAPPDATA%` の下なので、**ユーザー フォルダーの根 (`C:\Users\<名前>`) を対象にすると毎回実行されない**。計画 2 の設定画面で、そのような対象を選んだときに案内する (または AppData を除外にする) こと。
+- データの置き場が保存先と同じ・入れ子なら実行しない (`InvalidSettings`/`DataRootOverlap`)。置き場が対象の中にあるのは許す (ユーザー フォルダーの根 `C:\Users\<名前>` を対象にすると、既定の置き場 `%LOCALAPPDATA%\TND\TNDBackup` はその中に入る)。そのときはログと `state.json` も複製される (無害。保存先への書き込みは目印の照合の後という規則は破れない)。
 - 実行の排他は Mutex のローカル名前空間 (同じログオン セッションの中) だけで効く。同じ共有を別の綴り (割り当てたドライブ文字と UNC) で指した実行も別の名前になる。予約は「ログオン中のみ」で同じセッションに入る前提 (README の制限事項に記載)。
 - `NotRun(AnotherRunInProgress)` も Cli は `state.json` に記録する。後から来た実行が状態を読んでから保存するまでの間に先の実行が保存を終えると、先の実行の記録 (最終成功) を古い状態で上書きしうる (窓は短い。未対処。計画 2 で「実行せず (別の実行が進行中)」は状態に記録しない、を検討)。
 - `SkipReason.InsufficientSpace` を削除したので、開発中に作った `state.json` にこの値が残っていると読めない (`StateLoadException` → Cli は Warn して空の状態から続ける)。配布前なので移行は用意していない。

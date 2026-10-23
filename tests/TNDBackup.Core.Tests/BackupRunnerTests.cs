@@ -484,10 +484,7 @@ public class BackupRunnerTests
     [InlineData("insideDest", true)]
     [InlineData("isDest", false)]
     [InlineData("containsDest", false)]
-    [InlineData("insideSource", false)]
-    [InlineData("insideSource", true)]
-    [InlineData("isSource", false)]
-    public async Task DataRootOverlappingDestinationOrSource_NotRun_InvalidSettings(string where, bool dryRun)
+    public async Task DataRootOverlappingDestination_NotRun_InvalidSettings(string where, bool dryRun)
     {
         var env = new Env();
         env.SeedHappy();
@@ -495,9 +492,7 @@ public class BackupRunnerTests
         {
             "insideDest" => Path.Combine(env.Dest, "data"),
             "isDest" => env.Dest,
-            "containsDest" => env.Root,
-            "insideSource" => Path.Combine(env.Src, "data"),
-            _ => env.Src,
+            _ => env.Root,
         };
 
         var r = await env.Run(Env.Options(dryRun: dryRun, machine: "PC-B"));
@@ -510,6 +505,26 @@ public class BackupRunnerTests
         Assert.Equal("old", File.ReadAllText(Path.Combine(env.Mirror, "old.txt")));
         Assert.False(Directory.Exists(env.DeletedRoot));
         Assert.Contains(env.Log.Entries, e => e.Module == "run" && e.Level == "Warn" && e.Message.Contains("データの置き場"));
+    }
+
+    [Theory]
+    [InlineData("insideSource", false)]
+    [InlineData("insideSource", true)]
+    [InlineData("isSource", false)]
+    public async Task DataRootInsideSource_StillRuns(string where, bool dryRun)
+    {
+        // 利用者フォルダーの根 (C:\Users\<名前>) を対象にすると、既定の置き場 (%LOCALAPPDATA%) はその中に入る。
+        // ログと state.json が複製されるだけで、保存先への書き込みは目印の照合の後なので止めない。
+        var env = new Env();
+        env.SeedHappy();
+        env.Data = where == "insideSource" ? Path.Combine(env.Src, "data") : env.Src;
+
+        var r = await env.Run(Env.Options(dryRun: dryRun));
+
+        Assert.Equal(NotRunReason.None, r.NotRun);
+        Assert.Equal(SettingsIssue.None, r.SettingsIssue);
+        Assert.Equal(RunOutcome.Success, r.Outcome);
+        Assert.Equal(dryRun ? 1 : 2, env.Robo.Calls.Count);
     }
 
     // ---- 空き容量 (対象ごと、一覧の直後の再確認で得た空きで判定) ------------------------------------

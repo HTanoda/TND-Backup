@@ -11,7 +11,7 @@ namespace TNDBackup.Core.Run;
 /// 1 回の実行の司令塔 (設計書 6.3 / 6.4)。保存先に触ってよいかをここで決める。
 /// state.json は読み書きしない (受け取った RunState を判定に使い、RunReport を返すだけ。記録は呼び出し側)。
 /// <para>
-/// 前提確認: 保存先の設定 → 有効な対象の有無と設定の矛盾 (id・表示名・データの置き場の重なり) →
+/// 前提確認: 保存先の設定 → 有効な対象の有無と設定の矛盾 (id・表示名・データの置き場と保存先の重なり) →
 /// 実行の排他 (RunLock。取れなければ AnotherRunInProgress、終わるまで持つ) →
 /// 間引き (dry run は間引かない) → 保存先の到達と目印 → PC 名の登録 (dry run はしない)。
 /// 対象ごとの判定・空き容量・複製は SourcePipeline。最後に (本番のみ) 古い退避フォルダーとログを整理する。
@@ -190,7 +190,7 @@ public sealed class BackupRunner
 
     /// <summary>
     /// 有効な対象とデータの置き場の矛盾を探す。問題が無ければ null。見る順: id が無い → id の重複 →
-    /// 表示名の重複 (複製フォルダーのパスを大文字小文字を区別せずに比べる) → データの置き場と保存先・対象の重なり。
+    /// 表示名の重複 (複製フォルダーのパスを大文字小文字を区別せずに比べる) → データの置き場と保存先の重なり。
     /// 表示名をフォルダー名に使えない対象・完全なパスでない対象は、ここでは比べない (SourcePipeline がその対象を飛ばす)。
     /// </summary>
     (SettingsIssue Issue, string Message)? FindSettingsIssue(IReadOnlyList<SourceSettings> sources, DestinationSettings dest, DestinationLayout layout)
@@ -220,7 +220,9 @@ public sealed class BackupRunner
             byMirror.Add(mirror, s.DisplayName);
         }
 
-        // データの置き場 (ログ・状態) が保存先か対象の中にあると、目印の照合の前や複製の最中に自分で書き込んでしまう。
+        // データの置き場 (ログ・状態) が保存先と重なると、目印の照合の前や複製・整理の最中に保存先へ自分で書き込んでしまう。
+        // 置き場が対象の中にあるのは止めない (利用者フォルダーの根を対象にすると既定の置き場 %LOCALAPPDATA% はその中に入る。
+        // ログと state.json が複製されるだけで、保存先への書き込みは目印の照合の後という規則は破れない)。
         try
         {
             if (PathRelation.IsSameOrNested(_paths.DataRoot, dest.Path))
@@ -229,20 +231,6 @@ public sealed class BackupRunner
         catch (ArgumentException)
         {
             return (SettingsIssue.DataRootOverlap, $"データの置き場が完全なパスではありません: {_paths.DataRoot}");
-        }
-        foreach (var s in sources)
-        {
-            bool overlaps;
-            try
-            {
-                overlaps = PathRelation.IsSameOrNested(_paths.DataRoot, s.Path);
-            }
-            catch (ArgumentException)
-            {
-                continue;
-            }
-            if (overlaps)
-                return (SettingsIssue.DataRootOverlap, $"データの置き場が対象 {s.DisplayName} と重なっています: {_paths.DataRoot}");
         }
         return null;
     }

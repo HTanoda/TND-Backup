@@ -46,7 +46,7 @@ public class ReportTextTests
     [InlineData(NotRunReason.InvalidSettings, SettingsIssue.DuplicateDisplayName, "実行しませんでした (設定に同じ表示名か同じ Id の対象があります)")]
     [InlineData(NotRunReason.InvalidSettings, SettingsIssue.DuplicateId, "実行しませんでした (設定に同じ表示名か同じ Id の対象があります)")]
     [InlineData(NotRunReason.InvalidSettings, SettingsIssue.MissingId, "実行しませんでした (設定に Id の無い対象があります)")]
-    [InlineData(NotRunReason.InvalidSettings, SettingsIssue.DataRootOverlap, "実行しませんでした (データの置き場が保存先か対象のフォルダーと重なっています)")]
+    [InlineData(NotRunReason.InvalidSettings, SettingsIssue.DataRootOverlap, "実行しませんでした (データの置き場が保存先のフォルダーと重なっています)")]
     public void NotRun_FinalLine_NamesTheReason(NotRunReason reason, SettingsIssue issue, string expected)
     {
         var report = new RunReport(RunOutcome.NotRun, reason, At, At, [], -1, false, issue);

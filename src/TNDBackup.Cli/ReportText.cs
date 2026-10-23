@@ -107,7 +107,7 @@ internal static class ReportText
     {
         SettingsIssue.DuplicateDisplayName or SettingsIssue.DuplicateId => "設定に同じ表示名か同じ Id の対象があります",
         SettingsIssue.MissingId => "設定に Id の無い対象があります",
-        SettingsIssue.DataRootOverlap => "データの置き場が保存先か対象のフォルダーと重なっています",
+        SettingsIssue.DataRootOverlap => "データの置き場が保存先のフォルダーと重なっています",
         SettingsIssue.None => "設定が正しくありません",
     };
 }

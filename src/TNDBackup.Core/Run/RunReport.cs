@@ -38,7 +38,7 @@ public enum SettingsIssue
     /// <summary>有効な対象の表示名が、大文字小文字を区別せずに重なっている (同じ複製フォルダー・退避フォルダーになる)。</summary>
     DuplicateDisplayName,
 
-    /// <summary>データの置き場 (設定・状態・ログ) が保存先か有効な対象と同じか入れ子。</summary>
+    /// <summary>データの置き場 (設定・状態・ログ) が保存先と同じか入れ子 (対象の中にあるのは許す)。</summary>
     DataRootOverlap,
 }
 
