@@ -6,16 +6,24 @@ namespace TNDBackup.Core.Run;
 /// <summary>実行全体の結果の区分 (設計書 6.3 手順 8)。</summary>
 public enum RunOutcome { Success, SuccessWithWarnings, Failed, NotRun }
 
-/// <summary>対象を飛ばした理由。InsufficientSpace は、一覧から見込んだ書き込み量が保存先の空きを超えた。</summary>
-public enum SkipReason { None, SourceMissing, SourceUnreachable, SourceEmpty, GuardBlocked, NestedWithDestination, InsufficientSpace }
+/// <summary>
+/// 対象を飛ばした理由 (警告。ミラーは変更しない)。空き容量の不足は飛ばしではなく、その対象の失敗 (SourceReport.Space)。
+/// </summary>
+public enum SkipReason { None, SourceMissing, SourceUnreachable, SourceEmpty, GuardBlocked, NestedWithDestination }
 
 /// <summary>
 /// 実行せずに終わった理由 (Outcome が NotRun のとき)。InsufficientSpace は互換のために残しているが、
-/// BackupRunner は使わない (空き容量は対象ごとに判定し、SkipReason.InsufficientSpace で飛ばす)。
+/// BackupRunner は使わない (空き容量は対象ごとに一覧の直後で判定し、足りない対象を失敗にする)。
 /// </summary>
 public enum NotRunReason { None, DestinationUnreachable, MarkerMissing, MarkerMismatch, Throttled, InsufficientSpace, NoDestinationConfigured }
 
+/// <summary>保存先の空き容量が足りなかった (その対象は失敗)。</summary>
+/// <param name="RequiredBytes">一覧から見込んだ、この対象で書き込む量 (新規 + 上書き)。</param>
+/// <param name="FreeBytes">一覧の直後に確かめ直した保存先の空き容量。</param>
+public sealed record SpaceShortage(long RequiredBytes, long FreeBytes);
+
 /// <param name="StagingFailures">退避できなかった項目の数。1 件でもあればその対象は本番の複製をせず失敗扱いにする。</param>
+/// <param name="Space">空き容量が足りずに失敗した (終了コード 16) ときの見込みと空き。それ以外は null。</param>
 public sealed record SourceReport(
     Guid SourceId,
     string DisplayName,
@@ -25,7 +33,8 @@ public sealed record SourceReport(
     int StagedExtras,
     int StagedOverwrites,
     GuardVerdict? Guard,
-    int StagingFailures = 0);
+    int StagingFailures = 0,
+    SpaceShortage? Space = null);
 
 public sealed record RunReport(
     RunOutcome Outcome,

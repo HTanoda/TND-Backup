@@ -138,11 +138,16 @@ internal sealed class SourcePipeline(
             return Fail(source, destProblem);
 
         // (8b) 空き容量。再確認で得た空きと、この対象で書き込む量 (新規 + 上書き) を比べる。不明 (-1) なら判定しない。
+        // 足りなければその対象の失敗 (16。設計書 6.3 手順 8 の赤): 飛ばした (警告) にすると最終成功が進み、
+        // 保存先が一杯のまま毎日「成功」で終わってしまう。
         var required = RequiredBytes(cs);
         if (again.FreeBytes >= 0 && required > again.FreeBytes)
         {
-            return Skip(source, SkipReason.InsufficientSpace,
-                $"保存先の空き容量が足りません (必要 {Gb(required)} GB、空き {Gb(again.FreeBytes)} GB)");
+            var why = $"保存先の空き容量が足りません (必要 {Gb(required)} GB、空き {Gb(again.FreeBytes)} GB)";
+            log.Error(Module, $"{name}: 失敗しました ({why})");
+            progress?.Report($"{name}: 失敗しました ({why})");
+            return new SourceReport(source.Id, name, SkipReason.None, RobocopyExitCode.Fatal, null, 0, 0, null,
+                                    Space: new SpaceShortage(required, again.FreeBytes));
         }
 
         // (9) 歯止め

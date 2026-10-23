@@ -42,6 +42,8 @@ internal static class ReportText
     {
         if (!RobocopyExitCode.IsSuccess(s.RobocopyExitCode))
         {
+            if (s.Space is { } space)
+                return $"{s.DisplayName}: 失敗しました (保存先の空き容量が足りません: 必要 {Size(space.RequiredBytes)} / 空き {Size(space.FreeBytes)})";
             var staging = s.StagingFailures > 0 ? $"、退避できなかった項目 {s.StagingFailures} 件" : "";
             return $"{s.DisplayName}: 失敗しました (終了コード {s.RobocopyExitCode}{staging})";
         }
@@ -72,14 +74,15 @@ internal static class ReportText
             : (bytes / Mb).ToString("0.0", CultureInfo.InvariantCulture) + " MB";
     }
 
+    // 既定の腕 (_) は書かない: 理由を足したときに文言の書き忘れをビルドで止める (Directory.Build.props の CS8509)。
     static string SkipText(SkipReason reason) => reason switch
     {
         SkipReason.SourceMissing => "元フォルダーがありません",
         SkipReason.SourceUnreachable => "元フォルダーを見に行けません",
         SkipReason.SourceEmpty => "元フォルダーが空です。外付けが外れていませんか",
         SkipReason.NestedWithDestination => "元フォルダーと保存先が重なっているか、表示名をフォルダー名に使えません",
-        SkipReason.InsufficientSpace => "保存先の空き容量が足りません",
-        _ => reason.ToString(),
+        SkipReason.GuardBlocked => "変更が大きすぎます",
+        SkipReason.None => "飛ばしていません",
     };
 
     static string NotRunText(NotRunReason reason, BackupSettings settings) => reason switch
@@ -91,6 +94,6 @@ internal static class ReportText
         NotRunReason.MarkerMismatch => "保存先の目印が違います",
         NotRunReason.Throttled => "前回の成功から間もないため",
         NotRunReason.InsufficientSpace => "保存先の空き容量が足りません",
-        _ => reason.ToString(),
+        NotRunReason.None => "理由不明",
     };
 }

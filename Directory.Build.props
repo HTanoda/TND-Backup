@@ -9,5 +9,9 @@
     <Product>TND Backup</Product>
     <Copyright>Copyright (c) 2026 HIROKI TANODA (TND). All rights reserved.</Copyright>
     <Platforms>x64</Platforms>
+    <!-- enum の switch 式は既定の腕 (_) を書かずに全部の値を並べ、足し忘れをビルドで止める:
+         名前の無い値の警告 (CS8524) は出さず、名前のある値の漏れ (CS8509) はエラーにする -->
+    <NoWarn>$(NoWarn);CS8524</NoWarn>
+    <WarningsAsErrors>$(WarningsAsErrors);CS8509</WarningsAsErrors>
   </PropertyGroup>
 </Project>

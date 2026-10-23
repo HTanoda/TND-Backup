@@ -170,9 +170,12 @@ internal static class CliApp
     {
         var failed = report.Sources
             .Where(s => !RobocopyExitCode.IsSuccess(s.RobocopyExitCode))
-            .Select(s => s.StagingFailures > 0
-                ? $"{s.DisplayName} (終了コード {s.RobocopyExitCode}、退避できなかった項目 {s.StagingFailures} 件)"
-                : $"{s.DisplayName} (終了コード {s.RobocopyExitCode})");
+            .Select(s => s switch
+            {
+                { Space: not null } => $"{s.DisplayName} (終了コード {s.RobocopyExitCode}、保存先の空き容量不足)",
+                { StagingFailures: > 0 } => $"{s.DisplayName} (終了コード {s.RobocopyExitCode}、退避できなかった項目 {s.StagingFailures} 件)",
+                _ => $"{s.DisplayName} (終了コード {s.RobocopyExitCode})",
+            });
         return $"失敗した対象があります: {string.Join("、", failed)}";
     }
 

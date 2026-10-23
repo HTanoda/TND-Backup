@@ -271,21 +271,27 @@ public class BackupRunnerTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task InsufficientSpace_SkipsSource(bool dryRun)
+    public async Task InsufficientSpace_FailsSource(bool dryRun)
     {
+        // 空き容量不足は設計書 6.3 手順 8 の「赤」: 飛ばした (警告) ではなく、その対象の失敗 (16)。最終成功を進めない。
         var env = new Env();
         env.SeedHappy();                         // 新規 3 バイト + 上書き 5 バイト = 8 バイト書く
         FreeBytesAfterList(env, 7);
+        var prev = RunState.Empty with { LastSuccess = Start.AddDays(-2) };
 
-        var r = await env.Run(Env.Options(dryRun: dryRun));
+        var r = await env.Run(Env.Options(dryRun: dryRun), prev);
 
         var s = Assert.Single(r.Sources);
-        Assert.Equal(SkipReason.InsufficientSpace, s.Skip);
-        Assert.Equal(RunOutcome.SuccessWithWarnings, r.Outcome);
+        Assert.Equal(SkipReason.None, s.Skip);
+        Assert.Equal(RobocopyExitCode.Fatal, s.RobocopyExitCode);
+        Assert.Equal(new SpaceShortage(8, 7), s.Space);
+        Assert.Equal(RunOutcome.Failed, r.Outcome);
+        Assert.Equal(1, r.ExitCode);
+        Assert.Equal(prev.LastSuccess, StateStore.Apply(prev, r).LastSuccess);
         Assert.Single(env.Robo.Calls);                                         // 一覧だけ
         Assert.Equal("old", File.ReadAllText(Path.Combine(env.Mirror, "old.txt")));
         Assert.False(Directory.Exists(env.DeletedRoot));
-        Assert.Contains(env.Log.Entries, e => e.Module == "run" && e.Message.Contains("Docs") && e.Message.Contains("GB"));
+        Assert.Contains(env.Log.Entries, e => e.Module == "run" && e.Level == "Error" && e.Message.Contains("Docs") && e.Message.Contains("GB"));
     }
 
     [Fact]

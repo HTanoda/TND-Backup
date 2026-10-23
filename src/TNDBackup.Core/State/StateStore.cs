@@ -48,10 +48,9 @@ public static class StateStore
         // 保存先に着いた実行 = 実行できた、または目印・空き容量の判定まで進んだ実行。
         // 間引きと保存先未設定は保存先を見に行っていないので、不在の記録を動かさない。
         // NotRunReason.InsufficientSpace は、BackupRunner は現在この理由を出さない (空き容量は対象ごとに
-        // SkipReason.InsufficientSpace で飛ばす)。他の呼び出し元 (計画 2 の UI など) のために分岐は残す。
+        // 判定し、足りない対象を失敗にする)。他の呼び出し元 (計画 2 の UI など) のために分岐は残す。
         var unreachable = r.Outcome == RunOutcome.NotRun && r.NotRun == NotRunReason.DestinationUnreachable;
-        var reached = r.Outcome != RunOutcome.NotRun
-                      || r.NotRun is NotRunReason.MarkerMissing or NotRunReason.MarkerMismatch or NotRunReason.InsufficientSpace;
+        var reached = r.Outcome != RunOutcome.NotRun || ReachedDestination(r.NotRun);
 
         var since = prev.DestinationMissingSince;
         var runs = prev.DestinationMissingRuns;
@@ -75,6 +74,17 @@ public static class StateStore
             Sources: ApplySources(prev.Sources, r),
             LastReport: r);
     }
+
+    /// <summary>
+    /// 実行せずの理由のうち、保存先まで見に行って着いたもの。理由を足したらここで分けること
+    /// (switch 式なので、分け忘れはコンパイラーの警告 CS8524 で分かる)。
+    /// </summary>
+    private static bool ReachedDestination(NotRunReason reason) => reason switch
+    {
+        NotRunReason.MarkerMissing or NotRunReason.MarkerMismatch or NotRunReason.InsufficientSpace => true,
+        NotRunReason.None or NotRunReason.DestinationUnreachable or NotRunReason.Throttled
+            or NotRunReason.NoDestinationConfigured => false,
+    };
 
     private static List<SourceState> ApplySources(IReadOnlyList<SourceState> prev, RunReport r)
     {
