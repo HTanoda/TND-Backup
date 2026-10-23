@@ -34,8 +34,8 @@ dotnet run --project src/TNDBackup.Cli -- --dry-run --data-root %TEMP%\tndb-manu
 
 | 型 | 役割 |
 |---|---|
-| `AppPaths` (`TNDBackup.Core`) | データの置き場。`AppPaths.Default` は `%LOCALAPPDATA%\TND\TNDBackup`、テストや `--data-root` は `new AppPaths(root)`。`SettingsPath` / `StatePath` / `LogDir` / `RobocopyLogDir`。`LogDir` と `RobocopyLogDir` は呼び出し側が先に `Directory.CreateDirectory` する。 |
-| `DailyFileLogger` | `new DailyFileLogger(paths.LogDir)`。`ILogger` と `IDisposable`。`TryError` は書けたログのファイル名を返す (書けなければ null)。利用者向けの案内は、書けたファイルだけを指す。 |
+| `AppPaths` (`TNDBackup.Core`) | データの置き場。`AppPaths.Default` は `%LOCALAPPDATA%\TND\TNDBackup`、テストや `--data-root` は `new AppPaths(root)`。`SettingsPath` / `StatePath` / `LogDir` / `RobocopyLogDir`。フォルダーの作成: `DailyFileLogger` のコンストラクターが `LogDir` を、`SourcePipeline` が `RobocopyLogDir` を、設定・状態の保存 (`JsonFile.WriteAtomic`) がその親フォルダーを作る。Cli は起動時に 3 つとも作るが、Core 側でも作るので必須ではない。 |
+| `DailyFileLogger` | `new DailyFileLogger(paths.LogDir)`。`ILogger` と `IDisposable`。`TryError` は書けたログファイルの完全パスを返す (書けなければ null。名前ではないので `Path.Combine` しない)。利用者向けの案内は、書けたファイルだけを指す。 |
 | `SettingsStore` | `Load(path)` / `Save(path, settings)` / `Clamp`。壊れていれば `SettingsLoadException` (CLI は終了コード 2)。ファイルが無ければ既定値。 |
 | `StateStore` | `Load(path)` / `Apply(prev, report)` / `Save(path, state)`。壊れていれば `StateLoadException` (CLI は Warn して `RunState.Empty` から続ける)。**お試し実行 (`report.DryRun`) の結果は `Apply` も `Save` もしない。** |
 | `BackupRunner` | `new BackupRunner(paths, new RealFileSystemProbe(), new ProcessRobocopyRunner(), log, () => DateTimeOffset.Now)`。`RunAsync(settings, state, options, progress, ct)` が `RunReport` を返す。`progress` は `IProgress<string>?`。 |
