@@ -96,6 +96,7 @@ internal static class ReportText
         NotRunReason.InsufficientSpace => "保存先の空き容量が足りません",
         NotRunReason.NoSourcesConfigured => "対象が設定されていません",
         NotRunReason.InvalidSettings => SettingsIssueText(issue),
+        NotRunReason.AnotherRunInProgress => "別の実行が進行中です",
         NotRunReason.None => "理由不明",
     };
 

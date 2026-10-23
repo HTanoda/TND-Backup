@@ -273,6 +273,115 @@ public class BackupRunnerTests
         Assert.False(Directory.Exists(env.MachineRoot));
     }
 
+    // ---- 実行の排他 (保存先の PC 名フォルダーごとの名前付き Mutex) -------------------------------------
+
+    /// <summary>
+    /// 別のプロセスの実行の代わりに、名前付き Mutex を専用のスレッドで握る (Mutex はスレッドに属するので、
+    /// 取得と解放を同じスレッドで行う)。Dispose で解放する。abandon = true なら解放せずにスレッドを終える (異常終了の再現)。
+    /// </summary>
+    sealed class HeldMutex : IDisposable
+    {
+        readonly ManualResetEventSlim _held = new();
+        readonly ManualResetEventSlim _release = new();
+        readonly Thread _thread;
+
+        public HeldMutex(string name, bool abandon = false)
+        {
+            _thread = new Thread(() =>
+            {
+                var mutex = new Mutex(false, name);
+                mutex.WaitOne();
+                _held.Set();
+                if (abandon) return;   // 解放せずに終わる (Mutex は放棄される)
+                _release.Wait();
+                mutex.ReleaseMutex();
+                mutex.Dispose();
+            }) { IsBackground = true };
+            _thread.Start();
+            Assert.True(_held.Wait(TimeSpan.FromSeconds(10)));
+            if (abandon) Assert.True(_thread.Join(TimeSpan.FromSeconds(10)));
+        }
+
+        public void Dispose()
+        {
+            _release.Set();
+            _thread.Join(TimeSpan.FromSeconds(10));
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AnotherRunHoldsLock_NotRun_AnotherRunInProgress_NothingWritten_ThenRunsAfterRelease(bool dryRun)
+    {
+        var env = new Env();
+        env.Write(Path.Combine(env.Src, "new.txt"), "new");
+        var machineRoot = Path.Combine(env.Dest, "PC-B");
+
+        RunReport blocked;
+        using (new HeldMutex(RunLock.NameFor(machineRoot)))
+            blocked = await env.Run(Env.Options(dryRun: dryRun, machine: "PC-B"));
+
+        Assert.Equal(RunOutcome.NotRun, blocked.Outcome);
+        Assert.Equal(NotRunReason.AnotherRunInProgress, blocked.NotRun);
+        Assert.Equal(2, blocked.ExitCode);
+        AssertNothingWritten(env);
+        Assert.Contains(env.Log.Entries, e => e.Module == "run" && e.Level == "Warn" && e.Message.Contains("別の実行が進行中です"));
+
+        // 解放された後は通常どおり実行する
+        env.Robo.Results.Enqueue((1, ListLog(NewFile(Path.Combine(env.Src, "new.txt")))));
+        env.Robo.Results.Enqueue((1, SummaryLog(1, 3)));
+        var after = await env.Run(Env.Options(dryRun: dryRun, machine: "PC-B"));
+        Assert.Equal(RunOutcome.Success, after.Outcome);
+        Assert.NotEmpty(env.Robo.Calls);
+    }
+
+    [Fact]
+    public async Task Lock_IsReleasedWhenRunEnds_EvenWhenCancelled()
+    {
+        var env = new Env();
+        env.SeedHappy();
+        using var cts = new CancellationTokenSource();
+        env.Robo.OnCall = args => { if (env.IsListCall(args)) cts.Cancel(); };
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => env.Run(ct: cts.Token));
+
+        // 取り消された実行の後でも、次の実行 (ここでは別のスレッドの取得) がすぐに取れる
+        using var next = new Mutex(false, RunLock.NameFor(env.MachineRoot));
+        var t = new Thread(() =>
+        {
+            Assert.True(next.WaitOne(0));
+            next.ReleaseMutex();
+        });
+        t.Start();
+        Assert.True(t.Join(TimeSpan.FromSeconds(10)));
+    }
+
+    [Fact]
+    public async Task AbandonedLock_CountsAsAcquired()
+    {
+        // 前の実行のプロセスが異常終了して Mutex が放棄されていても、待たずに取得できたものとして実行する
+        var env = new Env();
+        env.SeedHappy();
+        using (new HeldMutex(RunLock.NameFor(env.MachineRoot), abandon: true))
+        {
+            var r = await env.Run();
+
+            Assert.Equal(RunOutcome.Success, r.Outcome);
+            Assert.Equal(2, env.Robo.Calls.Count);
+        }
+    }
+
+    [Theory]
+    [InlineData(@"C:\Backup\PC-A", @"c:\backup\pc-a\")]
+    [InlineData(@"\\nas\share\PC-A", @"\\NAS\Share\pc-a")]
+    public void LockName_SameForSpellingsOfTheSameFolder_AndHasNoSeparators(string a, string b)
+    {
+        Assert.Equal(RunLock.NameFor(a), RunLock.NameFor(b));
+        Assert.DoesNotContain('\\', RunLock.NameFor(a));
+        Assert.NotEqual(RunLock.NameFor(a), RunLock.NameFor(a + "2"));
+    }
+
     [Theory]
     [InlineData(false, false)]   // 対象が無い
     [InlineData(true, false)]    // 全対象が無効

@@ -28,6 +28,7 @@ public class ReportTextTests
 
     [Theory]
     [InlineData(NotRunReason.NoSourcesConfigured, SettingsIssue.None, "実行しませんでした (対象が設定されていません)")]
+    [InlineData(NotRunReason.AnotherRunInProgress, SettingsIssue.None, "実行しませんでした (別の実行が進行中です)")]
     [InlineData(NotRunReason.InvalidSettings, SettingsIssue.DuplicateDisplayName, "実行しませんでした (設定に同じ表示名か同じ Id の対象があります)")]
     [InlineData(NotRunReason.InvalidSettings, SettingsIssue.DuplicateId, "実行しませんでした (設定に同じ表示名か同じ Id の対象があります)")]
     [InlineData(NotRunReason.InvalidSettings, SettingsIssue.MissingId, "実行しませんでした (設定に Id の無い対象があります)")]

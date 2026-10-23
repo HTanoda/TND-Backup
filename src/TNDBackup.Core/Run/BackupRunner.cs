@@ -12,6 +12,7 @@ namespace TNDBackup.Core.Run;
 /// state.json は読み書きしない (受け取った RunState を判定に使い、RunReport を返すだけ。記録は呼び出し側)。
 /// <para>
 /// 前提確認: 保存先の設定 → 有効な対象の有無と設定の矛盾 (id・表示名・データの置き場の重なり) →
+/// 実行の排他 (RunLock。取れなければ AnotherRunInProgress、終わるまで持つ) →
 /// 間引き (dry run は間引かない) → 保存先の到達と目印 → PC 名の登録 (dry run はしない)。
 /// 対象ごとの判定・空き容量・複製は SourcePipeline。最後に (本番のみ) 古い退避フォルダーとログを整理する。
 /// </para>
@@ -93,6 +94,20 @@ public sealed class BackupRunner
         if (FindSettingsIssue(sources, dest, layout) is { } invalid)
             return NotRun(NotRunReason.InvalidSettings, invalid.Message, startedAt, DestinationCheck.UnknownFreeBytes, o, ct, invalid.Issue);
 
+        // 同じ PC 名フォルダーへの実行は 1 つだけ (dry run も。お試しの一覧の最中に本番が書き換えないように)。待たない。
+        ct.ThrowIfCancellationRequested();
+        var runLock = RunLock.TryAcquire(layout.MachineRoot);
+        if (runLock is null)
+            return NotRun(NotRunReason.AnotherRunInProgress, $"別の実行が進行中です ({layout.MachineRoot})", startedAt, DestinationCheck.UnknownFreeBytes, o, ct);
+        using (runLock)
+            return await RunLockedAsync(settings, state, o, progress, startedAt, today, mode, dest, layout, sources, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>実行の排他を取った後の残り: 間引き → 保存先の到達と目印 → PC 名の登録 → 対象ごと → 整理。</summary>
+    async Task<RunReport> RunLockedAsync(BackupSettings settings, RunState state, RunOptions o, IProgress<string>? progress,
+                                         DateTimeOffset startedAt, DateOnly today, string mode, DestinationSettings dest,
+                                         DestinationLayout layout, IReadOnlyList<SourceSettings> sources, CancellationToken ct)
+    {
         if (!o.DryRun && Throttle.ShouldSkip(state, startedAt, settings.Schedule.MinHoursBetweenRuns, o.Force))
             return NotRun(NotRunReason.Throttled, "前回の成功から間もないため実行しません", startedAt, DestinationCheck.UnknownFreeBytes, o, ct);
 

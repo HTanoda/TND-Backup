@@ -84,7 +84,7 @@ public static class StateStore
         NotRunReason.MarkerMissing or NotRunReason.MarkerMismatch or NotRunReason.InsufficientSpace => true,
         NotRunReason.None or NotRunReason.DestinationUnreachable or NotRunReason.Throttled
             or NotRunReason.NoDestinationConfigured or NotRunReason.NoSourcesConfigured
-            or NotRunReason.InvalidSettings => false,
+            or NotRunReason.InvalidSettings or NotRunReason.AnotherRunInProgress => false,
     };
 
     private static List<SourceState> ApplySources(IReadOnlyList<SourceState> prev, RunReport r)
