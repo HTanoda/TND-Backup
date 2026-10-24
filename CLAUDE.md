@@ -72,4 +72,4 @@ docs/                              HANDOFF.md、superpowers/specs、superpowers/
 - 設計書: [docs/superpowers/specs/2026-10-22-tnd-backup-design.md](docs/superpowers/specs/2026-10-22-tnd-backup-design.md) (意図、安全性の規則 §7、機能 §6、配布 §8)
 - 計画 1 (Core と画面なし実行): [docs/superpowers/plans/2026-10-22-tnd-backup-core.md](docs/superpowers/plans/2026-10-22-tnd-backup-core.md) (冒頭の Global Constraints がパス・ログ書式・設定の既定・robocopy 引数・終了コードの正)
 - 引き継ぎ (最初に読む): [docs/HANDOFF.md](docs/HANDOFF.md)
-- 計画 2 (WinUI 3 の画面・予約登録・通知・インストーラー) の計画書は未作成。書くときは設計書 §6.5〜6.8、§8 を元にする。
+- 計画 2 (WinUI 3 の画面・予約登録・通知・復元・インストーラー): [docs/superpowers/plans/2026-10-24-tnd-backup-app.md](docs/superpowers/plans/2026-10-24-tnd-backup-app.md) (設計書 §12 の決定を前提にする。Core の変更は「Core への変更」節に限る)
