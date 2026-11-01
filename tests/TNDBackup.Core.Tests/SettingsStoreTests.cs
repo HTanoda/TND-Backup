@@ -122,6 +122,10 @@ public class SettingsStoreTests
             Notifications = new(true, 0) });
         Assert.Equal(1, c.LogRetentionDays);
         Assert.Equal(1, c.Notifications.OnDestinationMissingDays);
+
+        // 上限は画面と同じ 30 日。
+        var high = SettingsStore.Clamp(BackupSettings.Default with { Notifications = new(true, 31) });
+        Assert.Equal(30, high.Notifications.OnDestinationMissingDays);
     }
 
     [Fact]

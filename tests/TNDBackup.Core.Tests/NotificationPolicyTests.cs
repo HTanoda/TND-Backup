@@ -201,6 +201,23 @@ public class NotificationPolicyTests
     }
 
     [Fact]
+    public void Decide_SourceSkipped_ExcludesGuardBlocked_EvenAtThreshold()
+    {
+        // 歯止めで止めた対象は (3) で知らせ済み。連続回数が閾値以上でも飛ばしの積み重ね (6) には入れない (二重に知らせない)。
+        var guarded = Src("Pictures", SkipReason.GuardBlocked, exitCode: 0);
+        var skipped = Src("Music", SkipReason.SourceMissing, exitCode: 0);
+        var report = Report(RunOutcome.SuccessWithWarnings, guarded, skipped);
+        var state = State(null, Skips(guarded, 4), Skips(skipped, 3));
+
+        var alerts = NotificationPolicy.Decide(Settings(days: 3), report, state, Oct24);
+
+        Assert.Equal([AlertKind.GuardBlocked, AlertKind.SourcesSkipped], alerts.Select(a => a.Kind));
+        Assert.Equal(["Pictures"], alerts[0].DisplayNames);
+        Assert.Equal(["Music"], alerts[1].DisplayNames);
+        Assert.Equal(3, alerts[1].Days);                   // 歯止めの 4 回は最大の連続回数に入らない
+    }
+
+    [Fact]
     public void Decide_Order_IsFailedGuardSetupDestinationSources()
     {
         // 規則の順序そのものを固定する。実際の実行では同時に起きない組 (失敗と実行せず) も、判定関数としては
