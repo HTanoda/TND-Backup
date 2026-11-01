@@ -90,7 +90,32 @@ public sealed class MirrorCleanup(ILogger log)
         if (excludeDirNames.Count > 0)
             FindByName(mirror, new HashSet<string>(excludeDirNames, StringComparer.OrdinalIgnoreCase), found, ct);
 
-        return OutermostOnly(found);
+        // _deleted / .tndbackup を含むパスは Delete の検証が拒む (一覧全体が消せなくなる) ので、候補に出さずログに残す。
+        var result = new List<string>();
+        foreach (var path in OutermostOnly(found))
+        {
+            if (HasProtectedSegment(mirror, path))
+                log.Warn(Module, $"{DestinationLayout.DeletedDirName} か {DestinationMarker.DirName} を含むので、除外の残りとして扱いません: {path}");
+            else
+                result.Add(path);
+        }
+        return result;
+    }
+
+    /// <summary>mirror の名前と、mirror から path までの階層に _deleted / .tndbackup があるか (Delete の検証と同じ比べ方)。</summary>
+    static bool HasProtectedSegment(string mirror, string path)
+    {
+        var relative = path.Length > mirror.Length ? path[(mirror.Length + 1)..] : "";
+        var segments = relative.Split('\\', StringSplitOptions.RemoveEmptyEntries).Prepend(Path.GetFileName(mirror));
+        return segments.Any(IsProtectedName);
+    }
+
+    /// <summary>末尾のドット・空白を落とした名前で比べる (Win32 の正規化では _deleted. が _deleted を指す)。</summary>
+    static bool IsProtectedName(string segment)
+    {
+        var trimmed = segment.TrimEnd('.', ' ');
+        return string.Equals(trimmed, DestinationLayout.DeletedDirName, StringComparison.OrdinalIgnoreCase)
+               || string.Equals(trimmed, DestinationMarker.DirName, StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>
@@ -287,7 +312,8 @@ public sealed class MirrorCleanup(ILogger log)
             }
         }
 
-        log.Info(Module, $"対象から外れた複製の整理: {deleted} 件を削除、{failures.Count} 件を削除できませんでした");
+        // Failures には「削除を要求したが消えたことを確かめられない」ものも入る (消えていないとは言い切れない)。
+        log.Info(Module, $"対象から外れた複製の整理: {deleted} 件を削除、{failures.Count} 件は削除できなかったか、消えたことを確認できませんでした");
         return new CleanupResult(deleted, failures);
     }
 
@@ -347,12 +373,9 @@ public sealed class MirrorCleanup(ILogger log)
         var segments = relative.Split('\\');
         foreach (var segment in segments)
         {
-            // 末尾のドット・空白を落とした名前でも比べる (Win32 の正規化では _deleted. が _deleted を指す)
-            var trimmed = segment.TrimEnd('.', ' ');
-            if (trimmed.Length == 0 || segment.IndexOfAny(InvalidNameChars) >= 0)
+            if (segment.TrimEnd('.', ' ').Length == 0 || segment.IndexOfAny(InvalidNameChars) >= 0)
                 throw new ArgumentException($"パスに使えない階層が含まれています: {path}", DirectoriesParam);
-            if (string.Equals(trimmed, DestinationLayout.DeletedDirName, StringComparison.OrdinalIgnoreCase)
-                || string.Equals(trimmed, DestinationMarker.DirName, StringComparison.OrdinalIgnoreCase))
+            if (IsProtectedName(segment))
                 throw new ArgumentException($"{DestinationLayout.DeletedDirName} と {DestinationMarker.DirName} の中は削除できません: {path}", DirectoriesParam);
         }
         return (root + "\\" + string.Join('\\', segments), segments);

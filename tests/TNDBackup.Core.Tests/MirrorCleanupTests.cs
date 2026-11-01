@@ -109,6 +109,27 @@ public class MirrorCleanupTests
     }
 
     [Fact]
+    public void FindExcludedRemnants_DeletedAndMarkerNames_AreNotReturned_AndWarned()
+    {
+        // _deleted / .tndbackup を含むパスは Delete が検証で拒む (一覧全体が ArgumentException になる) ので、候補に出さない
+        var layout = NewLayout(out var baseDir);
+        var src = Path.Combine(baseDir, "src");
+        var mirror = layout.MirrorPath("Docs");
+        Directory.CreateDirectory(Path.Combine(mirror, "sub", ".TNDBACKUP"));    // 名前で一致
+        Directory.CreateDirectory(Path.Combine(mirror, "x", "_deleted", "y"));   // 除外パスの写し (途中に _deleted)
+        Directory.CreateDirectory(Path.Combine(mirror, "node_modules"));
+        var log = new RecordingLogger();
+
+        var found = new MirrorCleanup(log).FindExcludedRemnants(src, mirror, [".tndbackup", "node_modules"], [Path.Combine(src, "x", "_deleted", "y")]);
+
+        Assert.Equal(new[] { Path.Combine(mirror, "node_modules") }, found);
+        var warns = log.Entries.Where(e => e.Level == "WARN").Select(e => e.Message).ToList();
+        Assert.Equal(2, warns.Count);
+        Assert.Contains(warns, m => m.EndsWith(Path.Combine(mirror, "sub", ".TNDBACKUP")));
+        Assert.Contains(warns, m => m.EndsWith(Path.Combine(mirror, "x", "_deleted", "y")));
+    }
+
+    [Fact]
     public void FindExcludedRemnants_MissingMirror_ReturnsEmpty()
     {
         var layout = NewLayout(out var baseDir);
@@ -331,5 +352,8 @@ public class MirrorCleanupTests
         Assert.All(result.Failures, f => Assert.Equal("保存先の目印が一致しないため中止しました", f.Error));
         Assert.True(Directory.Exists(b));
         Assert.True(Directory.Exists(c));
+        // 最後のまとめは「消せなかった」と「消えたか確かめられなかった」を言い分ける
+        Assert.Contains(log.Entries, e => e.Level == "INFO"
+            && e.Message == "対象から外れた複製の整理: 1 件を削除、2 件は削除できなかったか、消えたことを確認できませんでした");
     }
 }
