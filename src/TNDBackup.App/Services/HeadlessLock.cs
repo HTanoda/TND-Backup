@@ -11,13 +11,8 @@ namespace TNDBackup.App.Services;
 /// </summary>
 internal static class HeadlessLock
 {
-    /// <summary>
-    /// <see cref="SingleInstance"/> と同じ仮の GUID。Task 15 で AppId に採用する
-    /// (インストーラーの <c>AppId</c> と一致させ、以後変えない)。
-    /// </summary>
-    private const string AppGuid = "2455A3C7-AF68-42B1-92B5-1786BEB6AD21";
-
-    internal const string MutexName = @"Local\TNDBackup.Headless." + AppGuid;
+    /// <summary>名前の GUID は <see cref="AppIdentity.Guid"/> (<see cref="SingleInstance"/> と同じ値)。</summary>
+    internal const string MutexName = @"Local\TNDBackup.Headless." + AppIdentity.Guid;
 
     /// <summary>
     /// 名前を開く。返したものを実行が終わるまで保持し、終わったら Dispose すること

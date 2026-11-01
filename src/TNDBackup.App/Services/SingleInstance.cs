@@ -23,15 +23,10 @@ namespace TNDBackup.App.Services;
 /// </summary>
 internal sealed class SingleInstance
 {
-    /// <summary>
-    /// 仮の GUID (<see cref="HeadlessLock"/> と同じ値)。Task 15 で AppId に採用する
-    /// (インストーラーの <c>AppId</c> と一致させ、以後変えない)。
-    /// </summary>
-    private const string AppGuid = "2455A3C7-AF68-42B1-92B5-1786BEB6AD21";
+    /// <summary>名前の GUID は <see cref="AppIdentity.Guid"/> (<see cref="HeadlessLock"/> と同じ値)。</summary>
+    internal const string MutexName = @"Local\TNDBackup.SingleInstance." + AppIdentity.Guid;
 
-    internal const string MutexName = @"Local\TNDBackup.SingleInstance." + AppGuid;
-
-    private const string ActivateEventName = @"Local\TNDBackup.Activate." + AppGuid;
+    private const string ActivateEventName = @"Local\TNDBackup.Activate." + AppIdentity.Guid;
 
     /// <summary>ASFW_ANY: 前面に出す権利を「どのプロセスにでも」渡す。</summary>
     private const int AllowAnyProcess = -1;
