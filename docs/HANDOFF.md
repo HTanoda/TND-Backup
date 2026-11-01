@@ -7,11 +7,11 @@
 - ブランチ `feature/app` (main 311240b から分岐)。計画 2 ([docs/superpowers/plans/2026-10-24-tnd-backup-app.md](superpowers/plans/2026-10-24-tnd-backup-app.md)) を superpowers:subagent-driven-development で実行中。
   - **Task 1〜14 完了** (Core の追加、Headless、通知、予約、保存先の判定、整理、既知フォルダー、入力検証、復元の一覧と実行、WinUI 3 の骨組み、トースト、設定画面、状態画面と初回の案内、復元画面)。各 Task は Claude のレビュー承認済み。
   - **Codex (GPT) のレビュー** を Task 1〜13 の差分に対して実施済み (Core/Headless と App の 2 本。結果は台帳フォルダーの `codex-*-report.md`)。採用した指摘は修正波 A (Core/Headless、完了・再レビュー済み) と修正波 B (App) に振り分けた。
-  - **修正波 B (App) が実行中**: 画面の配置修正 (12f215b) はコミット済み。残り (整理と実行の排他、終了時の保存待ち、StateWatcher の世代、高 DPI の窓サイズ、復元画面の細部、GUID の一本化 `AppIdentity`) を実装中。作業ツリーに未コミットの変更がある場合は、その実装の途中。台帳の `fixwave-B-brief.md` が要件、`fixwave-B-report.md` が報告 (無ければ未完)。
+  - **修正波 B (App) は実装完了、再レビュー未実施** (コミット 12f215b / a6bc76e / f5a00d4 / dd282d7 / 448d6c6 / c03e593、HEAD c03e593)。台帳の `fixwave-B-brief.md` が要件、`fixwave-B-report.md` が報告。実装者の懸念 (B1 は修正前でも DPI 対応の計測では再現せず利用者の目で要確認 / B4 は brief どおりだと書き戻しの無限ループになり c03e593 で修正、448d6c6 と組でレビュー / B3 に閉じる待ちの穴 / 実機未確認の項目) は台帳の `Fix wave B:` 行にある。
   - 残り: 修正波 B の再レビュー → Task 15 (Inno Setup、README、第三者ライセンス、版 1.0.0、手動テスト一覧) → Task 16 (受け入れ確認) → 最終の全体レビュー (Claude + Codex の両方) → main への仕上げ。
-- テスト: 739 件 (単体) + 29 件 (統合、実 `robocopy.exe`) 合格 (修正波 A 時点)。ビルドは `dotnet build TNDBackup.sln -c Debug -p:Platform=x64` と指定なしの両方で 0 警告。
+- テスト: 756 件 (単体、統合 29 件を含む) 合格 (修正波 B 時点)。ビルドは `dotnet build TNDBackup.sln -c Debug -p:Platform=x64` と指定なしの両方で 0 警告。
 - 台帳 (ledger): `.superpowers/sdd/2026-10-24-tnd-backup-app/progress.md` (作者のローカル、git 管理外)。`Task N: complete` の行があるタスクは再実行しない。**裁定 (`Ruling:`)、deferred minor、人の目で確かめる項目、受け入れ確認への申し送りはすべてここにある。** 再開時は最初に読む。
-- GitHub: 利用者が公開リポジトリ `https://github.com/HTanoda/TND-Buckup` を作成 (空)。`origin` を追加済み、**push は未実施** (利用者の明示の指示があるまで行わない)。名前の "Buckup" は綴りの誤りの可能性があり、利用者に確認中。README / リリース ノートの URL は実名に合わせる。
+- GitHub: 公開リポジトリ `https://github.com/HTanoda/TND-Backup` (空。利用者が作成し、綴りの誤りを 2026-11-01 に改名して修正)。`origin` を追加済み、**push は未実施** (利用者の明示の指示があるまで行わない)。README / リリース ノートの URL はこの名前に合わせる。
 - 旧スクリプトの予約「TND Profile Backup」(`D:\Backup\scripts\backup-profile.ps1`、毎日 12:00) は 2026-11-01 に利用者の指示で**無効化**した (削除はしていない。アプリの予約が安定したら削除を検討)。
 - アプリ アイコンは利用者作成の絵 (`assets/icon-source.png`) から生成した `src/TNDBackup.App/Assets/app.ico` (多サイズ) に差し替え済み。
 
@@ -27,7 +27,7 @@
 
 ## 次にやること (この順)
 
-1. 修正波 B の完了を確認 (`fixwave-B-report.md`、作業ツリーが空、ビルド 0 警告、テスト全件合格) → 範囲限定の再レビュー。
+1. 修正波 B の範囲限定の再レビュー (base ada7965 → head c03e593、App 側の 6 コミット。`fixwave-B-brief.md` の B1〜B11 を項目ごとに ADDRESSED / NOT ADDRESSED で判定、新たな破損の確認。利用者の画面で B1 の症状が消えたかを目で確かめる)。
 2. Task 15 (計画書の Task 15 + 台帳の申し送り: `TNDBackup.pri` の同梱、`PublishTrimmed` を使わない、GUID = AppId、`AppMutex` に SingleInstance と Headless の両方、空白を含むインストール先での予約の起動確認)。`inno-setup-packaging` スキルを読む。
 3. Task 16 (受け入れ確認。台帳の「受け入れ確認」と「人の目で確かめる項目」を `docs/manual-test-checklist.md` にまとめて実施)。
 4. 最終の全体レビュー (Claude の最上位モデル + Codex の 2 本。Codex は領域別に分ける)。修正は 1 回の修正波にまとめる。
