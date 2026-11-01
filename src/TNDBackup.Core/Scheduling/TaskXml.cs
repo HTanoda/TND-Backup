@@ -1,0 +1,112 @@
+using System.Globalization;
+using System.Xml;
+using System.Xml.Linq;
+
+namespace TNDBackup.Core.Scheduling;
+
+/// <summary>
+/// 予約 (タスク スケジューラ) の定義 XML (タスク スキーマ 1.2) の組み立てと読み戻し。I/O はしない。
+/// </summary>
+public static class TaskXml
+{
+    /// <summary>タスク スケジューラに登録するタスク名 (ルート フォルダー直下)。</summary>
+    public const string TaskName = "TND Backup";
+
+    static readonly XNamespace Ns = "http://schemas.microsoft.com/windows/2004/02/mit/task";
+
+    /// <summary>
+    /// 定義 XML を組み立てる。毎日の開始は固定日付 2026-01-01 に時刻を付けたもの
+    /// (過去の開始でも毎日の予定は次回から効く)。時刻は InvariantCulture で整形する (和暦の PC 対策)。
+    /// </summary>
+    /// <param name="userId">実行するユーザー (SID)。</param>
+    public static string Build(TaskDefinition d, string userId)
+    {
+        var startBoundary = "2026-01-01T" + d.DailyAt.ToString("HH:mm", CultureInfo.InvariantCulture) + ":00";
+
+        var triggers = new XElement(Ns + "Triggers",
+            new XElement(Ns + "CalendarTrigger",
+                new XElement(Ns + "StartBoundary", startBoundary),
+                new XElement(Ns + "ScheduleByDay",
+                    new XElement(Ns + "DaysInterval", 1))));
+        if (d.RunAtLogon)
+            triggers.Add(new XElement(Ns + "LogonTrigger",
+                new XElement(Ns + "UserId", userId)));
+
+        var exec = new XElement(Ns + "Exec", new XElement(Ns + "Command", d.ExePath));
+        // 空の引数は要素ごと省く (読み戻しでは「無い」を空文字として読むので同じ定義になる)。
+        if (d.Arguments.Length > 0)
+            exec.Add(new XElement(Ns + "Arguments", d.Arguments));
+
+        var doc = new XDocument(
+            new XElement(Ns + "Task",
+                new XAttribute("version", "1.2"),
+                new XElement(Ns + "RegistrationInfo",
+                    new XElement(Ns + "Description", "TND Backup の毎日のバックアップ")),
+                triggers,
+                new XElement(Ns + "Principals",
+                    new XElement(Ns + "Principal",
+                        new XAttribute("id", "Author"),
+                        new XElement(Ns + "UserId", userId),
+                        new XElement(Ns + "LogonType", "InteractiveToken"),
+                        new XElement(Ns + "RunLevel", "LeastPrivilege"))),
+                new XElement(Ns + "Settings",
+                    new XElement(Ns + "MultipleInstancesPolicy", "IgnoreNew"),
+                    new XElement(Ns + "DisallowStartIfOnBatteries", false),
+                    new XElement(Ns + "StopIfGoingOnBatteries", false),
+                    new XElement(Ns + "StartWhenAvailable", true),
+                    new XElement(Ns + "RunOnlyIfNetworkAvailable", false),
+                    new XElement(Ns + "WakeToRun", false),
+                    new XElement(Ns + "Enabled", true),
+                    new XElement(Ns + "Hidden", false),
+                    new XElement(Ns + "ExecutionTimeLimit", "PT6H")),
+                new XElement(Ns + "Actions",
+                    new XAttribute("Context", "Author"),
+                    exec)));
+
+        return doc.ToString();
+    }
+
+    /// <summary>
+    /// 定義 XML を読み戻す。XML として読めない、CalendarTrigger が無い、その開始時刻が読めない、
+    /// Exec/Command が無いときは null。LogonTrigger の有無で RunAtLogon を決める。
+    /// </summary>
+    public static TaskDefinition? TryParse(string xml)
+    {
+        XDocument doc;
+        try { doc = XDocument.Parse(xml); }
+        catch (XmlException) { return null; }
+
+        var calendar = doc.Descendants(Ns + "CalendarTrigger").FirstOrDefault();
+        if (calendar is null)
+            return null;
+        if (!TryParseTimeOfDay(calendar.Element(Ns + "StartBoundary")?.Value, out var dailyAt))
+            return null;
+
+        var exec = doc.Descendants(Ns + "Exec").FirstOrDefault();
+        var command = exec?.Element(Ns + "Command")?.Value;
+        if (string.IsNullOrWhiteSpace(command))
+            return null;
+        var arguments = exec!.Element(Ns + "Arguments")?.Value ?? "";
+
+        var runAtLogon = doc.Descendants(Ns + "LogonTrigger").Any();
+        return new TaskDefinition(command, arguments, dailyAt, runAtLogon);
+    }
+
+    /// <summary>
+    /// StartBoundary (例: 2026-01-01T12:00:00) の時刻の部分だけを読む。日付・時差の表記は見ない
+    /// (毎日の予定にとって意味があるのは時刻だけで、時差付きの表記を現地時刻へ換算させないため)。
+    /// </summary>
+    static bool TryParseTimeOfDay(string? startBoundary, out TimeOnly time)
+    {
+        time = default;
+        if (startBoundary is null)
+            return false;
+        var t = startBoundary.IndexOf('T');
+        if (t < 0)
+            return false;
+        var rest = startBoundary[(t + 1)..];
+        if (rest.Length >= 8 && TimeOnly.TryParseExact(rest[..8], "HH:mm:ss", CultureInfo.InvariantCulture, DateTimeStyles.None, out time))
+            return true;
+        return rest.Length >= 5 && TimeOnly.TryParseExact(rest[..5], "HH:mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out time);
+    }
+}
