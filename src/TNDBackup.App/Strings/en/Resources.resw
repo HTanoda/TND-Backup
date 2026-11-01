@@ -85,16 +85,16 @@
     <value>毎日の予約</value>
   </data>
   <data name="Settings_KeepHeading.Text" xml:space="preserve">
-    <value>古い版と通知</value>
+    <value>退避と通知</value>
   </data>
   <data name="Settings_AppearanceHeading.Text" xml:space="preserve">
     <value>表示</value>
   </data>
   <data name="Settings_RetentionDays.Header" xml:space="preserve">
-    <value>上書き・削除される前の版を残す日数</value>
+    <value>退避した版を残す日数</value>
   </data>
   <data name="Settings_RetentionDays.Description" xml:space="preserve">
-    <value>1〜365 日。過ぎたものから整理します。</value>
+    <value>上書き・削除される前に退避した版を 1〜365 日残します。過ぎたものから整理します。</value>
   </data>
   <data name="Settings_NotifyOnFailure.Header" xml:space="preserve">
     <value>バックアップに失敗したら通知する</value>
@@ -125,6 +125,9 @@
   </data>
   <data name="Settings_BrokenPreserved" xml:space="preserve">
     <value>読み込めなかった設定ファイルを残しました: {0}</value>
+  </data>
+  <data name="Settings_CloseSaveFailed" xml:space="preserve">
+    <value>設定を保存できなかったため、ウインドウを閉じませんでした。各欄の案内を確かめてから、もう一度閉じてください。</value>
   </data>
   <data name="Dialog_Ok" xml:space="preserve">
     <value>OK</value>
@@ -371,6 +374,9 @@
   <data name="Schedule_Status_Differs" xml:space="preserve">
     <value>登録されていますが、内容が今の設定と違います。「毎日の予約を登録する」で登録し直してください。</value>
   </data>
+  <data name="Schedule_Status_DiffersBlocked" xml:space="preserve">
+    <value>登録されていますが、内容が今の設定と違います。</value>
+  </data>
   <data name="Schedule_Status_NotRegistered" xml:space="preserve">
     <value>予約は登録されていません</value>
   </data>
@@ -544,7 +550,7 @@
     <value>「このまま実行」を押してください</value>
   </data>
   <data name="Status_GuardHint_DryRun" xml:space="preserve">
-    <value>元フォルダーを確かめてから「今すぐバックアップ」を実行してください (お試し実行の結果です。本番でも変更が大きすぎるため止まります)</value>
+    <value>「今すぐバックアップ」を押してください (お試し実行の結果です。本番でも変更が大きすぎるため止まります)</value>
   </data>
   <data name="Status_SeeLog" xml:space="preserve">
     <value>詳細はログ ({0}) を確認してください。</value>
@@ -557,6 +563,9 @@
   </data>
   <data name="Status_Run_StopFailed" xml:space="preserve">
     <value>robocopy を停止できませんでした。タスク マネージャーで robocopy.exe を確認してください。{0}</value>
+  </data>
+  <data name="Status_Run_StopFailedKeptOpen" xml:space="preserve">
+    <value>ウインドウは閉じずに残しました。確かめてから、もう一度閉じてください。</value>
   </data>
   <data name="Status_Run_SettingsUnreadable" xml:space="preserve">
     <value>設定ファイルを読めませんでした。{0}</value>
@@ -589,7 +598,16 @@
     <value>除外の残り: {0} 個</value>
   </data>
   <data name="Status_Remnants_ScanFailed" xml:space="preserve">
-    <value>除外の残りを調べられませんでした。詳細はログ ({0}) を確認してください。</value>
+    <value>除外の残りを確かめられませんでした。詳細はログ ({0}) を確認してください。</value>
+  </data>
+  <data name="Status_Remnants_Stale" xml:space="preserve">
+    <value>設定が変わったため、前に調べた結果を消しました。もう一度調べてください。</value>
+  </data>
+  <data name="Status_Remnants_PartialNone" xml:space="preserve">
+    <value>確かめられた対象には除外の残りはありませんでした。{0} 件の対象は確かめられませんでした。詳細はログ ({1}) を確認してください。</value>
+  </data>
+  <data name="Status_Remnants_PartialCount" xml:space="preserve">
+    <value>除外の残り: {0} 個 (ほかに {1} 件の対象は確かめられませんでした。詳細はログ ({2}) を確認してください)</value>
   </data>
   <data name="Status_DeleteOrphans_Title" xml:space="preserve">
     <value>対象から外れた複製を削除しますか?</value>
@@ -617,7 +635,10 @@
     <value>{0} 個は削除できなかったか、消えたことを確認できませんでした。詳細はログ ({1}) を確認してください。</value>
   </data>
   <data name="Status_Cleanup_Skipped" xml:space="preserve">
-    <value>{0} 個は保存先の管理用のフォルダー (_deleted または .tndbackup) を含むため、削除しません。</value>
+    <value>{0} 個は削除できない場所 (保存先の管理用のフォルダー _deleted / .tndbackup の中など) にあるため、削除しません。</value>
+  </data>
+  <data name="Status_Cleanup_SettingsChanged" xml:space="preserve">
+    <value>調べたあとで設定が変わったため、何も削除しませんでした。もう一度調べてから削除してください。</value>
   </data>
   <data name="Status_Cleanup_MarkerMismatch" xml:space="preserve">
     <value>保存先の目印が一致しないため、何も削除しませんでした。保存先を確かめてください。</value>
@@ -809,7 +830,7 @@
     <value>すべての対象</value>
   </data>
   <data name="Restore_Duplicates" xml:space="preserve">
-    <value>同じファイルは 1 つの版だけ選んでください (複数の版を選んでいるファイル: {0} 件。例: {1})。</value>
+    <value>同じファイルを指す項目は 1 つだけ選んでください (複数の版や、入れ子の対象で重なっているファイル: {0} 件。例: {1})。</value>
   </data>
   <data name="Restore_Conflict_Title" xml:space="preserve">
     <value>同名のファイルが {0} 件あります</value>
@@ -852,5 +873,8 @@
   </data>
   <data name="Restore_Failed" xml:space="preserve">
     <value>復元できませんでした。{0}</value>
+  </data>
+  <data name="Restore_DialogFailed" xml:space="preserve">
+    <value>確認のダイアログを出せなかったため、元の場所に戻していません。もう一度お試しください。詳細はログ ({0}) を確認してください。</value>
   </data>
 </root>

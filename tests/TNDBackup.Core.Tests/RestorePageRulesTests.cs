@@ -1,7 +1,9 @@
 using System.Globalization;
 using TNDBackup.Core.Destination;
+using TNDBackup.Core.Logging;
 using TNDBackup.Core.Restore;
 using TNDBackup.Core.Settings;
+using TNDBackup.Core.Tests.Fakes;
 using TNDBackup.Headless;
 
 namespace TNDBackup.Core.Tests;
@@ -90,6 +92,49 @@ public class RestorePageRulesTests
         Assert.Equal(ConflictPolicy.SkipExisting, none.Policy);
     }
 
+    // ---- 元の場所の重なり (入れ子の対象) ----
+
+    [Fact]
+    public async Task DuplicateOriginalTargets_finds_nested_sources_pointing_at_the_same_file_like_the_runner()
+    {
+        // Docs = <src>、Sub = <src>\Sub。Docs\Sub\x.txt と Sub\x.txt は表示名が違うが同じファイルを指す。
+        var root = TestDir.New();
+        var docs = Path.Combine(root, "src");
+        var sub = Path.Combine(docs, "Sub");
+        Directory.CreateDirectory(sub);
+        var sources = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { ["Docs"] = docs, ["Sub"] = sub };
+        var selection = new[] { E(null, "Docs", @"Sub\x.txt"), E(Day1, "Sub", "x.txt"), E(null, "Docs", "y.txt") };
+
+        Assert.Empty(RestorePageRules.DuplicateTargets(selection)); // 表示名\相対パスでは見逃す
+        Assert.Equal([Path.Combine(sub, "x.txt")], RestorePageRules.DuplicateOriginalTargets(selection, sources));
+
+        // Runner も同じ 2 件を「同じ復元先」で失敗にする (画面の事前チェックと Runner の判定が一致する)。
+        var r = await new RestoreRunner(new NullLogger()).RestoreAsync(selection, RestoreMode.ToOriginal, null, sources,
+            ConflictPolicy.SkipExisting, null, CancellationToken.None);
+        Assert.Equal(2, r.Failures.Count(f => f.Error == RestoreRunner.DuplicateTarget));
+    }
+
+    [Fact]
+    public void DuplicateOriginalTargets_falls_back_to_display_name_when_the_target_is_unknown()
+    {
+        var selection = new[] { E(null, "Gone", "a.txt"), E(Day1, "gone", "A.TXT") };
+        Assert.Equal([@"Gone\a.txt"], RestorePageRules.DuplicateOriginalTargets(selection, new Dictionary<string, string>()));
+    }
+
+    // ---- 取り出し先 ----
+
+    [Fact]
+    public void UniqueExtractRoot_adds_a_number_when_the_folder_already_exists()
+    {
+        const string Base = @"C:\Users\u\Desktop\復元\20261101-120000";
+        Assert.Equal(Base, RestorePageRules.UniqueExtractRoot(Base, _ => false));
+
+        var existing = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { Base, Base + "-2" };
+        Assert.Equal(Base + "-3", RestorePageRules.UniqueExtractRoot(Base, existing.Contains));
+
+        Assert.Null(RestorePageRules.UniqueExtractRoot(Base, _ => true, maxAttempts: 5));
+    }
+
     // ---- PC 名 ----
 
     [Fact]
@@ -100,6 +145,24 @@ public class RestorePageRulesTests
             ["PC-A", "_deleted", "_DELETED", ".tndbackup", "PC-C", "trailing.", "PC-B"]);
 
         Assert.Equal(["pc-a", "PC-B", "PC-C"], names);
+    }
+
+    [Fact]
+    public void MachineNamesFromFolders_leaves_out_hidden_and_system_folders_but_keeps_marker_names()
+    {
+        // 保存先がドライブ直下: 名前順で先頭に来る $RECYCLE.BIN が既定で選ばれないこと。目印にある名前は属性によらず残す。
+        var names = RestorePageRules.MachineNamesFromFolders(
+            ["PC-B"],
+            [
+                ("$RECYCLE.BIN", FileAttributes.Directory | FileAttributes.Hidden | FileAttributes.System),
+                ("System Volume Information", FileAttributes.Directory | FileAttributes.Hidden | FileAttributes.System),
+                ("HiddenOnly", FileAttributes.Directory | FileAttributes.Hidden),
+                ("PC-B", FileAttributes.Directory | FileAttributes.Hidden),
+                ("PC-A", FileAttributes.Directory),
+            ]);
+
+        Assert.Equal(["PC-A", "PC-B"], names);
+        Assert.Equal(0, RestorePageRules.DefaultMachineIndex(names, "OTHER"));
     }
 
     [Fact]

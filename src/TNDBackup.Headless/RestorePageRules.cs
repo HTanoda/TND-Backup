@@ -60,6 +60,76 @@ public static class RestorePageRules
     static string TargetKey(RestoreEntry e) => e.DisplayName + "\\" + e.RelativePath;
 
     /// <summary>
+    /// 「元の場所に戻す」の重なり: 選んだ項目の実際の先のパス (表示名から引いた元フォルダー + 相対パス。RestoreRunner と同じく
+    /// 元フォルダーを GetFullPath で正規化する) が同じになるもの。入れ子の対象 (C:\Docs と C:\Docs\Sub) では、表示名が違っても
+    /// 同じファイルを指すことがあり、RestoreRunner はそれらを全部失敗にする。先のパスを決められない項目 (表示名が設定に無いなど) は
+    /// 「表示名\相対パス」で比べる (Runner は失敗にするが、重なりとしては数えない側の規則は DuplicateTargets と同じ)。
+    /// 戻り値は 1 ファイルにつき 1 つ (先のパス、決められなければ「表示名\相対パス」)、選んだ順。
+    /// </summary>
+    public static IReadOnlyList<string> DuplicateOriginalTargets(IReadOnlyList<RestoreEntry> selection, IReadOnlyDictionary<string, string> sourcePaths)
+    {
+        ArgumentNullException.ThrowIfNull(selection);
+        ArgumentNullException.ThrowIfNull(sourcePaths);
+        var counts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        var order = new List<string>();
+        foreach (var entry in selection)
+        {
+            var key = OriginalTarget(entry, sourcePaths) ?? TargetKey(entry);
+            if (counts.TryGetValue(key, out var n))
+            {
+                counts[key] = n + 1;
+            }
+            else
+            {
+                counts[key] = 1;
+                order.Add(key);
+            }
+        }
+        return order.Where(k => counts[k] > 1).ToList();
+    }
+
+    /// <summary>元の場所の先のパス (RestoreRunner.ResolveOriginal と同じ組み立て)。決められなければ null。</summary>
+    static string? OriginalTarget(RestoreEntry entry, IReadOnlyDictionary<string, string> sourcePaths)
+    {
+        if (!sourcePaths.TryGetValue(entry.DisplayName, out var configured)
+            || string.IsNullOrEmpty(configured) || !Path.IsPathFullyQualified(configured)
+            || string.IsNullOrEmpty(entry.RelativePath))
+            return null;
+        string full;
+        try
+        {
+            full = Path.GetFullPath(configured);
+        }
+        catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return null;
+        }
+        var trimmed = full.TrimEnd('\\');
+        var root = trimmed.Length < (Path.GetPathRoot(full)?.Length ?? 0) ? full : trimmed;
+        return (root.EndsWith('\\') ? root : root + "\\") + entry.RelativePath;
+    }
+
+    /// <summary>
+    /// 取り出し先のフォルダー: baseRoot (RestoreRunner.ExtractRoot) がまだ無ければそれ、在れば baseRoot-2、-3 … のうち最初の無いもの
+    /// (同じ秒に 2 回取り出すと、前の取り出しの中へ上書きで重なるため)。exists は「在る」と言われたときだけ true を返すこと
+    /// (見に行けないものは在る側に倒す。重ねて書かない)。maxAttempts まで在れば null。
+    /// </summary>
+    public static string? UniqueExtractRoot(string baseRoot, Func<string, bool> exists, int maxAttempts = 100)
+    {
+        ArgumentNullException.ThrowIfNull(baseRoot);
+        ArgumentNullException.ThrowIfNull(exists);
+        if (!exists(baseRoot))
+            return baseRoot;
+        for (var i = 2; i <= maxAttempts; i++)
+        {
+            var candidate = baseRoot + "-" + i.ToString(CultureInfo.InvariantCulture);
+            if (!exists(candidate))
+                return candidate;
+        }
+        return null;
+    }
+
+    /// <summary>
     /// 「元の場所に戻す」の表示名 → 元フォルダー。設定の有効・無効を問わずすべての対象 (無効にした対象の複製も戻せるように)。
     /// 表示名は大文字小文字を区別しない (保存先のフォルダー名と同じ)。同じ表示名が重なったら先の 1 つ。
     /// </summary>
@@ -100,6 +170,15 @@ public static class RestorePageRules
         names.Sort(StringComparer.OrdinalIgnoreCase);
         return names;
     }
+
+    /// <summary>
+    /// <see cref="MachineNames(IEnumerable{string?}?, IEnumerable{string?}?)"/> の、フォルダーの属性を受け取る形。
+    /// 隠し・システム属性のフォルダー (保存先がドライブ直下のときの $RECYCLE.BIN や System Volume Information) は PC 名の候補にしない
+    /// (名前順の先頭に来て既定で選ばれてしまうため)。目印の Machines は属性に関係なく残す (和集合の規則は変えない)。
+    /// </summary>
+    public static IReadOnlyList<string> MachineNamesFromFolders(IEnumerable<string?>? markerMachines, IEnumerable<(string Name, FileAttributes Attributes)>? folders)
+        => MachineNames(markerMachines,
+            (folders ?? []).Where(f => (f.Attributes & (FileAttributes.Hidden | FileAttributes.System)) == 0).Select(f => (string?)f.Name));
 
     static bool IsMachineFolderCandidate(string? name)
         => name is not null

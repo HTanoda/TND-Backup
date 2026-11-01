@@ -200,6 +200,13 @@ public static class SettingsPageRules
     };
 
     /// <summary>
+    /// 「登録されているが内容が違う」の文のキー。登録できる (実行を止める問題が無い) ときは「毎日の予約を登録する」で登録し直すよう
+    /// 案内し、登録できないとき (ボタンが無効) は違うことだけを言う (押せないボタンを指さない。押せない理由はボタンの横に出る)。
+    /// </summary>
+    public static string ScheduleDiffersKey(bool canRegister)
+        => canRegister ? "Schedule_Status_Differs" : "Schedule_Status_DiffersBlocked";
+
+    /// <summary>
     /// 壊れていた設定ファイルを、画面からの最初の保存の前に残しておく先 (settings.json と同じフォルダー)。
     /// 日時は InvariantCulture で整形する (和暦の PC 対策)。
     /// </summary>

@@ -245,6 +245,147 @@ public class StatusPageRulesTests
         Assert.Equal(deletable ? Array.Empty<string>() : [path], refused);
     }
 
+    [Theory]
+    [InlineData(@"C:\Dest\x\..\PC-A\Old", true)]   // そのままの綴りの配下
+    [InlineData(@"C:\Dest\PC-A\Old", true)]        // 正規化した綴りの配下 (Delete も受け付ける)
+    [InlineData(@"C:\Dest\PC-A\a|b", false)]       // 名前に使えない文字
+    [InlineData(@"\\?\C:\Dest\PC-A\Old", false)]  // \\?\ 表記
+    public void PartitionForDelete_also_accepts_the_normalized_machine_root_like_Delete(string path, bool deletable)
+    {
+        var (ok, refused) = StatusPageRules.PartitionForDelete(@"C:\Dest\x\..\PC-A", [path]);
+        Assert.Equal(deletable ? [path] : Array.Empty<string>(), ok);
+        Assert.Equal(deletable ? Array.Empty<string>() : [path], refused);
+    }
+
+    [Fact]
+    public void PartitionForDelete_agrees_with_Delete_when_the_destination_path_is_not_normalized()
+    {
+        var parent = TestDir.New();
+        var dest = Path.Combine(parent, "x", "..", "dest");
+        var layout = new DestinationLayout(dest, Machine);
+        var normalizedRoot = Path.Combine(parent, "dest", Machine);
+        var candidates = new[]
+        {
+            Path.Combine(layout.MachineRoot, "Old"),
+            Path.Combine(normalizedRoot, "Old2"),
+            Path.Combine(normalizedRoot, "_deleted", "20261101"),
+        };
+
+        var (ok, refused) = StatusPageRules.PartitionForDelete(layout.MachineRoot, candidates);
+        Assert.Equal(2, ok.Count);
+        var cleanup = new MirrorCleanup(new NullLogger());
+        var settings = new DestinationSettings(dest, Guid.NewGuid());
+        foreach (var path in ok)
+            Assert.Throws<MarkerVerificationException>(() => cleanup.Delete(settings, Machine, [path]));
+        foreach (var path in refused)
+            Assert.Throws<ArgumentException>(() => cleanup.Delete(settings, Machine, [path]));
+    }
+
+    [Fact]
+    public void Cleanup_skipped_text_speaks_of_places_that_cannot_be_deleted()
+    {
+        Assert.Contains("削除できない場所", JaValue("Status_Cleanup_Skipped"));
+    }
+
+    static string JaValue(string key)
+        => System.Xml.Linq.XDocument.Load(StringsReswParityTests.ReswPath("ja")).Root!.Elements("data")
+            .Single(e => e.Attribute("name")!.Value == key).Element("value")!.Value;
+
+    // ---- 整理の候補の世代 ----
+
+    static BackupSettings CleanupSettings() => BackupSettings.Default with
+    {
+        Destination = new DestinationSettings(@"E:\Backup", Guid.NewGuid()),
+        Sources =
+        [
+            new SourceSettings(Guid.NewGuid(), @"C:\Docs", "Docs", true, ["node_modules"], [@"C:\Docs\tmp"]),
+            new SourceSettings(Guid.NewGuid(), @"C:\Pics", "Pics", true, [], []),
+        ],
+    };
+
+    [Fact]
+    public void CleanupGeneration_is_stable_for_the_same_settings_and_ignores_source_order_and_unrelated_items()
+    {
+        var s = CleanupSettings();
+        var t = new DateTime(2026, 11, 1, 3, 0, 0, DateTimeKind.Utc);
+        var g = StatusPageRules.CleanupGeneration(s, t);
+
+        Assert.Equal(g, StatusPageRules.CleanupGeneration(s with { Sources = s.Sources.Reverse().ToList() }, t));
+        Assert.Equal(g, StatusPageRules.CleanupGeneration(s with { Theme = "dark", RetentionDays = 7 }, t));
+    }
+
+    [Fact]
+    public void CleanupGeneration_changes_with_destination_sources_exclusions_and_file_time()
+    {
+        var s = CleanupSettings();
+        var t = new DateTime(2026, 11, 1, 3, 0, 0, DateTimeKind.Utc);
+        var g = StatusPageRules.CleanupGeneration(s, t);
+        var docs = s.Sources[0];
+
+        string[] changed =
+        [
+            StatusPageRules.CleanupGeneration(s with { Destination = new DestinationSettings(@"F:\Backup", Guid.NewGuid()) }, t),
+            StatusPageRules.CleanupGeneration(s with { Sources = [s.Sources[0]] }, t),
+            StatusPageRules.CleanupGeneration(s with { Sources = [docs with { DisplayName = "Docs2" }, s.Sources[1]] }, t),
+            StatusPageRules.CleanupGeneration(s with { Sources = [docs with { Path = @"C:\Docs2" }, s.Sources[1]] }, t),
+            StatusPageRules.CleanupGeneration(s with { Sources = [docs with { ExcludeDirNames = [] }, s.Sources[1]] }, t),
+            StatusPageRules.CleanupGeneration(s with { Sources = [docs with { ExcludePaths = [] }, s.Sources[1]] }, t),
+            StatusPageRules.CleanupGeneration(s, t.AddSeconds(1)),
+            StatusPageRules.CleanupGeneration(s, null),
+        ];
+
+        Assert.All(changed, c => Assert.NotEqual(g, c));
+        Assert.Equal(changed.Length, changed.Distinct().Count());
+    }
+
+    // ---- 除外の残りの欄 ----
+
+    [Fact]
+    public void DescribeRemnants_says_none_only_when_every_source_was_checked()
+    {
+        Assert.Equal(new StatusPageRules.RemnantSummary(null, 0, 0), StatusPageRules.DescribeRemnants(RemnantScanState.NotScanned, 0, 0));
+        Assert.Equal("Status_Remnants_ScanFailed", StatusPageRules.DescribeRemnants(RemnantScanState.Failed, 0, 0).Key);
+        Assert.Equal("Status_Remnants_Stale", StatusPageRules.DescribeRemnants(RemnantScanState.Stale, 3, 0).Key);
+        Assert.Equal(new StatusPageRules.RemnantSummary("Status_Remnants_None", 0, 0), StatusPageRules.DescribeRemnants(RemnantScanState.Done, 0, 0));
+        Assert.Equal(new StatusPageRules.RemnantSummary("Status_Remnants_Count", 2, 0), StatusPageRules.DescribeRemnants(RemnantScanState.Done, 2, 0));
+        Assert.Equal(new StatusPageRules.RemnantSummary("Status_Remnants_PartialNone", 0, 1), StatusPageRules.DescribeRemnants(RemnantScanState.Done, 0, 1));
+        Assert.Equal(new StatusPageRules.RemnantSummary("Status_Remnants_PartialCount", 2, 1), StatusPageRules.DescribeRemnants(RemnantScanState.Done, 2, 1));
+    }
+
+    [Fact]
+    public void Remnant_texts_exist_and_the_failed_and_partial_ones_do_not_say_none_were_found()
+    {
+        var ja = StringsReswParityTests.JaKeys();
+        foreach (var key in new[] { "Status_Remnants_ScanFailed", "Status_Remnants_Stale", "Status_Remnants_None", "Status_Remnants_Count",
+                     "Status_Remnants_PartialNone", "Status_Remnants_PartialCount" })
+            Assert.Contains(key, ja);
+
+        Assert.DoesNotContain("見つかりませんでした", JaValue("Status_Remnants_ScanFailed"));
+        Assert.Contains("確かめられませんでした", JaValue("Status_Remnants_PartialNone"));
+        Assert.Contains("確かめられませんでした", JaValue("Status_Remnants_PartialCount"));
+    }
+
+    // ---- ウインドウの大きさ ----
+
+    [Fact]
+    public void FitWindowSize_caps_the_scaled_size_at_the_work_area()
+    {
+        // 1366x768 の 150%: 作業領域 1366x728。既定 1040x720 → 1560x1080 は収まらない。
+        Assert.Equal((1366, 728), StatusPageRules.FitWindowSize(1040, 720, 1.5, 1366, 728));
+        Assert.Equal((1350, 728), StatusPageRules.FitWindowSize(900, 600, 1.5, 1366, 728));
+        // 収まるときはそのまま。作業領域が分からないときも。
+        Assert.Equal((1300, 900), StatusPageRules.FitWindowSize(1040, 720, 1.25, 2560, 1400));
+        Assert.Equal((1300, 900), StatusPageRules.FitWindowSize(1040, 720, 1.25, 0, 0));
+    }
+
+    [Fact]
+    public void CenterInWorkArea_never_goes_above_or_left_of_the_work_area()
+    {
+        Assert.Equal((130, 40), StatusPageRules.CenterInWorkArea(0, 0, 1300, 900, 1040, 820));
+        Assert.Equal((1920, 0), StatusPageRules.CenterInWorkArea(1920, 0, 1366, 728, 1560, 1080));
+        Assert.Equal((-1366, 20), StatusPageRules.CenterInWorkArea(-1366, 20, 1366, 728, 1366, 728));
+    }
+
     [Fact]
     public void PartitionForDelete_agrees_with_MirrorCleanup_Delete_validation()
     {

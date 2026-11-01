@@ -27,6 +27,22 @@ public enum StatusLevel
     Error,
 }
 
+/// <summary>除外の残りの走査の状態 (状態画面の整理の欄)。</summary>
+public enum RemnantScanState
+{
+    /// <summary>まだ調べていない (保存先が変わった・画面に入り直したなど)。</summary>
+    NotScanned,
+
+    /// <summary>調べたあとで設定が変わり、候補を捨てた (もう一度調べてもらう)。</summary>
+    Stale,
+
+    /// <summary>走査が例外で終わった (何個あるかは分からない)。</summary>
+    Failed,
+
+    /// <summary>走査が終わった (一部の対象を確かめられなかったことはある)。</summary>
+    Done,
+}
+
 /// <summary>「N 分前」などの相対時刻。Key は resw のキー ({0} に Value)。IsStale は 48 時間を超えた (赤で出す)。</summary>
 public sealed record RelativeTime(string Key, long Value, bool IsStale);
 
@@ -164,8 +180,9 @@ public static class StatusPageRules
     }
 
     /// <summary>
-    /// 削除の前に外すもの (MirrorCleanup.Delete が断るパス) を分ける。MachineRoot の外、MachineRoot そのもの、
-    /// 途中に _deleted / .tndbackup (末尾のドット・空白を落として、大文字小文字を区別せず) か空の階層を含むものは Protected。
+    /// 削除の前に外すもの (MirrorCleanup.Delete が断るパス) を分ける。MachineRoot (そのままの綴りか正規化した綴り) の外、
+    /// MachineRoot そのもの、\\?\ 表記、途中に _deleted / .tndbackup (末尾のドット・空白を落として、大文字小文字を区別せず) か
+    /// 空の階層・名前に使えない文字を含むものは Protected (画面では「削除できない場所」と言う)。
     /// 除外の名前に「_deleted」を書くと、FindExcludedRemnants は複製の中のそのフォルダーを返すことがある。
     /// Delete も同じ規則で断る (こちらは事前に外して利用者に知らせるための写し)。
     /// </summary>
@@ -185,23 +202,138 @@ public static class StatusPageRules
         return (deletable, protectedPaths);
     }
 
-    static bool IsDeletableUnder(string root, string? path)
+    /// <summary>
+    /// Delete の検証と同じ規則: \\?\ 表記でなく、MachineRoot (そのままの綴りか、GetFullPath で正規化した綴り) の配下で、
+    /// どの階層も空・名前に使えない文字・_deleted / .tndbackup でないこと。
+    /// </summary>
+    static bool IsDeletableUnder(string rawRoot, string? path)
     {
-        if (string.IsNullOrEmpty(path) || !path.StartsWith(root + "\\", StringComparison.OrdinalIgnoreCase))
+        if (string.IsNullOrEmpty(path)
+            || path.StartsWith(@"\\?\", StringComparison.Ordinal) || path.StartsWith(@"\\.\", StringComparison.Ordinal))
             return false;
-        var relative = path[(root.Length + 1)..].TrimEnd('\\');
-        if (relative.Length == 0)
+
+        string? relative = null;
+        foreach (var root in new[] { NormalizedRoot(rawRoot), rawRoot })
+        {
+            if (root is not null && path.StartsWith(root + "\\", StringComparison.OrdinalIgnoreCase))
+            {
+                relative = path[(root.Length + 1)..].TrimEnd('\\');
+                break;
+            }
+        }
+
+        if (string.IsNullOrEmpty(relative))
             return false;
         foreach (var segment in relative.Split('\\'))
         {
             var trimmed = segment.TrimEnd('.', ' ');
             if (trimmed.Length == 0
+                || segment.IndexOfAny(InvalidNameChars) >= 0
                 || string.Equals(trimmed, DestinationLayout.DeletedDirName, StringComparison.OrdinalIgnoreCase)
                 || string.Equals(trimmed, DestinationMarker.DirName, StringComparison.OrdinalIgnoreCase))
                 return false;
         }
         return true;
     }
+
+    static readonly char[] InvalidNameChars = Path.GetInvalidFileNameChars();
+
+    /// <summary>GetFullPath で正規化した MachineRoot (末尾の区切りなし)。完全なパスでない・正規化できないときは null。</summary>
+    static string? NormalizedRoot(string rawRoot)
+    {
+        if (!Path.IsPathFullyQualified(rawRoot))
+            return null;
+        try
+        {
+            return Path.TrimEndingDirectorySeparator(Path.GetFullPath(rawRoot));
+        }
+        catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return null;
+        }
+    }
+
+    // ---- 整理の候補の世代 ----
+
+    /// <summary>
+    /// 整理の候補 (対象から外れた複製・除外の残り) を調べたときの設定の世代。保存先のパス、対象 (表示名・元のパス・除外の名前と
+    /// パス。対象の並びは問わない)、設定ファイルの最終更新時刻 (UTC。分からなければ null) から作る。
+    /// 候補を調べた世代と今の世代が違えば、候補はもう今の設定のものではない (捨てて調べ直す。削除もしない)。
+    /// 大文字小文字は区別する (表示名の綴りの変更でも調べ直す側に倒す)。
+    /// </summary>
+    public static string CleanupGeneration(BackupSettings settings, DateTime? settingsWriteTimeUtc)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        var text = new System.Text.StringBuilder();
+        text.Append("dest\u001f").Append(settings.Destination?.Path ?? "\u0000").Append('\u001e');
+        text.Append("time\u001f").Append(settingsWriteTimeUtc is { } t
+            ? t.Ticks.ToString(CultureInfo.InvariantCulture)
+            : "?").Append('\u001e');
+        var sources = (settings.Sources ?? [])
+            .Where(s => s is not null)
+            .Select(s => string.Join('\u001f',
+                s.DisplayName ?? string.Empty,
+                s.Path ?? string.Empty,
+                string.Join('\u001d', s.ExcludeDirNames ?? []),
+                string.Join('\u001d', s.ExcludePaths ?? [])))
+            .Order(StringComparer.Ordinal);
+        foreach (var source in sources)
+            text.Append("src\u001f").Append(source).Append('\u001e');
+
+        var hash = System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(text.ToString()));
+        return Convert.ToHexString(hash);
+    }
+
+    // ---- 除外の残りの走査の結果 ----
+
+    /// <summary>
+    /// 除外の残りの欄の 1 行。Key が null なら何も出さない (まだ調べていない)。Key は resw のキー:
+    /// Status_Remnants_ScanFailed ({0} にログの場所)、Status_Remnants_Stale、Status_Remnants_None、Status_Remnants_Count ({0} に Count)、
+    /// Status_Remnants_PartialNone ({0} に Unchecked、{1} にログの場所)、Status_Remnants_PartialCount ({0} に Count、{1} に Unchecked、{2} にログの場所)。
+    /// </summary>
+    public sealed record RemnantSummary(string? Key, int Count, int Unchecked);
+
+    /// <summary>
+    /// 除外の残りの欄の文。「ありません」と言うのは、すべての対象を確かめられたときだけ。
+    /// 走査が失敗したら「確かめられませんでした」(0 個とは言わない)。一部の対象を確かめられなかったら、その数も言う。
+    /// 設定が変わって候補が古くなったら「もう一度調べてください」。
+    /// </summary>
+    /// <param name="found">見つかった除外の残りの数。</param>
+    /// <param name="uncheckedSources">確かめられなかった対象の数。</param>
+    public static RemnantSummary DescribeRemnants(RemnantScanState state, int found, int uncheckedSources)
+        => state switch
+        {
+            RemnantScanState.NotScanned => new RemnantSummary(null, 0, 0),
+            RemnantScanState.Stale => new RemnantSummary("Status_Remnants_Stale", 0, 0),
+            RemnantScanState.Failed => new RemnantSummary("Status_Remnants_ScanFailed", 0, 0),
+            RemnantScanState.Done when uncheckedSources > 0 => found > 0
+                ? new RemnantSummary("Status_Remnants_PartialCount", found, uncheckedSources)
+                : new RemnantSummary("Status_Remnants_PartialNone", 0, uncheckedSources),
+            RemnantScanState.Done => found > 0
+                ? new RemnantSummary("Status_Remnants_Count", found, 0)
+                : new RemnantSummary("Status_Remnants_None", 0, 0),
+        };
+
+    // ---- メインウインドウの大きさ ----
+
+    /// <summary>
+    /// ウインドウの大きさ (物理ピクセル) を表示モニターの作業領域に収める。論理ピクセル × 拡大率を作業領域の幅・高さで頭打ちにする
+    /// (高 DPI の小さい画面で、最小の大きさのせいで下が画面の外に出ないため)。作業領域が分からない (0 以下) ときは頭打ちにしない。
+    /// </summary>
+    public static (int Width, int Height) FitWindowSize(int logicalWidth, int logicalHeight, double scale, int workWidth, int workHeight)
+    {
+        var w = (int)Math.Round(logicalWidth * scale, MidpointRounding.AwayFromZero);
+        var h = (int)Math.Round(logicalHeight * scale, MidpointRounding.AwayFromZero);
+        if (workWidth > 0)
+            w = Math.Min(w, workWidth);
+        if (workHeight > 0)
+            h = Math.Min(h, workHeight);
+        return (Math.Max(1, w), Math.Max(1, h));
+    }
+
+    /// <summary>作業領域の中央に置く左上の座標。ウインドウが作業領域より大きくても、作業領域の左上より外 (負の側) には出さない。</summary>
+    public static (int X, int Y) CenterInWorkArea(int workX, int workY, int workWidth, int workHeight, int width, int height)
+        => (workX + Math.Max(0, (workWidth - width) / 2), workY + Math.Max(0, (workHeight - height) / 2));
 
     /// <summary>
     /// 整理の結果の行。削除できた数は必ず出す。Failures は「消せなかった」と「消えたことを確かめられなかった」の両方を含むので、

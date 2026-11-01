@@ -216,6 +216,18 @@ public class SettingsPageRulesTests
     }
 
     [Fact]
+    public void ScheduleDiffersKey_points_at_the_register_button_only_when_it_can_be_pressed()
+    {
+        Assert.Equal("Schedule_Status_Differs", SettingsPageRules.ScheduleDiffersKey(canRegister: true));
+        Assert.Equal("Schedule_Status_DiffersBlocked", SettingsPageRules.ScheduleDiffersKey(canRegister: false));
+
+        var ja = System.Xml.Linq.XDocument.Load(StringsReswParityTests.ReswPath("ja"));
+        string Value(string key) => ja.Root!.Elements("data").Single(e => e.Attribute("name")!.Value == key).Element("value")!.Value;
+        Assert.Contains("毎日の予約を登録する", Value("Schedule_Status_Differs"));
+        Assert.DoesNotContain("登録する」", Value("Schedule_Status_DiffersBlocked"));
+    }
+
+    [Fact]
     public void BrokenSettingsCopyPath_is_next_to_settings_and_uses_the_invariant_calendar()
     {
         var saved = System.Globalization.CultureInfo.CurrentCulture;
