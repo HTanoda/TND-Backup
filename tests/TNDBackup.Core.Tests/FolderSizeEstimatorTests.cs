@@ -82,4 +82,40 @@ public class FolderSizeEstimatorTests
             Directory.Delete(root, recursive: true);
         }
     }
+
+    // OneDrive のプレースホルダー (再解析ポイント属性あり・LinkTarget なし) は数える。実物は一時フォルダーに作れないので、判定の核で固定する。
+    [Theory]
+    [InlineData(FileAttributes.ReparsePoint, null, false)]                                   // ファイルのプレースホルダー
+    [InlineData(FileAttributes.ReparsePoint | FileAttributes.Directory, null, false)]        // フォルダーのプレースホルダー
+    [InlineData(FileAttributes.ReparsePoint | FileAttributes.Directory, @"C:\x", true)]      // ジャンクション・シンボリックリンク
+    [InlineData(FileAttributes.Normal, null, false)]
+    [InlineData(FileAttributes.Directory, null, false)]
+    [InlineData(FileAttributes.Directory, @"C:\x", false)]                                   // 再解析ポイント属性が無ければリンクではない
+    public void IsRealLink_Core_RequiresReparsePointAndLinkTarget(FileAttributes attributes, string? linkTarget, bool expected)
+        => Assert.Equal(expected, FolderSizeEstimator.IsRealLink(attributes, linkTarget));
+
+    [Fact]
+    public void IsRealLink_Junction_IsTrue_PlainDirectoryAndFile_AreFalse()
+    {
+        var root = TestDir.New();
+        var outside = TestDir.New();
+        var link = Path.Combine(root, "link");
+        var junctionCreated = false;
+        try
+        {
+            Write(Path.Combine(root, "plain", "a.txt"), 1);
+            Junction.Create(link, outside);
+            junctionCreated = true;
+
+            Assert.True(FolderSizeEstimator.IsRealLink(new DirectoryInfo(link)));
+            Assert.False(FolderSizeEstimator.IsRealLink(new DirectoryInfo(Path.Combine(root, "plain"))));
+            Assert.False(FolderSizeEstimator.IsRealLink(new FileInfo(Path.Combine(root, "plain", "a.txt"))));
+        }
+        finally
+        {
+            if (junctionCreated) Junction.Remove(link);
+            Directory.Delete(root, recursive: true);
+            Directory.Delete(outside, recursive: true);
+        }
+    }
 }

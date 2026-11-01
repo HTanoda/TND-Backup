@@ -9,8 +9,9 @@ public sealed record FolderSizeEstimate(long Bytes, long Files, bool Truncated);
 
 /// <summary>
 /// 設定画面が元フォルダーごとに出す「だいたいのサイズ」。時間予算つきで数え、読み取りだけを行う。
-/// ジャンクション等の再解析ポイントには入らず、除外名とボリュームの特殊フォルダーは中を数えない
-/// (バックアップ (robocopy) が複製しない範囲に合わせる)。
+/// ジャンクション等の実リンク (LinkTarget あり) には入らず、除外名とボリュームの特殊フォルダーは中を数えない
+/// (バックアップ (robocopy) が複製しない範囲に合わせる)。OneDrive のプレースホルダーは再解析ポイント属性を持つが
+/// 実リンクではなく、robocopy も複製するので数える。
 /// </summary>
 public static class FolderSizeEstimator
 {
@@ -30,7 +31,9 @@ public static class FolderSizeEstimator
         {
             RecurseSubdirectories = false,
             IgnoreInaccessible = true,
-            AttributesToSkip = FileAttributes.ReparsePoint,
+            // ReparsePoint 属性では除外しない。OneDrive のプレースホルダーも持つ属性で、除外すると丸ごと 0 件に見える。
+            // 実リンクだけを IsRealLink で個別に外す。
+            AttributesToSkip = 0,
         };
 
         long bytes = 0, files = 0;
@@ -49,6 +52,9 @@ public static class FolderSizeEstimator
                 {
                     if (++entries % CheckInterval == 0 && ShouldStop())
                         break;
+
+                    if (IsRealLink(info))
+                        continue;
 
                     if (info is DirectoryInfo sub)
                     {
@@ -79,4 +85,31 @@ public static class FolderSizeEstimator
             return truncated;
         }
     }
+
+    /// <summary>
+    /// ジャンクション・シンボリックリンクのような「実リンク」か。再解析ポイント属性があり、かつリンク先 (LinkTarget) を持つものだけ。
+    /// OneDrive Files On-Demand のプレースホルダーは再解析ポイント属性を持つがリンク先は無く、robocopy (/XJ はジャンクションだけを
+    /// 除外する) も複製するので、概算でも数える。
+    /// </summary>
+    internal static bool IsRealLink(FileSystemInfo info)
+    {
+        if ((info.Attributes & FileAttributes.ReparsePoint) == 0)
+            return false;
+        string? target;
+        try
+        {
+            target = info.LinkTarget;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            // リンク先を読めない変わったファイルシステムでも概算は止めない。リンクとは断定しない。
+            return false;
+        }
+
+        return IsRealLink(info.Attributes, target);
+    }
+
+    /// <summary>判定の核。再解析ポイント属性 + リンク先あり、のときだけ実リンク。</summary>
+    internal static bool IsRealLink(FileAttributes attributes, string? linkTarget)
+        => (attributes & FileAttributes.ReparsePoint) != 0 && linkTarget != null;
 }
