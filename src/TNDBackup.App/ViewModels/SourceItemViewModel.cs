@@ -32,6 +32,10 @@ public sealed class SourceItemViewModel : ObservableObject
     private bool _enabledRequested;
     private bool _namesRequested;
 
+    // 有効のトグルで最後に要求した値 (保存待ち) と、その要求の番号。
+    private bool? _pendingEnabled;
+    private int _enabledTicket;
+
     // 概算サイズ。_estimatedKey は数え終わった条件 (パスと除外名)。条件が変わったら数え直す。
     private CancellationTokenSource? _estimateCts;
     private string? _runningKey;
@@ -54,15 +58,30 @@ public sealed class SourceItemViewModel : ObservableObject
 
     public string Path => _source.Path;
 
-    /// <summary>有効のトグル。書くと持ち主が保存し、その結果で <see cref="Update"/> が戻す。</summary>
+    /// <summary>
+    /// 有効のトグル。書くと持ち主が保存し、その結果で <see cref="Update"/> が戻す。重ねの判断は保存済みの値ではなく、
+    /// 最後に要求した値と比べる (速い二度押しの後の操作を失わず、バインディングの書き戻しは積まない。SettingsViewModel.Request と同じ)。
+    /// </summary>
     public bool IsEnabled
     {
-        get => _source.Enabled;
+        get => _pendingEnabled ?? _source.Enabled;
         set
         {
-            // 保存済みの値と比べて捨てない (速い二度押しで後の操作が失われるため)。同じなら gate の中で何もしない。
+            if (value == (_pendingEnabled ?? _source.Enabled))
+            {
+                return; // 書き戻し、または最後に要求した値と同じ
+            }
+
+            var ticket = ++_enabledTicket;
+            _pendingEnabled = value;
             _enabledRequested = true;
-            _ = _owner.SetSourceEnabledAsync(this, value);
+            _ = _owner.SetSourceEnabledAsync(this, value, settled: () =>
+            {
+                if (ticket == _enabledTicket)
+                {
+                    _pendingEnabled = null;
+                }
+            });
         }
     }
 
@@ -301,13 +320,36 @@ public sealed class KnownFolderItemViewModel : ObservableObject
 
     public string Path { get; }
 
-    /// <summary>同じパスの対象があればチェック済み。書くと持ち主が追加・削除して保存し、<see cref="Refresh"/> で正の値に戻す。</summary>
+    /// <summary>
+    /// 同じパスの対象があればチェック済み。書くと持ち主が追加・削除して保存し、<see cref="Refresh"/> で正の値に戻す。
+    /// 重ねの判断は最後に要求した値と比べる (速い二度押しの後の操作を失わず、書き戻しは積まない)。
+    /// </summary>
     public bool? IsChecked
     {
-        get => _owner.HasSourceAt(Path);
-        // 保存済みの Current と比べて捨てない (速い二度押しで後の操作が失われるため)。同じなら gate の中で何もしない。
-        set => _ = _owner.SetKnownFolderAsync(this, value == true);
+        get => _pending ?? _owner.HasSourceAt(Path);
+        set
+        {
+            var include = value == true;
+            if (include == (_pending ?? _owner.HasSourceAt(Path)))
+            {
+                return; // 書き戻し、または最後に要求した値と同じ
+            }
+
+            var ticket = ++_ticket;
+            _pending = include;
+            _ = _owner.SetKnownFolderAsync(this, include, settled: () =>
+            {
+                if (ticket == _ticket)
+                {
+                    _pending = null;
+                }
+            });
+        }
     }
+
+    // 最後に要求したチェック (保存待ち) と、その要求の番号。
+    private bool? _pending;
+    private int _ticket;
 
     internal void Refresh() => OnPropertyChanged(nameof(IsChecked));
 }

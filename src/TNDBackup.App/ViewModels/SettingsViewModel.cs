@@ -64,6 +64,11 @@ public sealed class SettingsViewModel : ObservableObject
     /// <summary>保存に失敗した回数 (閉じるのを待っている間に失敗したかを見分ける)。</summary>
     private int _saveFailures;
 
+    /// <summary>画面の項目ごとの、利用者が最後に要求した値 (保存待ち) と、その要求の番号 (<see cref="Request{T}"/>)。</summary>
+    private readonly Dictionary<string, (object? Value, int Ticket)> _requested = [];
+
+    private int _requestTicket;
+
     private IReadOnlyList<SettingsProblem> _problems = [];
     private ScheduledTaskStatus? _scheduleStatus;
     private bool _isScheduleBusy;
@@ -146,40 +151,40 @@ public sealed class SettingsViewModel : ObservableObject
 
     // ---- 保持・通知・配色 (TwoWay。書くと保存し、結果で正の値に戻る) ----
 
+    // 書き込み (setter) の重ねの判断は、保存済みの Current ではなく「利用者が最後に要求した値」(保存待ちの値) と比べる。
+    // - 速い二度押し (オフ → オン): 後の「オン」は保存済みの値と同じに見えるが、先の「オフ」がまだ保存待ち。最後に要求した
+    //   値 (オフ) と比べるので捨てない (後の操作を失わない)。
+    // - バインディングの書き戻し: 画面を合わせ直すたびに、部品が同じ値を書き戻してくる (TimePicker は毎回新しい値の箱で書く)。
+    //   最後に要求した値・保存済みの値と同じなら積まない (積むと、保存 → 画面の合わせ直し → 書き戻し … が止まらない)。
+    // getter も保存待ちの値を返す (合わせ直しで、保存待ちの操作の表示を古い値に戻さない)。保存が終わったら (成功でも失敗でも)
+    // 要求を消してから画面を合わせ直す (失敗なら保存済みの値に戻る)。
+
     public double RetentionDays
     {
-        get => Current.RetentionDays;
-        set => RequestInt(value, 1, 365, s => s.RetentionDays, (s, v) => s with { RetentionDays = v });
+        get => Shown(nameof(RetentionDays), (double)Current.RetentionDays);
+        set => RequestInt(nameof(RetentionDays), value, 1, 365, s => s.RetentionDays, (s, v) => s with { RetentionDays = v });
     }
-
-    // 書き込み (setter) は、保存済みの Current と比べて捨てない。速い二度押し (オフ → オン) では、後の操作が保存済みの値と
-    // 同じに見えるが、先の操作がまだ保存待ちのことがある。毎回 ApplyAsync に積み、gate の中で「その時点の Current と同じなら
-    // 何もしない」を判断する (余計な保存は起きない)。
 
     public bool NotifyOnFailure
     {
-        get => NotificationsOf(Current).OnFailure;
-        set => _ = ApplyAsync(s => NotificationsOf(s).OnFailure == value
-            ? null
-            : s with { Notifications = NotificationsOf(s) with { OnFailure = value } }, GeneralMessage);
+        get => Shown(nameof(NotifyOnFailure), NotificationsOf(Current).OnFailure);
+        set => Request(nameof(NotifyOnFailure), value, NotificationsOf(Current).OnFailure,
+            settled => ApplyAsync(s => NotificationsOf(s).OnFailure == value
+                ? null
+                : s with { Notifications = NotificationsOf(s) with { OnFailure = value } }, GeneralMessage, settled));
     }
 
     public double DestinationMissingDays
     {
-        get => NotificationsOf(Current).OnDestinationMissingDays;
-        set => RequestInt(value, 1, 30, s => NotificationsOf(s).OnDestinationMissingDays,
+        get => Shown(nameof(DestinationMissingDays), (double)NotificationsOf(Current).OnDestinationMissingDays);
+        set => RequestInt(nameof(DestinationMissingDays), value, 1, 30, s => NotificationsOf(s).OnDestinationMissingDays,
             (s, v) => s with { Notifications = NotificationsOf(s) with { OnDestinationMissingDays = v } });
     }
 
     /// <summary>0 = Windows の設定に従う、1 = ライト、2 = ダーク。</summary>
     public int ThemeIndex
     {
-        get => Current.Theme switch
-        {
-            ThemeService.LightValue => 1,
-            ThemeService.DarkValue => 2,
-            _ => 0,
-        };
+        get => Shown(nameof(ThemeIndex), SavedThemeIndex);
         set
         {
             if (value < 0)
@@ -193,9 +198,16 @@ public sealed class SettingsViewModel : ObservableObject
                 2 => ThemeService.DarkValue,
                 _ => ThemeService.SystemValue,
             };
-            _ = SetThemeAsync(theme);
+            Request(nameof(ThemeIndex), value, SavedThemeIndex, settled => SetThemeAsync(theme, settled));
         }
     }
+
+    private int SavedThemeIndex => Current.Theme switch
+    {
+        ThemeService.LightValue => 1,
+        ThemeService.DarkValue => 2,
+        _ => 0,
+    };
 
     // ---- 予約 ----
 
@@ -204,6 +216,12 @@ public sealed class SettingsViewModel : ObservableObject
     {
         get
         {
+            if (_requested.TryGetValue(nameof(DailyAtTime), out var r) && r.Value is string pending
+                && TimeOnly.TryParseExact(pending, "HH:mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out var p))
+            {
+                return new TimeSpan(p.Hour, p.Minute, 0);
+            }
+
             var at = ExpectedDefinition().DailyAt;
             return new TimeSpan(at.Hour, at.Minute, 0);
         }
@@ -215,15 +233,46 @@ public sealed class SettingsViewModel : ObservableObject
                 return;
             }
 
+            // 比べるのは「HH:mm」の文字 (TimePicker は秒や箱の違う同じ時刻を書き戻してくる)。
             var text = new TimeOnly(t.Hours, t.Minutes).ToString("HH:mm", CultureInfo.InvariantCulture);
-            _ = SetScheduleAsync(x => x.DailyAt == text ? null : x with { DailyAt = text });
+            var saved = ExpectedDefinition().DailyAt.ToString("HH:mm", CultureInfo.InvariantCulture);
+            Request(nameof(DailyAtTime), text, saved,
+                settled => SetScheduleAsync(x => x.DailyAt == text ? null : x with { DailyAt = text }, settled));
         }
     }
 
     public bool RunAtLogon
     {
-        get => ScheduleOf(Current).RunAtLogon;
-        set => _ = SetScheduleAsync(x => x.RunAtLogon == value ? null : x with { RunAtLogon = value });
+        get => Shown(nameof(RunAtLogon), ScheduleOf(Current).RunAtLogon);
+        set => Request(nameof(RunAtLogon), value, ScheduleOf(Current).RunAtLogon,
+            settled => SetScheduleAsync(x => x.RunAtLogon == value ? null : x with { RunAtLogon = value }, settled));
+    }
+
+    /// <summary>保存待ちの要求があればその値、無ければ保存済みの値。</summary>
+    private T Shown<T>(string name, T saved)
+        => _requested.TryGetValue(name, out var r) && r.Value is T pending ? pending : saved;
+
+    /// <summary>
+    /// 画面からの変更 1 回分。最後に要求した値 (無ければ保存済みの値) と同じなら積まない (書き戻し)。違えば要求として覚えて
+    /// apply を積む。apply には「保存が終わった」を知らせる口 (settled) を渡す: 画面を合わせ直す直前に呼ばれ、この要求が
+    /// 最後の要求なら消す (後から別の要求が積まれていれば、その要求を残す)。
+    /// </summary>
+    private void Request<T>(string name, T value, T saved, Func<Action, Task> apply)
+    {
+        if (EqualityComparer<T>.Default.Equals(value, Shown(name, saved)))
+        {
+            return;
+        }
+
+        var ticket = ++_requestTicket;
+        _requested[name] = (value, ticket);
+        _ = apply(() =>
+        {
+            if (_requested.TryGetValue(name, out var r) && r.Ticket == ticket)
+            {
+                _requested.Remove(name);
+            }
+        });
     }
 
     public bool IsScheduleBusy => _isScheduleBusy;
@@ -521,13 +570,14 @@ public sealed class SettingsViewModel : ObservableObject
     /// <summary>同じフォルダーを指す対象があるか (既知フォルダーのチェックの表示)。</summary>
     internal bool HasSourceAt(string path) => (Current.Sources ?? []).Any(x => x is not null && SettingsPageRules.SamePath(x.Path, path));
 
-    internal async Task SetKnownFolderAsync(KnownFolderItemViewModel folder, bool include)
+    /// <param name="settled">保存が終わったとき (画面を合わせ直す直前) に呼ぶ (チェックの要求を消す)。</param>
+    internal async Task SetKnownFolderAsync(KnownFolderItemViewModel folder, bool include, Action? settled = null)
     {
         SourcesMessage.Clear();
         if (include)
         {
-            // チェックの書き戻しで同じフォルダーを「もう在る」と断らない (在れば何もしない)。
-            await AddSourcePathAsync(folder.Path, quietIfPresent: true);
+            // 同じフォルダーが (先に積まれた変更の結果として) 既に在れば、「もう在る」と断らずに何もしない。
+            await AddSourcePathAsync(folder.Path, quietIfPresent: true, settled);
         }
         else
         {
@@ -538,7 +588,7 @@ public sealed class SettingsViewModel : ObservableObject
                 return list.RemoveAll(x => x is not null && SettingsPageRules.SamePath(x.Path, folder.Path)) == 0
                     ? null
                     : s with { Sources = list };
-            }, SourcesMessage);
+            }, SourcesMessage, settled);
         }
     }
 
@@ -558,7 +608,7 @@ public sealed class SettingsViewModel : ObservableObject
     /// (先に積まれた変更がまだ保存待ちでも、その結果に対して判断する)。断ったら理由を案内し、チェックは正の値に戻る。
     /// </summary>
     /// <param name="quietIfPresent">同じフォルダーの対象が既にあれば、断らずに何もしない (既知フォルダーのチェック)。</param>
-    private async Task AddSourcePathAsync(string path, bool quietIfPresent)
+    private async Task AddSourcePathAsync(string path, bool quietIfPresent, Action? settled = null)
     {
         SettingsProblemKind? refused = null;
         var added = false;
@@ -577,7 +627,7 @@ public sealed class SettingsViewModel : ObservableObject
 
             added = true;
             return s with { Sources = [.. s.Sources ?? [], SettingsEditor.NewSource(path, s)] };
-        }, SourcesMessage);
+        }, SourcesMessage, settled);
 
         if (refused is { } kind)
         {
@@ -610,8 +660,9 @@ public sealed class SettingsViewModel : ObservableObject
         }
     }
 
-    internal Task SetSourceEnabledAsync(SourceItemViewModel item, bool enabled)
-        => UpdateSourceAsync(item, x => x.Enabled == enabled ? null : x with { Enabled = enabled });
+    /// <param name="settled">保存が終わったとき (画面を合わせ直す直前) に呼ぶ (トグルの要求を消す)。</param>
+    internal Task SetSourceEnabledAsync(SourceItemViewModel item, bool enabled, Action? settled = null)
+        => UpdateSourceAsync(item, x => x.Enabled == enabled ? null : x with { Enabled = enabled }, settled);
 
     internal async Task SetExcludeNamesAsync(SourceItemViewModel item, string? text)
     {
@@ -661,7 +712,7 @@ public sealed class SettingsViewModel : ObservableObject
             return list.Remove(path) ? x with { ExcludePaths = list } : null;
         });
 
-    private Task<bool> UpdateSourceAsync(SourceItemViewModel item, Func<SourceSettings, SourceSettings?> change)
+    private Task<bool> UpdateSourceAsync(SourceItemViewModel item, Func<SourceSettings, SourceSettings?> change, Action? settled = null)
         => ApplyAsync(s =>
         {
             var list = (s.Sources ?? []).ToList();
@@ -673,7 +724,7 @@ public sealed class SettingsViewModel : ObservableObject
 
             list[i] = updated;
             return s with { Sources = list };
-        }, SourcesMessage);
+        }, SourcesMessage, settled);
 
     /// <summary>行が写している対象の位置。同じ参照を優先し、無ければ同じ id (先に別の変更が保存されて参照が変わった場合)。</summary>
     private static int IndexOf(IReadOnlyList<SourceSettings> sources, SourceItemViewModel item)
@@ -730,7 +781,8 @@ public sealed class SettingsViewModel : ObservableObject
 
     // ---- 保持・通知・配色 ----
 
-    private void RequestInt(double value, int min, int max, Func<BackupSettings, int> read, Func<BackupSettings, int, BackupSettings> write)
+    private void RequestInt(string name, double value, int min, int max, Func<BackupSettings, int> read,
+                            Func<BackupSettings, int, BackupSettings> write)
     {
         if (double.IsNaN(value))
         {
@@ -739,12 +791,19 @@ public sealed class SettingsViewModel : ObservableObject
         }
 
         var v = (int)Math.Clamp(Math.Round(value), min, max);
-        _ = ApplyAsync(s => read(s) == v ? null : write(s, v), GeneralMessage);
+        if (v != value && v == Shown(name, (double)read(Current)))
+        {
+            _ = ApplyAsync(_ => null, GeneralMessage); // 範囲の外を書かれたが、丸めると今の値。入力欄を正の値に戻す
+            return;
+        }
+
+        Request(name, (double)v, (double)read(Current),
+            settled => ApplyAsync(s => read(s) == v ? null : write(s, v), GeneralMessage, settled));
     }
 
-    private async Task SetThemeAsync(string theme)
+    private async Task SetThemeAsync(string theme, Action settled)
     {
-        if (await ApplyAsync(s => s.Theme == theme ? null : s with { Theme = theme }, GeneralMessage))
+        if (await ApplyAsync(s => s.Theme == theme ? null : s with { Theme = theme }, GeneralMessage, settled))
         {
             _services.Theme.Apply(Current.Theme);
         }
@@ -846,9 +905,11 @@ public sealed class SettingsViewModel : ObservableObject
     }
 
     /// <summary>実行時刻・ログオン時を変えたとき: 保存できて、予約が登録済みで内容が今の設定と違えば登録し直す。</summary>
-    private Task SetScheduleAsync(Func<ScheduleSettings, ScheduleSettings?> change) => Track(SetScheduleCoreAsync(change));
+    /// <param name="settled">保存が終わったとき (画面を合わせ直す直前) に呼ぶ (<see cref="Request{T}"/> の要求を消す)。</param>
+    private Task SetScheduleAsync(Func<ScheduleSettings, ScheduleSettings?> change, Action? settled = null)
+        => Track(SetScheduleCoreAsync(change, settled));
 
-    private async Task SetScheduleCoreAsync(Func<ScheduleSettings, ScheduleSettings?> change)
+    private async Task SetScheduleCoreAsync(Func<ScheduleSettings, ScheduleSettings?> change, Action? settled)
     {
         // 「変わったか」は保存の順番の中 (gate の中) の Current で比べる (先に積まれた変更の保存待ちに左右されない)。
         var changed = false;
@@ -862,7 +923,7 @@ public sealed class SettingsViewModel : ObservableObject
 
                 changed = true;
                 return s with { Schedule = next };
-            }, ScheduleMessage))
+            }, ScheduleMessage, settled))
         {
             return;
         }
@@ -949,10 +1010,11 @@ public sealed class SettingsViewModel : ObservableObject
     /// <see cref="Current"/> を next にする。成功・変更なしで true、保存できなければ area に案内を出して false。
     /// どの場合も最後に画面を <see cref="Current"/> の値に合わせ直す (失敗したトグルや入力はここで元に戻る)。
     /// </summary>
-    private Task<bool> ApplyAsync(Func<BackupSettings, BackupSettings?> change, InfoMessage area)
-        => Track(ApplyCoreAsync(change, area));
+    /// <param name="settled">保存が終わったとき (成功・失敗・変更なしのどれでも)、画面を合わせ直す直前に呼ぶ。</param>
+    private Task<bool> ApplyAsync(Func<BackupSettings, BackupSettings?> change, InfoMessage area, Action? settled = null)
+        => Track(ApplyCoreAsync(change, area, settled));
 
-    private async Task<bool> ApplyCoreAsync(Func<BackupSettings, BackupSettings?> change, InfoMessage area)
+    private async Task<bool> ApplyCoreAsync(Func<BackupSettings, BackupSettings?> change, InfoMessage area, Action? settled)
     {
         // 呼び出し元のバインディング (TwoWay の書き込み) が終わってから画面を合わせ直すため、いったん戻る。
         await Task.Yield();
@@ -1018,6 +1080,7 @@ public sealed class SettingsViewModel : ObservableObject
         finally
         {
             _saveGate.Release();
+            settled?.Invoke();
             Refresh();
         }
     }
