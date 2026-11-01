@@ -87,6 +87,15 @@ public sealed partial class MainWindow : Window
         RootGrid.Loaded += onLoaded;
     }
 
+    /// <summary>状態画面に移る (すでに状態画面なら何もしない)。左のナビの選択は OnFrameNavigated が合わせる。</summary>
+    internal void ShowStatusPage()
+    {
+        if (ContentFrame.CurrentSourcePageType != typeof(StatusPage))
+        {
+            ContentFrame.Navigate(typeof(StatusPage), null, PageTransition());
+        }
+    }
+
     private void OnRootActualThemeChanged(FrameworkElement sender, object args) => ApplyCaptionButtonColors();
 
     private void ApplyCaptionButtonColors()

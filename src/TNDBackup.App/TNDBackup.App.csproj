@@ -29,6 +29,12 @@
     <Content Include="Assets\app.ico">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
+
+    <!-- Windows App SDK 2.5.1 の既知バグ (microsoft/WindowsAppSDK #6071 / #6774) の回避: self-contained では
+         この版情報リソース DLL が出力に入らず AppNotificationManager.Register が失敗する。SDK の版を上げるときは
+         Vendor の DLL も同じ版に差し替える。修正版が出たら外す (Vendor\WindowsAppRuntime\README.md)。 -->
+    <None Include="Vendor\WindowsAppRuntime\Microsoft.WindowsAppRuntime.Insights.Resource.dll"
+          Link="Microsoft.WindowsAppRuntime.Insights.Resource.dll" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>

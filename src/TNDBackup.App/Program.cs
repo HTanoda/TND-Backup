@@ -3,6 +3,8 @@ using System.Text;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using TNDBackup.App.Services;
+using TNDBackup.App.Services.Notifications;
+using TNDBackup.Core;
 using TNDBackup.Core.Logging;
 using TNDBackup.Core.Scheduling;
 using TNDBackup.Headless;
@@ -15,9 +17,11 @@ namespace TNDBackup.App;
 /// <item><c>--run</c> / <c>--dry-run</c> (予約の実行など): XAML を起動せず HeadlessRun に渡し、その終了コードを返す
 /// (0 成功 / 1 失敗あり / 2 実行せず)。</item>
 /// <item><c>--unregister-task</c> (アンインストーラー): 予約を解除して 0。失敗してもアンインストールを止めない。</item>
-/// <item><c>--unregister-notifications</c> (アンインストーラー): Task 11 で実装する。今は何もせず 0。</item>
+/// <item><c>--unregister-notifications</c> (アンインストーラー): 通知の登録を消して 0 (<see cref="NotificationRegistration"/>)。
+/// 失敗してもアンインストールを止めない。</item>
+/// <item>引数なし、または Windows がトーストのクリックで付ける <c>----AppNotificationActivated:…</c> だけ: 画面を出す
+/// (2 つ目の起動は 1 つ目を前に出して 0 で終わる)。</item>
 /// <item>それ以外の引数: 使い方を出して 2。</item>
-/// <item>引数なし: 画面を出す (2 つ目の起動は 1 つ目を前に出して 0 で終わる)。</item>
 /// </list>
 /// WinExe なのでコンソールを持たない。標準出力が見えるのは、起動側が出力をリダイレクトしたとき
 /// (パイプ・ファイル) だけ。AttachConsole / AllocConsole はしない
@@ -26,6 +30,12 @@ namespace TNDBackup.App;
 public static class Program
 {
     private const string ExeName = "TNDBackup.exe";
+
+    /// <summary>
+    /// アプリが閉じているときにトーストがクリックされると、Windows は exe をこの頭の引数 (中身は通知の識別情報) で起動する。
+    /// 使い方の誤りとして弾くと、クリックで画面が開かない。
+    /// </summary>
+    private const string NotificationActivatedPrefix = "----AppNotificationActivated:";
 
     [STAThread]
     public static int Main(string[] args)
@@ -42,11 +52,10 @@ public static class Program
 
         if (args.Contains("--unregister-notifications"))
         {
-            // Task 11 で通知の登録を消す処理を入れる。
-            return 0;
+            return NotificationRegistration.UnregisterAll();
         }
 
-        if (args.Length > 0)
+        if (!args.All(a => a.StartsWith(NotificationActivatedPrefix, StringComparison.Ordinal)))
         {
             UseUtf8Console();
             Console.Out.WriteLine(HeadlessArguments.Usage(ExeName));
@@ -60,8 +69,42 @@ public static class Program
     {
         using var headlessLock = HeadlessLock.TryAcquire();
         UseUtf8Console();
-        // Task 11 で observer を ToastObserver に差し替える。
-        return HeadlessRun.RunAsync(args, Console.Out, observer: null).GetAwaiter().GetResult();
+
+        // 観測者のログは実行中はためておき、HeadlessRun が日次ログを閉じてから同じ置き場へ写す (DeferredLogger の説明)。
+        var deferred = new DeferredLogger();
+        var observer = new ToastObserver(new ToastSender(), deferred);
+        var exitCode = HeadlessRun.RunAsync(args, Console.Out, observer).GetAwaiter().GetResult();
+        WriteDeferredLog(args, deferred);
+        return exitCode;
+    }
+
+    /// <summary>
+    /// 観測者がためた行を、HeadlessRun と同じデータの置き場のログへ書く。置き場は HeadlessRun と同じ規則で決める
+    /// (<c>--data-root</c> があればそのフルパス、無ければ既定)。書けなくても終了コードは変えない。
+    /// </summary>
+    private static void WriteDeferredLog(string[] args, DeferredLogger deferred)
+    {
+        if (deferred.IsEmpty)
+        {
+            return;
+        }
+
+        var parsed = HeadlessArguments.Parse(args);
+        if (parsed is null)
+        {
+            return;
+        }
+
+        try
+        {
+            var paths = parsed.DataRoot is null ? AppPaths.Default : new AppPaths(Path.GetFullPath(parsed.DataRoot));
+            using var log = new DailyFileLogger(paths.LogDir);
+            deferred.FlushTo(log);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            Debug.WriteLine("[toast-log] " + ex.Message);
+        }
     }
 
     private static int UnregisterTask()

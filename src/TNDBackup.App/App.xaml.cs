@@ -1,9 +1,11 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.InteropServices;
+using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using TNDBackup.App.Services;
+using TNDBackup.App.Services.Notifications;
 
 namespace TNDBackup.App;
 
@@ -15,11 +17,18 @@ namespace TNDBackup.App;
 public partial class App : Application
 {
     private const string Module = "app";
+    private const string ToastModule = "toast";
 
     /// <summary>単独起動の見張り。名前付きの錠を作れない環境では null。</summary>
     private readonly SingleInstance? _singleInstance;
 
     private int _fatalReported;
+
+    /// <summary>メインウインドウ (トーストのクリックで前面に出す相手)。OnLaunched で窓を作るまでは null。</summary>
+    private MainWindow? _window;
+
+    /// <summary>窓が閉じたあとは真 (閉じた窓とログを触りに行かせない)。UI スレッドだけが読み書きする。</summary>
+    private bool _windowClosed;
 
     internal App(SingleInstance? singleInstance)
     {
@@ -46,9 +55,16 @@ public partial class App : Application
 
         InstallFatalHandlers(services);
 
+        // 通知の受け口の登録は窓を作る前に行う (アプリが閉じているときのクリックで起動されたなら、そのクリックは
+        // 登録の直後に届く)。クリックは UI スレッドに積むので、届いた時点で窓ができていなくても、実行されるのは
+        // この OnLaunched が終わって _window が入ったあと。
+        RegisterNotifications(services, DispatcherQueue.GetForCurrentThread());
+
         var window = new MainWindow(services);
+        _window = window;
         window.Closed += (_, _) =>
         {
+            _windowClosed = true;
             _singleInstance?.StopListening();
             services.Log.Info(Module, "ウインドウを閉じました。");
             services.Dispose();
@@ -62,6 +78,49 @@ public partial class App : Application
         if (services.SettingsOutcome == SettingsLoadOutcome.Corrupt)
         {
             window.WhenContentLoaded(() => _ = ShowSettingsCorruptAsync(services, window));
+        }
+    }
+
+    /// <summary>
+    /// トーストのクリックを受け取れるように登録する。使えない・登録に失敗したときはログに書いて続ける
+    /// (通知が出ないだけで、画面とバックアップは動く)。解除はしない (画面なしの実行が出したトーストのクリックで起動できるように)。
+    /// </summary>
+    private void RegisterNotifications(AppServices services, DispatcherQueue uiQueue)
+    {
+        var sender = new ToastSender();
+        try
+        {
+            if (!sender.IsSupported)
+            {
+                services.Log.Warn(ToastModule, "この PC では通知の基盤が使えないため、通知の受け口を登録しません。");
+                return;
+            }
+
+            sender.Register(onInvoked: () => uiQueue.TryEnqueue(() => OnToastInvoked(services)));
+        }
+        catch (Exception ex)
+        {
+            services.Log.Warn(ToastModule, $"通知の受け口を登録できませんでした: {ex.GetType().Name}: {ex.Message} (HResult 0x{ex.HResult:X8})");
+        }
+    }
+
+    /// <summary>トーストがクリックされたとき (UI スレッド)。2 つ目の窓は出さず、今の窓を前面に出して状態画面に移る。</summary>
+    private void OnToastInvoked(AppServices services)
+    {
+        if (_window is not { } window || _windowClosed)
+        {
+            return;
+        }
+
+        services.Log.Info(ToastModule, "通知がクリックされました。ウインドウを前面に出して状態画面に移ります。");
+        try
+        {
+            window.ShowStatusPage();
+            SingleInstance.BringToForeground(window);
+        }
+        catch (Exception ex)
+        {
+            services.Log.Warn(ToastModule, "通知のクリックでウインドウを前面に出せませんでした: " + ex.Message);
         }
     }
 
