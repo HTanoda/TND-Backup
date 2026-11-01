@@ -1,14 +1,14 @@
 # HANDOFF — TND Backup (次のセッションが最初に読む)
 
-更新: 2026-11-01 (計画 2 の Task 1〜14 完了、修正波 A 完了、修正波 B 実行中)
+更新: 2026-11-01 (計画 2 の Task 1〜14 完了、修正波 A / B 完了・再レビュー済み、Task 15 へ)
 
 ## いまの状態
 
 - ブランチ `feature/app` (main 311240b から分岐)。計画 2 ([docs/superpowers/plans/2026-10-24-tnd-backup-app.md](superpowers/plans/2026-10-24-tnd-backup-app.md)) を superpowers:subagent-driven-development で実行中。
   - **Task 1〜14 完了** (Core の追加、Headless、通知、予約、保存先の判定、整理、既知フォルダー、入力検証、復元の一覧と実行、WinUI 3 の骨組み、トースト、設定画面、状態画面と初回の案内、復元画面)。各 Task は Claude のレビュー承認済み。
   - **Codex (GPT) のレビュー** を Task 1〜13 の差分に対して実施済み (Core/Headless と App の 2 本。結果は台帳フォルダーの `codex-*-report.md`)。採用した指摘は修正波 A (Core/Headless、完了・再レビュー済み) と修正波 B (App) に振り分けた。
-  - **修正波 B (App) は実装完了、再レビュー未実施** (コミット 12f215b / a6bc76e / f5a00d4 / dd282d7 / 448d6c6 / c03e593、HEAD c03e593)。台帳の `fixwave-B-brief.md` が要件、`fixwave-B-report.md` が報告。実装者の懸念 (B1 は修正前でも DPI 対応の計測では再現せず利用者の目で要確認 / B4 は brief どおりだと書き戻しの無限ループになり c03e593 で修正、448d6c6 と組でレビュー / B3 に閉じる待ちの穴 / 実機未確認の項目) は台帳の `Fix wave B:` 行にある。
-  - 残り: 修正波 B の再レビュー → Task 15 (Inno Setup、README、第三者ライセンス、版 1.0.0、手動テスト一覧) → Task 16 (受け入れ確認) → 最終の全体レビュー (Claude + Codex の両方) → main への仕上げ。
+  - **修正波 B (App) は完了・再レビュー済み** (コミット 12f215b / a6bc76e / f5a00d4 / dd282d7 / 448d6c6 / c03e593)。B1〜B11 すべて対処済み、新たな Critical / Important なし。承認した逸脱 (B1 は Stretch + MaxWidth のまま / B2 対象から外れた複製は自動で調べ直す / B4 は「最後に要求した値と比べる」形、448d6c6 と c03e593 は組 / B8 は適用のたびに世代を進める) と、最終修正波に回した Minor 4 件 (閉じる拒否の穴、世代に更新時刻を含めるため配色の保存でも Stale になる、RemnantSummaryText の既定の腕、Cancel が錠の中でコールバックを走らせる) は台帳の `Fix wave B:` 行にある。**B1 の症状が利用者の環境で消えたかは利用者の目で未確認** (Task 16 の手動テスト一覧に入れる)。
+  - 残り: Task 15 (Inno Setup、README、第三者ライセンス、版 1.0.0、手動テスト一覧) → Task 16 (受け入れ確認) → 最終の全体レビュー (Claude + Codex の両方) → main への仕上げ。
 - テスト: 756 件 (単体、統合 29 件を含む) 合格 (修正波 B 時点)。ビルドは `dotnet build TNDBackup.sln -c Debug -p:Platform=x64` と指定なしの両方で 0 警告。
 - 台帳 (ledger): `.superpowers/sdd/2026-10-24-tnd-backup-app/progress.md` (作者のローカル、git 管理外)。`Task N: complete` の行があるタスクは再実行しない。**裁定 (`Ruling:`)、deferred minor、人の目で確かめる項目、受け入れ確認への申し送りはすべてここにある。** 再開時は最初に読む。
 - GitHub: 公開リポジトリ `https://github.com/HTanoda/TND-Backup` (空。利用者が作成し、綴りの誤りを 2026-11-01 に改名して修正)。`origin` を追加済み、**push は未実施** (利用者の明示の指示があるまで行わない)。README / リリース ノートの URL はこの名前に合わせる。
@@ -27,11 +27,10 @@
 
 ## 次にやること (この順)
 
-1. 修正波 B の範囲限定の再レビュー (base ada7965 → head c03e593、App 側の 6 コミット。`fixwave-B-brief.md` の B1〜B11 を項目ごとに ADDRESSED / NOT ADDRESSED で判定、新たな破損の確認。利用者の画面で B1 の症状が消えたかを目で確かめる)。
-2. Task 15 (計画書の Task 15 + 台帳の申し送り: `TNDBackup.pri` の同梱、`PublishTrimmed` を使わない、GUID = AppId、`AppMutex` に SingleInstance と Headless の両方、空白を含むインストール先での予約の起動確認)。`inno-setup-packaging` スキルを読む。
-3. Task 16 (受け入れ確認。台帳の「受け入れ確認」と「人の目で確かめる項目」を `docs/manual-test-checklist.md` にまとめて実施)。
-4. 最終の全体レビュー (Claude の最上位モデル + Codex の 2 本。Codex は領域別に分ける)。修正は 1 回の修正波にまとめる。
-5. main への仕上げ (マージ) と push、タグ `v1.0.0`、Releases への添付は**利用者の明示の指示があったときだけ**。push の前に `git log --all -p | grep` で作者の環境固有の値 (ユーザー名、ドライブ構成、共有名) が無いことを確かめる。
+1. Task 15 (計画書の Task 15 + 台帳の申し送り: `TNDBackup.pri` の同梱、`PublishTrimmed` を使わない、AppId = `AppIdentity.Guid` (新規採番しない)、`AppMutex` に SingleInstance と Headless の両方、空白を含むインストール先での予約の起動確認)。`inno-setup-packaging` スキルを読む。
+2. Task 16 (受け入れ確認。台帳の「受け入れ確認」と「人の目で確かめる項目」を `docs/manual-test-checklist.md` にまとめて実施。修正波 B の B1 / B5 / B9 の目視を含める)。
+3. 最終の全体レビュー (Claude の最上位モデル + Codex の 2 本。Codex は領域別に分ける)。修正は 1 回の修正波にまとめる (修正波 A / B の deferred minor もここで要否を判断)。
+4. main への仕上げ (マージ) と push、タグ `v1.0.0`、Releases への添付は**利用者の明示の指示があったときだけ**。push の前に `git log --all -p | grep` で作者の環境固有の値 (ユーザー名、ドライブ構成、共有名) が無いことを確かめる。
 
 ## 検証手順
 
