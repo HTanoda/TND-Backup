@@ -20,7 +20,8 @@ public sealed record RestoreResult(int Restored, int Skipped, IReadOnlyList<(Res
 /// 選んだ項目 (RestoreCatalog の一覧) を、取り出し用のフォルダー、または元フォルダーへコピーする。
 /// 製品の中で元フォルダーへ書くのはここだけなので、書く側に倒さない:
 /// - 先のパスは根 (extractRoot / 元の根) の下に留まる形のものだけ (相対パスの . / .. / : / 空の区切りは不可)。
-/// - 先の親フォルダーの鎖のうち既に在るもの (Extract は extractRoot 自身も含む。ToOriginal の元の根そのものは利用者が
+/// - 先の親フォルダーの鎖のうち既に在るもの (Extract は extractRoot 自身とその上の &lt;desktop&gt;\復元・&lt;desktop&gt; も含む。
+///   上の 2 つのどちらかが実リンクならその実行の全項目を書かない。ToOriginal の元の根そのものは利用者が
 ///   設定したフォルダーなので含めない) と、先のファイル本体が実リンク (FolderSizeEstimator.IsRealLink の規則) なら書かない。
 /// - ToOriginal で元の根が無い・フォルダーでない・見に行けないときは、その表示名の項目をすべて失敗にし、何も作らない。
 /// - 先のファイル本体を見に行けないときは、上書きの方針によらずその項目を失敗にして書かない (Skipped には数えない)。
@@ -131,6 +132,17 @@ public sealed class RestoreRunner
 
         var rootChecks = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
         var plainFolders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        // Extract: extractRoot の上位 (<desktop> と <desktop>\復元) のうち既に在るものに実リンクがあれば、その実行の全項目を書かない。
+        // extractRoot 自身がまだ無いと項目ごとの鎖はそこで止まるので、上位はここで見る。
+        string? upperError = null;
+        if (mode == RestoreMode.Extract)
+        {
+            upperError = CheckChain(UpperFolders(extractRoot!), plainFolders);
+            if (upperError is not null)
+                _log.Warn(Module, $"取り出し先の上の階層を確かめられないため、何も書きません: {extractRoot} ({upperError})");
+        }
+
         var restored = 0;
         var skipped = 0;
         var failures = new List<(RestoreEntry Entry, string Error)>();
@@ -150,7 +162,7 @@ public sealed class RestoreRunner
 
             var entry = entries[i];
             var target = targets[i];
-            var error = target.Error;
+            var error = target.Error ?? upperError;
             if (error is null && duplicates.Contains(target.FilePath!))
                 error = DuplicateTarget;
             if (error is null && mode == RestoreMode.ToOriginal)
@@ -187,7 +199,7 @@ public sealed class RestoreRunner
     /// <summary>1 件をコピーして確かめる。先の親フォルダーの鎖と先のファイル本体を見てから書く。</summary>
     private Outcome RestoreOne(RestoreEntry entry, Target target, ConflictPolicy conflicts, HashSet<string> plainFolders)
     {
-        var chainError = CheckChain(target, plainFolders);
+        var chainError = CheckChain(target.Chain, plainFolders);
         if (chainError is not null)
             return Outcome.Failed(chainError);
 
@@ -283,9 +295,9 @@ public sealed class RestoreRunner
     /// 実リンク → 再解析ポイント、見に行けない → 理由。フォルダーでないもの (ファイル) は CreateDirectory の例外に任せる。
     /// 在る普通のフォルダーだと確かめたものは 1 回の実行の中で使い回す。
     /// </summary>
-    private static string? CheckChain(Target target, HashSet<string> plainFolders)
+    private static string? CheckChain(IReadOnlyList<string> chain, HashSet<string> plainFolders)
     {
-        foreach (var folder in target.Chain)
+        foreach (var folder in chain)
         {
             if (plainFolders.Contains(folder))
                 continue;
@@ -379,6 +391,23 @@ public sealed class RestoreRunner
         if (!IsUnder(file, root))
             return Fail(InvalidPath);
         return new Target(root, file, Ancestors(root, entry.RelativePath), null);
+    }
+
+    /// <summary>
+    /// extractRoot の親の親 (&lt;desktop&gt;) と親 (&lt;desktop&gt;\復元) を浅い順に (ドライブの根に届いたらそこまで)。
+    /// &lt;desktop&gt; 自身が実リンク (シンボリック リンク・ジャンクション) でも書かない。既知フォルダーの移動はリンクではないので通る。
+    /// </summary>
+    private static List<string> UpperFolders(string extractRoot)
+    {
+        var folders = new List<string>(2);
+        var parent = Path.GetDirectoryName(extractRoot);
+        if (parent is null)
+            return folders;
+        var grandparent = Path.GetDirectoryName(parent);
+        if (grandparent is not null)
+            folders.Add(grandparent);
+        folders.Add(parent);
+        return folders;
     }
 
     /// <summary>root\rel のうち、root より下で最後の 1 つ (ファイル名) より手前のフォルダーを浅い順に。</summary>

@@ -189,6 +189,48 @@ public class RestoreRunnerTests
         Assert.Equal("keep", File.ReadAllText(fileLinkTarget));
     }
 
+    /// <summary>
+    /// 取り出し先の上位階層 (&lt;desktop&gt;\復元 と &lt;desktop&gt;) に実リンクがあれば、その実行の全項目を失敗にし、何も作らない。
+    /// extractRoot 自身はまだ無いので、extractRoot から下だけを見る鎖ではリンクの先へ書いてしまう。
+    /// </summary>
+    [Fact]
+    public async Task Extract_ReparsePointAboveExtractRoot_FailsAll_WithoutCreating()
+    {
+        var dest = TestDir.New();
+        var parent = TestDir.New();
+        var desk = Path.Combine(parent, "desk");
+        Directory.CreateDirectory(desk);
+        var deskLink = Path.Combine(parent, "deskLink");
+        var a = Backup(dest, "Documents", @"a\b.txt", "1");
+        var c = Backup(dest, "Pictures", "c.jpg", "2");
+        var copies = 0;
+        void Copy(string from, string to, bool overwrite)
+        {
+            copies++;
+            File.Copy(from, to, overwrite);
+        }
+        Junction.Create(deskLink, desk);
+        try
+        {
+            var root = Path.Combine(deskLink, "復元", "20260101-000000");
+
+            var r = await new RestoreRunner(new NullLogger(), Copy)
+                .RestoreAsync([a, c], RestoreMode.Extract, root, NoSources, ConflictPolicy.Overwrite, null, CancellationToken.None);
+
+            Assert.Equal(0, r.Restored);
+            Assert.Equal(0, r.Skipped);
+            Assert.Equal(new[] { a, c }, r.Failures.Select(f => f.Entry));
+            Assert.All(r.Failures, f => Assert.Equal("再解析ポイント", f.Error));
+            Assert.Equal(0, copies);
+        }
+        finally
+        {
+            Junction.Remove(deskLink);
+        }
+
+        Assert.Empty(Directory.GetFileSystemEntries(desk));
+    }
+
     [Fact]
     public async Task Restore_LongPath_270Chars()
     {
