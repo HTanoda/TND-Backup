@@ -1,0 +1,164 @@
+using System.Globalization;
+using TNDBackup.Core.Destination;
+using TNDBackup.Core.Logging;
+using TNDBackup.Core.Run;
+using TNDBackup.Core.Sources;
+
+namespace TNDBackup.Core.Restore;
+
+/// <summary>走査の途中経過。Entries はここまでに見つけたファイルの数、CurrentRoot は歩いている表示名のフォルダー (\\?\ なし)。</summary>
+public sealed record ScanProgress(int Entries, string CurrentRoot);
+
+/// <summary>
+/// 復元の一覧。保存先の自分の PC 名フォルダーを歩いて、現在の複製と退避された旧版のファイルを全部挙げる。読み取りだけを行う。
+/// MachineRoot 直下: _deleted と . で始まる名前以外のフォルダー = 現在の複製 (表示名 = フォルダー名)。
+/// _deleted\yyyyMMdd\&lt;表示名&gt; = その日に退避された旧版。日付として読めないフォルダーは Warn して飛ばす。
+/// ジャンクション等の実リンク (FolderSizeEstimator.IsRealLink) のフォルダーには入らない (保存先の外を一覧に混ぜない)。
+/// 実リンクのファイルはそのまま挙げる (robocopy が複製したもの)。
+/// </summary>
+public sealed class RestoreCatalog(ILogger log)
+{
+    private const string Module = "restore";
+
+    // 進捗の報告と取り消しの確認を、ファイル何件ごとに行うか。
+    private const int ReportInterval = 500;
+
+    // 隠し・システム属性でも robocopy が複製したファイルなので挙げる (既定の AttributesToSkip は Hidden | System)。
+    private static readonly EnumerationOptions Options = new()
+    {
+        RecurseSubdirectories = false,
+        IgnoreInaccessible = true,
+        AttributesToSkip = 0,
+    };
+
+    // MachineRoot の直下だけは「見に行けない」を空と読まない (一覧が丸ごと空に見えてしまう)。開けなければ例外のまま出す。
+    private static readonly EnumerationOptions StrictOptions = new()
+    {
+        RecurseSubdirectories = false,
+        IgnoreInaccessible = false,
+        AttributesToSkip = 0,
+    };
+
+    /// <summary>
+    /// layout.MachineRoot を歩いて一覧を返す。歩く処理はスレッドプールで行う (UI のスレッドを止めない)。
+    /// MachineRoot (または保存先) が無いとき (DirectoryNotFound / FileNotFound) は空。それ以外の例外はそのまま投げる。
+    /// </summary>
+    /// <exception cref="OperationCanceledException">ct が取り消されたとき。</exception>
+    public Task<IReadOnlyList<RestoreEntry>> ScanAsync(DestinationLayout layout, IProgress<ScanProgress>? progress, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(layout);
+        return Task.Run(() => Scan(layout, progress, ct), ct);
+    }
+
+    private IReadOnlyList<RestoreEntry> Scan(DestinationLayout layout, IProgress<ScanProgress>? progress, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+
+        // \\?\ を付けたパスは Win32 の正規化を受けないので、先に GetFullPath で正規化してから付ける。
+        var machineRoot = LongPath.Extend(Path.GetFullPath(layout.MachineRoot));
+        try
+        {
+            File.GetAttributes(machineRoot);
+        }
+        catch (Exception e) when (e is DirectoryNotFoundException or FileNotFoundException)
+        {
+            return [];
+        }
+
+        var walk = new Walk(progress, ct, StripPrefix(machineRoot));
+
+        DirectoryInfo? deletedRoot = null;
+        foreach (var dir in SubDirectories(machineRoot, StrictOptions))
+        {
+            if (string.Equals(dir.Name, DestinationLayout.DeletedDirName, StringComparison.OrdinalIgnoreCase))
+            {
+                deletedRoot = dir;
+                continue;
+            }
+
+            if (dir.Name.StartsWith('.'))
+                continue;
+
+            WalkDisplayRoot(dir.FullName, null, dir.Name, walk);
+        }
+
+        if (deletedRoot is not null)
+        {
+            foreach (var day in SubDirectories(deletedRoot.FullName, Options))
+            {
+                ct.ThrowIfCancellationRequested();
+                if (!DateOnly.TryParseExact(day.Name, "yyyyMMdd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var version))
+                {
+                    log.Warn(Module, $"退避フォルダーの名前が日付 (yyyyMMdd) として読めないので、一覧から外しました: {day.Name}");
+                    continue;
+                }
+
+                foreach (var display in SubDirectories(day.FullName, Options))
+                    WalkDisplayRoot(display.FullName, version, display.Name, walk);
+            }
+        }
+
+        if (walk.Entries.Count == 0 || walk.Entries.Count % ReportInterval != 0)
+            progress?.Report(new ScanProgress(walk.Entries.Count, walk.CurrentRoot));
+
+        return walk.Entries;
+    }
+
+    /// <summary>表示名のフォルダー 1 つの中のファイルを全部挙げる (実リンクのフォルダーには入らない)。</summary>
+    private static void WalkDisplayRoot(string root, DateOnly? version, string displayName, Walk walk)
+    {
+        walk.CurrentRoot = StripPrefix(root);
+        var pending = new Stack<string>();
+        pending.Push(root);
+        while (pending.Count > 0)
+        {
+            walk.Ct.ThrowIfCancellationRequested();
+            var dir = pending.Pop();
+            foreach (var info in new DirectoryInfo(dir).EnumerateFileSystemInfos("*", Options))
+            {
+                if (info is DirectoryInfo sub)
+                {
+                    if (!FolderSizeEstimator.IsRealLink(sub))
+                        pending.Push(sub.FullName);
+                }
+                else if (info is FileInfo file)
+                {
+                    var relativePath = file.FullName[(root.Length + 1)..];
+                    walk.Entries.Add(new RestoreEntry(
+                        version, displayName, relativePath, file.Length, new DateTimeOffset(file.LastWriteTimeUtc), StripPrefix(file.FullName)));
+
+                    if (walk.Entries.Count % ReportInterval == 0)
+                    {
+                        walk.Ct.ThrowIfCancellationRequested();
+                        walk.Progress?.Report(new ScanProgress(walk.Entries.Count, walk.CurrentRoot));
+                    }
+                }
+            }
+        }
+    }
+
+    /// <summary>直下のフォルダー (実リンクを除く)。</summary>
+    private static List<DirectoryInfo> SubDirectories(string path, EnumerationOptions options)
+        => new DirectoryInfo(path).EnumerateDirectories("*", options).Where(d => !FolderSizeEstimator.IsRealLink(d)).ToList();
+
+    /// <summary>LongPath.Extend の逆。\\?\UNC\server\share → \\server\share、\\?\C:\ → C:\。</summary>
+    private static string StripPrefix(string path)
+    {
+        if (path.StartsWith(@"\\?\UNC\", StringComparison.Ordinal))
+            return @"\\" + path[8..];
+        if (path.StartsWith(@"\\?\", StringComparison.Ordinal))
+            return path[4..];
+        return path;
+    }
+
+    private sealed class Walk(IProgress<ScanProgress>? progress, CancellationToken ct, string machineRoot)
+    {
+        public List<RestoreEntry> Entries { get; } = new();
+
+        public IProgress<ScanProgress>? Progress { get; } = progress;
+
+        public CancellationToken Ct { get; } = ct;
+
+        public string CurrentRoot { get; set; } = machineRoot;
+    }
+}
