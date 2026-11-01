@@ -52,4 +52,41 @@ public class TaskXmlTests
 
     [Theory] [InlineData("<Task/>")] [InlineData("not xml")]
     public void TryParse_Garbage_ReturnsNull(string xml) => Assert.Null(TaskXml.TryParse(xml));
+
+    static readonly XNamespace Ns = "http://schemas.microsoft.com/windows/2004/02/mit/task";
+
+    /// <summary>Build した XML を書き換えて読み戻す (タスク スケジューラ側で変えられた定義)。</summary>
+    static TaskDefinition? ParseEdited(Action<XDocument> edit)
+    {
+        var x = XDocument.Parse(TaskXml.Build(D, "S-1-5-21-1"));
+        edit(x);
+        return TaskXml.TryParse(x.ToString());
+    }
+
+    // 利用者がタスク スケジューラで無効にした予約は、登録済みの定義と一致しない (実行されない)。
+    [Fact]
+    public void TryParse_DisabledTask_ReturnsNull()
+        => Assert.Null(ParseEdited(x => x.Root!.Element(Ns + "Settings")!.Element(Ns + "Enabled")!.Value = "false"));
+
+    [Fact]
+    public void TryParse_DaysInterval2_ReturnsNull()
+        => Assert.Null(ParseEdited(x => x.Descendants(Ns + "DaysInterval").Single().Value = "2"));
+
+    [Fact]
+    public void TryParse_DisabledCalendarTrigger_ReturnsNull()
+        => Assert.Null(ParseEdited(x => x.Descendants(Ns + "CalendarTrigger").Single().Add(new XElement(Ns + "Enabled", "false"))));
+
+    // スキーマの既定 (省略時) は有効・1 日ごと。省略された定義は一致として読む。
+    [Fact]
+    public void TryParse_EnabledAndDaysIntervalOmitted_ReadsAsDaily()
+        => Assert.Equal(D, ParseEdited(x =>
+        {
+            x.Root!.Element(Ns + "Settings")!.Element(Ns + "Enabled")!.Remove();
+            x.Descendants(Ns + "DaysInterval").Single().Remove();
+        }));
+
+    // 予約の開始は分までしか書かない。秒のある時刻を受けると、登録してから読み戻しが一致しなくなる。
+    [Fact]
+    public void Build_DailyAtWithSeconds_Throws()
+        => Assert.Throws<ArgumentException>(() => TaskXml.Build(D with { DailyAt = new TimeOnly(12, 0, 30) }, "S-1-5-21-1"));
 }

@@ -19,8 +19,12 @@ public static class TaskXml
     /// (過去の開始でも毎日の予定は次回から効く)。時刻は InvariantCulture で整形する (和暦の PC 対策)。
     /// </summary>
     /// <param name="userId">実行するユーザー (SID)。</param>
+    /// <exception cref="ArgumentException">DailyAt に秒 (または秒未満) がある (開始は分までしか書かないので、登録後の読み戻しが一致しなくなる)。</exception>
     public static string Build(TaskDefinition d, string userId)
     {
+        if (d.DailyAt.Ticks % TimeSpan.TicksPerMinute != 0)
+            throw new ArgumentException($"予約の時刻は分単位で指定してください: {d.DailyAt.ToString("HH:mm:ss.fffffff", CultureInfo.InvariantCulture)}", nameof(d));
+
         var startBoundary = "2026-01-01T" + d.DailyAt.ToString("HH:mm", CultureInfo.InvariantCulture) + ":00";
 
         var triggers = new XElement(Ns + "Triggers",
@@ -69,6 +73,9 @@ public static class TaskXml
     /// <summary>
     /// 定義 XML を読み戻す。XML として読めない、CalendarTrigger が無い、その開始時刻が読めない、
     /// Exec/Command が無いときは null。LogonTrigger の有無で RunAtLogon を決める。
+    /// Build と同じ働きをしない定義も null (= 定義として一致しない): タスクが無効 (Settings/Enabled が true でない)、
+    /// 毎日でない (ScheduleByDay が無い、DaysInterval が 1 でない)、CalendarTrigger が無効 (Enabled が false)。
+    /// Enabled と DaysInterval の省略はスキーマの既定 (有効・1) として読む。
     /// </summary>
     public static TaskDefinition? TryParse(string xml)
     {
@@ -76,8 +83,21 @@ public static class TaskXml
         try { doc = XDocument.Parse(xml); }
         catch (XmlException) { return null; }
 
+        var settingsEnabled = doc.Root?.Element(Ns + "Settings")?.Element(Ns + "Enabled");
+        if (settingsEnabled is not null && ReadBoolean(settingsEnabled.Value) != true)
+            return null;
+
         var calendar = doc.Descendants(Ns + "CalendarTrigger").FirstOrDefault();
         if (calendar is null)
+            return null;
+        var triggerEnabled = calendar.Element(Ns + "Enabled");
+        if (triggerEnabled is not null && ReadBoolean(triggerEnabled.Value) != true)
+            return null;
+        var byDay = calendar.Element(Ns + "ScheduleByDay");
+        if (byDay is null)
+            return null;
+        var interval = byDay.Element(Ns + "DaysInterval");
+        if (interval is not null && interval.Value.Trim() != "1")
             return null;
         if (!TryParseTimeOfDay(calendar.Element(Ns + "StartBoundary")?.Value, out var dailyAt))
             return null;
@@ -91,6 +111,15 @@ public static class TaskXml
         var runAtLogon = doc.Descendants(Ns + "LogonTrigger").Any();
         return new TaskDefinition(command, arguments, dailyAt, runAtLogon);
     }
+
+    /// <summary>xs:boolean ("true" / "false" / "1" / "0") を読む。それ以外は null。</summary>
+    static bool? ReadBoolean(string value)
+        => value.Trim() switch
+        {
+            "true" or "1" => true,
+            "false" or "0" => false,
+            _ => null,
+        };
 
     /// <summary>
     /// StartBoundary (例: 2026-01-01T12:00:00) の時刻の部分だけを読む。日付・時差の表記は見ない
