@@ -140,6 +140,54 @@ public class RestoreCatalogTests
         Assert.Equal(new[] { "keep.txt", "link.txt", "link.txt" }, judged.Order(StringComparer.Ordinal));
     }
 
+    /// <summary>. で始まる名前は MachineRoot 直下と同じく _deleted 直下でも黙って除く (日付として読めないという Warn にしない)。</summary>
+    [Fact]
+    public async Task Scan_DotFolderUnderDeleted_IsSkippedSilently()
+    {
+        var dest = TestDir.New();
+        var layout = new DestinationLayout(dest, "PC-A");
+        var machine = Path.Combine(dest, "PC-A");
+        Write(Path.Combine(machine, "_deleted", ".tmp", "Documents", "dot.txt"));
+        Write(Path.Combine(machine, "_deleted", "20261022", "Documents", "old.txt"));
+        var log = new RecordingLogger();
+
+        var list = await new RestoreCatalog(log).ScanAsync(layout, null, CancellationToken.None);
+
+        Assert.Equal(new[] { "old.txt" }, list.Select(e => e.RelativePath));
+        Assert.DoesNotContain(log.Entries, e => e.Level == "WARN");
+    }
+
+    /// <summary>
+    /// _deleted を一覧できない (アクセス拒否) ときは、旧版が 0 件に見えるよう握りつぶさず、MachineRoot 直下と同じく例外のまま出す。
+    /// </summary>
+    [Fact]
+    public async Task Scan_DeletedRootUnreadable_Throws()
+    {
+        var dest = TestDir.New();
+        var layout = new DestinationLayout(dest, "PC-A");
+        var deleted = Path.Combine(dest, "PC-A", "_deleted");
+        Write(Path.Combine(dest, "PC-A", "Documents", "keep.txt"));
+        Write(Path.Combine(deleted, "20261022", "Documents", "old.txt"));
+        var info = new DirectoryInfo(deleted);
+        var me = System.Security.Principal.WindowsIdentity.GetCurrent().User!;
+        var deny = new System.Security.AccessControl.FileSystemAccessRule(
+            me, System.Security.AccessControl.FileSystemRights.ListDirectory, System.Security.AccessControl.AccessControlType.Deny);
+        var acl = info.GetAccessControl();
+        acl.AddAccessRule(deny);
+        info.SetAccessControl(acl);
+        try
+        {
+            await Assert.ThrowsAsync<UnauthorizedAccessException>(
+                () => new RestoreCatalog(new NullLogger()).ScanAsync(layout, null, CancellationToken.None));
+        }
+        finally
+        {
+            var restore = info.GetAccessControl();
+            restore.RemoveAccessRule(deny);
+            info.SetAccessControl(restore);
+        }
+    }
+
     [Fact]
     public async Task Scan_MissingMachineRoot_IsEmpty()
     {

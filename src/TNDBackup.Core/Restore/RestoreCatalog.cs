@@ -12,7 +12,8 @@ public sealed record ScanProgress(int Entries, string CurrentRoot);
 /// <summary>
 /// 復元の一覧。保存先の自分の PC 名フォルダーを歩いて、現在の複製と退避された旧版のファイルを全部挙げる。読み取りだけを行う。
 /// MachineRoot 直下: _deleted と . で始まる名前以外のフォルダー = 現在の複製 (表示名 = フォルダー名)。
-/// _deleted\yyyyMMdd\&lt;表示名&gt; = その日に退避された旧版。日付として読めないフォルダーは Warn して飛ばす。
+/// _deleted\yyyyMMdd\&lt;表示名&gt; = その日に退避された旧版。. で始まる名前は黙って除き、日付として読めないフォルダーは Warn して飛ばす。
+/// MachineRoot と _deleted の直下を一覧できない (アクセス拒否など) ときは例外のまま出す。
 /// ジャンクション等の実リンク (FolderSizeEstimator.IsRealLink) のフォルダーには入らない (保存先の外を一覧に混ぜない)。
 /// 実リンクのファイル (シンボリックリンク) も挙げない (復元するとリンクの先を読む。概算の FolderSizeEstimator と同じ扱い)。
 /// </summary>
@@ -43,7 +44,7 @@ public sealed class RestoreCatalog
         AttributesToSkip = 0,
     };
 
-    // MachineRoot の直下だけは「見に行けない」を空と読まない (一覧が丸ごと空に見えてしまう)。開けなければ例外のまま出す。
+    // MachineRoot と _deleted の直下は「見に行けない」を空と読まない (一覧や旧版が丸ごと空に見えてしまう)。開けなければ例外のまま出す。
     private static readonly EnumerationOptions StrictOptions = new()
     {
         RecurseSubdirectories = false,
@@ -96,9 +97,13 @@ public sealed class RestoreCatalog
 
         if (deletedRoot is not null)
         {
-            foreach (var day in SubDirectories(deletedRoot.FullName, Options))
+            // _deleted の直下も MachineRoot の直下と同じく厳密に列挙する (見に行けないのに旧版が 0 件に見えないように)。
+            foreach (var day in SubDirectories(deletedRoot.FullName, StrictOptions))
             {
                 ct.ThrowIfCancellationRequested();
+                if (day.Name.StartsWith('.'))
+                    continue;   // MachineRoot 直下と同じく . で始まる名前は黙って除く
+
                 if (!DateOnly.TryParseExact(day.Name, "yyyyMMdd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var version))
                 {
                     _log.Warn(Module, $"退避フォルダーの名前が日付 (yyyyMMdd) として読めないので、一覧から外しました: {day.Name}");
