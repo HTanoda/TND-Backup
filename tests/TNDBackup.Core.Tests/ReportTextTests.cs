@@ -1,11 +1,11 @@
-using TNDBackup.Cli;
 using TNDBackup.Core.Robocopy;
 using TNDBackup.Core.Run;
 using TNDBackup.Core.Settings;
+using TNDBackup.Headless;
 
 namespace TNDBackup.Core.Tests;
 
-/// <summary>Cli の対象の行と締めの 1 行 (ReportText) の文言。</summary>
+/// <summary>画面なし実行 (Headless) の対象の行と締めの 1 行 (ReportText) の文言。</summary>
 public class ReportTextTests
 {
     static readonly DateTimeOffset At = new(2026, 10, 22, 12, 0, 0, TimeSpan.Zero);

@@ -4,16 +4,27 @@ using TNDBackup.Core.Run;
 using TNDBackup.Core.Settings;
 using TNDBackup.Core.State;
 using TNDBackup.Core.Tests.Fakes;
+using TNDBackup.Headless;
 
 namespace TNDBackup.Core.Tests.Integration;
 
 /// <summary>
-/// Program.Main を直接呼ぶ (プロセスは起動しない)。標準出力は Console.SetOut で受け取る。
-/// Console はプロセス全体で 1 つなので、このクラスのテストは並列にしない (xUnit はクラス内を順に実行する)。
+/// HeadlessRun.RunAsync を直接呼ぶ (プロセスは起動しない)。出力は StringWriter で受け取る。
+/// Cli の入口 (Program.Main → HeadlessRun) は 1 件だけ Program.Main を呼んで確かめる (標準出力は Console.SetOut で受け取る)。
+/// HeadlessRun は Console.CancelKeyPress を購読するので、このクラスのテストは並列にしない (xUnit はクラス内を順に実行する)。
 /// </summary>
 [Trait("Category", "Integration")]
-public class CliTests
+public class HeadlessRunTests
 {
+    static Task<(int ExitCode, string[] Lines)> RunAsync(params string[] args) => RunWithAsync(null, args);
+
+    static async Task<(int ExitCode, string[] Lines)> RunWithAsync(IRunObserver? observer, params string[] args)
+    {
+        var output = new StringWriter();
+        var exitCode = await HeadlessRun.RunAsync(args, output, observer);
+        return (exitCode, SplitLines(output.ToString()));
+    }
+
     static async Task<(int ExitCode, string[] Lines)> RunMainAsync(params string[] args)
     {
         var original = Console.Out;
@@ -50,7 +61,7 @@ public class CliTests
             Sources = [new SourceSettings(Guid.NewGuid(), src, "Docs", true, [], [])],
         });
 
-        var (exitCode, lines) = await RunMainAsync("--dry-run", "--data-root", data);
+        var (exitCode, lines) = await RunAsync("--dry-run", "--data-root", data);
 
         Assert.Equal(0, exitCode);
         var docs = Assert.Single(lines, l => l.StartsWith("Docs:", StringComparison.Ordinal));
@@ -60,6 +71,7 @@ public class CliTests
         Assert.False(Directory.Exists(Path.Combine(dest, Environment.MachineName)));
     }
 
+    /// <summary>Cli の入口 (Program.Main) から Headless の実行まで届くことを、この 1 件で確かめる。</summary>
     [Fact]
     public async Task Run_WithoutDestination_Exit2()
     {
@@ -79,10 +91,11 @@ public class CliTests
     [Fact]
     public async Task UnknownArgs_PrintsUsage_Exit2()
     {
-        var (exitCode, lines) = await RunMainAsync("--bogus");
+        var (exitCode, lines) = await RunAsync("--bogus");
 
         Assert.Equal(2, exitCode);
-        Assert.Contains(lines, l => l.StartsWith("使い方", StringComparison.Ordinal));
+        // 使い方は起動した exe の名前で書く (テストでは testhost.exe)
+        Assert.Contains(lines, l => l.StartsWith($"使い方: {Path.GetFileName(Environment.ProcessPath)} --run", StringComparison.Ordinal));
     }
 
     [Theory]
@@ -97,7 +110,7 @@ public class CliTests
     [InlineData("--dry-run", "--data-root", "--run")]
     public async Task InvalidArgs_PrintsUsage_Exit2(params string[] args)
     {
-        var (exitCode, lines) = await RunMainAsync(args);
+        var (exitCode, lines) = await RunAsync(args);
 
         Assert.Equal(2, exitCode);
         Assert.Contains(lines, l => l.StartsWith("使い方", StringComparison.Ordinal));
@@ -110,13 +123,15 @@ public class CliTests
         Directory.CreateDirectory(data);
         File.WriteAllText(new AppPaths(data).SettingsPath, "{ not json");
 
-        var (exitCode, lines) = await RunMainAsync("--run", "--data-root", data);
+        var obs = new RecordingObserver();
+        var (exitCode, lines) = await RunWithAsync(obs, "--run", "--data-root", data);
 
         Assert.Equal(2, exitCode);
         var line = Assert.Single(lines);
         Assert.StartsWith("設定ファイルを読めませんでした。詳細はログ (", line);
         Assert.DoesNotContain("Exception", line);
         Assert.False(File.Exists(new AppPaths(data).StatePath));
+        Assert.Empty(obs.Calls); // 報告が無いので観測者は呼ばない
     }
 
     /// <summary>保存先 (目印つき) と元フォルダー 1 件 (表示名 Docs) の設定を書いた置き場。</summary>
@@ -176,16 +191,16 @@ public class CliTests
         (int ExitCode, string[] Lines) result;
         // 元のファイルを排他で開いたままにして、robocopy の複製を失敗させる (終了コード 8 以上)
         using (new FileStream(locked, FileMode.Open, FileAccess.Read, FileShare.None))
-            result = await RunMainAsync("--run", "--data-root", b.Data);
+            result = await RunAsync("--run", "--data-root", b.Data);
 
         Assert.Equal(1, result.ExitCode);
         Assert.Equal(2, result.Lines.Length); // 対象の行 + 締めの 1 行
         Assert.StartsWith("Docs: 失敗しました (終了コード ", result.Lines[0]);
         Assert.StartsWith("失敗あり。", result.Lines[1]);
-        // 案内したファイルは在り、CLI の失敗の記録がそこに書かれている
+        // 案内したファイルは在り、Headless の失敗の記録がそこに書かれている
         var logFile = LogFileIn(result.Lines[1]);
         Assert.True(File.Exists(logFile), logFile);
-        Assert.Contains("[ERROR] cli: ", File.ReadAllText(logFile));
+        Assert.Contains("[ERROR] headless: ", File.ReadAllText(logFile));
     }
 
     [Fact]
@@ -199,7 +214,7 @@ public class CliTests
 
         (int ExitCode, string[] Lines) result;
         using (new FileStream(locked, FileMode.Open, FileAccess.Read, FileShare.None))
-            result = await RunMainAsync("--run", "--data-root", b.Data);
+            result = await RunAsync("--run", "--data-root", b.Data);
 
         Assert.Equal(1, result.ExitCode);
         Assert.Equal(2, result.Lines.Length);
@@ -213,10 +228,11 @@ public class CliTests
         var b = new Backup();
         b.WriteSource("a.txt", "hello");
         var output = new StringWriter();
+        var obs = new RecordingObserver();
         var hookCalls = 0;
 
         // Core の最後の取り消し確認を通って報告が返った直後に Ctrl+C が届いた、を再現する
-        var exitCode = await CliApp.RunAsync(["--run", "--data-root", b.Data], output, cts =>
+        var exitCode = await HeadlessRun.RunAsync(["--run", "--data-root", b.Data], output, obs, afterRunnerReturned: cts =>
         {
             hookCalls++;
             cts.Cancel();
@@ -226,6 +242,7 @@ public class CliTests
         Assert.Equal(1, exitCode);
         Assert.Equal(["中断しました。"], SplitLines(output.ToString()));
         Assert.False(File.Exists(b.Paths.StatePath)); // 取り消した実行は記録しない (次回は間引かれずに実行される)
+        Assert.Empty(obs.Calls); // 取り消した実行は観測者にも渡さない (通知しない)
     }
 
     [Fact]
@@ -248,10 +265,11 @@ public class CliTests
         holder.Start();
         Assert.True(held.Wait(TimeSpan.FromSeconds(10)));
 
+        var obs = new RecordingObserver();
         (int ExitCode, string[] Lines) result;
         try
         {
-            result = await RunMainAsync("--run", "--data-root", b.Data);
+            result = await RunWithAsync(obs, "--run", "--data-root", b.Data);
         }
         finally
         {
@@ -263,6 +281,11 @@ public class CliTests
         Assert.Equal("実行しませんでした (別の実行が進行中です)", Assert.Single(result.Lines));
         Assert.False(File.Exists(b.Paths.StatePath));
         Assert.False(Directory.Exists(b.Mirror));
+        // 報告は観測者に渡すが、記録していない (状態は読み込んだまま = state.json が無いので空)
+        var call = Assert.Single(obs.Calls);
+        Assert.Equal(NotRunReason.AnotherRunInProgress, call.Report.NotRun);
+        Assert.False(call.Recorded);
+        Assert.Equal(RunState.Empty, call.After);
     }
 
     [Fact]
@@ -274,10 +297,11 @@ public class CliTests
         File.WriteAllText(statePath, "{}");
         // 読み取り専用の state.json には差し替え (File.Move の上書き) ができない
         File.SetAttributes(statePath, FileAttributes.ReadOnly);
+        var obs = new RecordingObserver();
         (int ExitCode, string[] Lines) result;
         try
         {
-            result = await RunMainAsync("--run", "--data-root", data);
+            result = await RunWithAsync(obs, "--run", "--data-root", data);
         }
         finally
         {
@@ -288,6 +312,11 @@ public class CliTests
         var line = Assert.Single(result.Lines); // 「実行しませんでした」は出さず、記録の失敗だけが締めの 1 行
         Assert.StartsWith("実行の結果を記録できませんでした。", line);
         Assert.True(File.Exists(LogFileIn(line)));
+        // 保存に失敗した実行も報告は観測者に渡すが、記録していない (状態は読み込んだもの)
+        var call = Assert.Single(obs.Calls);
+        Assert.Equal(NotRunReason.NoDestinationConfigured, call.Report.NotRun);
+        Assert.False(call.Recorded);
+        Assert.Equal(StateStore.Load(statePath), call.After);
     }
 
     [Theory]
@@ -299,44 +328,100 @@ public class CliTests
         var aFile = b.WriteSource("a.txt", "a");
         var bFile = b.WriteSource("b.txt", "b");
         b.WriteSource("c.txt", "c");
-        var first = await RunMainAsync("--run", "--data-root", b.Data);
+        var first = await RunAsync("--run", "--data-root", b.Data);
         Assert.Equal(0, first.ExitCode);
 
         // 3 件中 2 件を消す: 退避 2 件 > 0.5 × 3 件 なので歯止めで止まる (直前に成功しているので --force で間引きを外す)
         File.Delete(aFile);
         File.Delete(bFile);
-        var second = await RunMainAsync("--run", "--force", "--data-root", b.Data);
+        var second = await RunAsync("--run", "--force", "--data-root", b.Data);
         Assert.Equal(0, second.ExitCode);
         var guardLine = Assert.Single(second.Lines, l => l.StartsWith("Docs: 変更が大きすぎるため止めました", StringComparison.Ordinal));
         const string Lead = "確かめたうえで実行するには ";
         Assert.Contains(Lead, guardLine);
         var hint = guardLine[(guardLine.IndexOf(Lead, StringComparison.Ordinal) + Lead.Length)..];
-        Assert.Equal($"--run --force --override-guard --data-root {CliArguments.QuoteArg(b.Data)}", hint);
+        // 先頭は起動した exe の名前 (テストでは testhost.exe)
+        var exeName = Path.GetFileName(Environment.ProcessPath)!;
+        Assert.Equal($"{HeadlessArguments.QuoteArg(exeName)} --run --force --override-guard --data-root {HeadlessArguments.QuoteArg(b.Data)}", hint);
 
         // 案内どおりにすぐ実行すると、間引かれずに複製まで進む (案内の文字列は Windows の規則で引数に分ける)
         var hintArgs = SplitCommandLine(hint);
-        Assert.Equal(["--run", "--force", "--override-guard", "--data-root", b.Data], hintArgs);
-        var third = await RunMainAsync(hintArgs);
+        Assert.Equal([exeName, "--run", "--force", "--override-guard", "--data-root", b.Data], hintArgs);
+        var third = await RunAsync(hintArgs[1..]);
         Assert.Equal(0, third.ExitCode);
         Assert.Equal("完了 (すべて成功)", third.Lines[^1]);
         Assert.Equal(["c.txt"], Directory.GetFiles(b.Mirror).Select(Path.GetFileName));
     }
 
     [Theory]
-    [InlineData(null, "--run --force --override-guard")]
-    [InlineData(@"C:\data", @"--run --force --override-guard --data-root C:\data")]
-    [InlineData(@"C:\my data", @"--run --force --override-guard --data-root ""C:\my data""")]
+    [InlineData(null, "TNDBackup.exe --run --force --override-guard")]
+    [InlineData(@"C:\data", @"TNDBackup.exe --run --force --override-guard --data-root C:\data")]
+    [InlineData(@"C:\my data", @"TNDBackup.exe --run --force --override-guard --data-root ""C:\my data""")]
     // 閉じの " の直前の \ は 2 つにする (1 つだと " が打ち消されて引数が閉じない)
-    [InlineData(@"C:\my data\", @"--run --force --override-guard --data-root ""C:\my data\\""")]
+    [InlineData(@"C:\my data\", @"TNDBackup.exe --run --force --override-guard --data-root ""C:\my data\\""")]
     public void GuardOverrideCommand_KeepsDataRoot_AsOneArgument(string? dataRoot, string expected)
     {
-        Assert.Equal(expected, CliArguments.GuardOverrideCommand(dataRoot));
+        Assert.Equal(expected, HeadlessArguments.GuardOverrideCommand("TNDBackup.exe", dataRoot));
+        Assert.Equal("TNDBackup.exe", SplitCommandLine(expected)[0]); // 先頭は exe の名前
         if (dataRoot is not null)
             Assert.Equal(dataRoot, SplitCommandLine(expected)[^1]); // 分け直すと元の値に戻る
     }
 
+    sealed class RecordingObserver : IRunObserver
+    {
+        public List<(RunReport Report, RunState After, bool Recorded)> Calls { get; } = [];
+        public void Completed(BackupSettings s, RunReport r, RunState after, bool recorded) => Calls.Add((r, after, recorded));
+    }
+
+    sealed class ThrowingObserver : IRunObserver
+    {
+        public void Completed(BackupSettings s, RunReport r, RunState after, bool recorded)
+            => throw new InvalidOperationException("observer failed");
+    }
+
+    /// <summary>保存先 (目印つき) と、ファイルを 1 つ持つ元フォルダー (表示名 Docs) の設定を書いた置き場。</summary>
+    static Backup WithDestinationAndOneSource()
+    {
+        var b = new Backup();
+        b.WriteSource("a.txt", "hello");
+        return b;
+    }
+
+    [Fact]
+    public async Task Run_CallsObserver_WithSavedState()
+    {
+        var b = WithDestinationAndOneSource();
+        var obs = new RecordingObserver();
+        var exit = await HeadlessRun.RunAsync(["--run", "--data-root", b.Data], TextWriter.Null, obs);
+        Assert.Equal(0, exit);
+        var call = Assert.Single(obs.Calls);
+        Assert.True(call.Recorded);
+        Assert.Equal(StateStore.Load(Path.Combine(b.Data, "state.json")), call.After);
+    }
+
+    [Fact]
+    public async Task DryRun_CallsObserver_NotRecorded_AndWritesNoState()
+    {
+        var b = WithDestinationAndOneSource();
+        var obs = new RecordingObserver();
+        await HeadlessRun.RunAsync(["--dry-run", "--data-root", b.Data], TextWriter.Null, obs);
+        var call = Assert.Single(obs.Calls);
+        Assert.False(call.Recorded);
+        Assert.True(call.Report.DryRun);
+        Assert.Throws<FileNotFoundException>(() => File.GetAttributes(Path.Combine(b.Data, "state.json")));
+    }
+
+    [Fact]
+    public async Task ObserverThrows_DoesNotChangeExitCode()
+    {
+        var b = WithDestinationAndOneSource();
+        var exit = await HeadlessRun.RunAsync(["--run", "--data-root", b.Data], TextWriter.Null, new ThrowingObserver());
+        Assert.Equal(0, exit);
+        Assert.Contains("観測", File.ReadAllText(Directory.GetFiles(Path.Combine(b.Data, "logs"), "app-*.log").Single()));
+    }
+
     /// <summary>
-    /// コマンドラインの文字列を、Windows (CommandLineToArgvW / C ランタイム) の規則で引数に分ける (CliArguments.QuoteArg の逆)。
+    /// コマンドラインの文字列を、Windows (CommandLineToArgvW / C ランタイム) の規則で引数に分ける (HeadlessArguments.QuoteArg の逆)。
     /// 引用の外の空白で区切る。" の直前の \ が 2n 個なら \ n 個 + 引用の開閉、2n+1 個なら \ n 個 + 文字の "。
     /// " が続かない \ はそのまま。
     /// </summary>

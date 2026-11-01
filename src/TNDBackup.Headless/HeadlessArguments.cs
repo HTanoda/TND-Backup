@@ -1,15 +1,20 @@
-namespace TNDBackup.Cli;
+namespace TNDBackup.Headless;
 
+/// <summary>
+/// 画面なし実行 (--run / --dry-run) の引数。開発用の TNDBackup.Cli.exe と配布物の TNDBackup.exe が同じ規則で読む。
+/// 案内の文 (使い方、歯止めの実行し直し) は起動した exe の名前で組み立てる。
+/// </summary>
 /// <param name="DryRun">--dry-run (お試し実行)。false なら --run。</param>
 /// <param name="Force">--force (間引きを無視)。--run のときだけ。</param>
 /// <param name="OverrideGuard">--override-guard (大量の変更の歯止めを外す)。--run のときだけ。</param>
 /// <param name="DataRoot">--data-root の値。null なら既定の置き場。</param>
-internal sealed record CliArguments(bool DryRun, bool Force, bool OverrideGuard, string? DataRoot)
+public sealed record HeadlessArguments(bool DryRun, bool Force, bool OverrideGuard, string? DataRoot)
 {
-    public const string Usage =
-        """
-        使い方: TNDBackup.Cli.exe --run [--force] [--override-guard] [--data-root <フォルダー>]
-                TNDBackup.Cli.exe --dry-run [--data-root <フォルダー>]
+    /// <param name="exeName">起動した exe のファイル名 (TNDBackup.exe など)。</param>
+    public static string Usage(string exeName) =>
+        $"""
+        使い方: {exeName} --run [--force] [--override-guard] [--data-root <フォルダー>]
+                {exeName} --dry-run [--data-root <フォルダー>]
           --run             バックアップを実行します (前回の成功から間もなければ実行しません)
           --force           間引きを無視して実行します
           --override-guard  大量の変更の歯止めを外して実行します
@@ -24,7 +29,7 @@ internal sealed record CliArguments(bool DryRun, bool Force, bool OverrideGuard,
     /// 同じ引数の重複と、値の無い --data-root も null。--data-root の直後が "--" で始まるときも値とは見なさない
     /// (「--run --data-root --dry-run」を、.\--dry-run を置き場にした本番実行にしない)。
     /// </summary>
-    public static CliArguments? Parse(IReadOnlyList<string> args)
+    public static HeadlessArguments? Parse(IReadOnlyList<string> args)
     {
         bool run = false, dryRun = false, force = false, overrideGuard = false;
         string? dataRoot = null;
@@ -55,20 +60,21 @@ internal sealed record CliArguments(bool DryRun, bool Force, bool OverrideGuard,
 
         if (run == dryRun) return null;
         if (dryRun && (force || overrideGuard)) return null;
-        return new CliArguments(dryRun, force, overrideGuard, dataRoot);
+        return new HeadlessArguments(dryRun, force, overrideGuard, dataRoot);
     }
 
     static bool IsValue(string arg) => !string.IsNullOrWhiteSpace(arg) && !arg.StartsWith("--", StringComparison.Ordinal);
 
     /// <summary>
-    /// 歯止めで止めた対象を、確かめたうえで実行し直すための引数。歯止めで飛ばした実行も「成功 (警告あり)」で
+    /// 歯止めで止めた対象を、確かめたうえで実行し直すためのコマンド。歯止めで飛ばした実行も「成功 (警告あり)」で
     /// 最終成功が進むので、--force が無いと直後の再実行は間引かれる。--data-root で起動していたら
-    /// その置き場 (完全パス) も付ける。
+    /// その置き場 (完全パス) も付ける。先頭は起動した exe の名前 (開発用の Cli と配布物の exe で打つ名前が違う)。
     /// </summary>
-    public static string GuardOverrideCommand(string? dataRoot)
+    /// <param name="exeName">起動した exe のファイル名 (TNDBackup.exe など)。</param>
+    public static string GuardOverrideCommand(string exeName, string? dataRoot)
         => dataRoot is null
-            ? "--run --force --override-guard"
-            : $"--run --force --override-guard --data-root {QuoteArg(dataRoot)}";
+            ? $"{QuoteArg(exeName)} --run --force --override-guard"
+            : $"{QuoteArg(exeName)} --run --force --override-guard --data-root {QuoteArg(dataRoot)}";
 
     /// <summary>空白を含む値を、コマンドラインの 1 つの引数として引用する。</summary>
     internal static string QuoteArg(string value)

@@ -3,16 +3,16 @@ using TNDBackup.Core.Robocopy;
 using TNDBackup.Core.Run;
 using TNDBackup.Core.Settings;
 
-namespace TNDBackup.Cli;
+namespace TNDBackup.Headless;
 
-/// <summary>RunReport を標準出力の行にする (I/O はしない)。</summary>
-internal static class ReportText
+/// <summary>RunReport を標準出力の行にする (I/O はしない)。画面の「今回の結果」も同じ文言を使う。</summary>
+public static class ReportText
 {
     /// <summary>
     /// 対象ごとの行。複製した (またはお試しで見込んだ) 対象と失敗した対象を設定の順に、
     /// 次に飛ばした対象 (歯止め以外)、最後に歯止めで止めた対象。
     /// </summary>
-    /// <param name="guardOverrideCommand">歯止めで止めた対象の行に添える、実行し直すための引数 (呼び出し側が組み立てる)。</param>
+    /// <param name="guardOverrideCommand">歯止めで止めた対象の行に添える、実行し直すためのコマンド (呼び出し側が HeadlessArguments.GuardOverrideCommand で組み立てる)。</param>
     public static IEnumerable<string> SourceLines(RunReport report, string guardOverrideCommand)
     {
         foreach (var s in report.Sources.Where(s => s.Skip == SkipReason.None))

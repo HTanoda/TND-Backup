@@ -36,7 +36,7 @@ dotnet publish src/TNDBackup.Cli -c Release -r win-x64 --self-contained
 ```
 
 - テストは現在 450 件合格。統合テストは実 `robocopy.exe` を使う (`[Trait("Category","Integration")]`)。
-- enum の switch 式は既定の腕 (`_`) を書かずに全部の値を並べる (`Directory.Build.props` で CS8509 をエラー、CS8524 を抑止)。`NotRunReason` / `SkipReason` / `SettingsIssue` に値を足すと、文言 (Cli の `ReportText`) と `StateStore` の書き忘れがビルドで止まる。
+- enum の switch 式は既定の腕 (`_`) を書かずに全部の値を並べる (`Directory.Build.props` で CS8509 をエラー、CS8524 を抑止)。`NotRunReason` / `SkipReason` / `SettingsIssue` に値を足すと、文言 (Headless の `ReportText`) と `StateStore` の書き忘れがビルドで止まる。
 - 手動確認 (保存先が未設定の状態): 「実行しませんでした (保存先が設定されていません)」、終了コード 2。
 - Cli の引数: `--run [--force] [--override-guard]` / `--dry-run` / `--data-root <フォルダー>`。終了コード 0 成功、1 失敗あり、2 実行せず。
 - publish のコマンドは計画 2 で確定する (WinUI 3 とインストーラーの形に合わせる)。
@@ -60,7 +60,8 @@ src/TNDBackup.Core/                ロジック (UI 非依存)
   Sources/                         元フォルダーの判定・表示名・包含関係
   Robocopy/                        引数、起動、一覧と集計の読み取り
   Run/                             歯止め・退避・整理・間引き・BackupRunner・RunReport
-src/TNDBackup.Cli/                 画面なし実行 (--run / --dry-run)
+src/TNDBackup.Headless/            画面なし実行の中身 (引数・手順・文言・IRunObserver)。Cli と配布物の exe が共有
+src/TNDBackup.Cli/                 開発用の入口 (--run / --dry-run)。HeadlessRun を呼ぶだけ
 tests/TNDBackup.Core.Tests/        xUnit (Fakes/、Integration/)
 docs/                              HANDOFF.md、superpowers/specs、superpowers/plans
 ```

@@ -30,7 +30,7 @@ dotnet run --project src/TNDBackup.Cli -- --dry-run --data-root %TEMP%\tndb-manu
 
 ## 計画 2 で使う Core のエントリ
 
-使い方の手本は `src/TNDBackup.Cli/CliApp.cs`。画面側もこの順に組み立てる。
+使い方の手本は `src/TNDBackup.Headless/HeadlessRun.cs`。画面側もこの順に組み立てる。
 
 | 型 | 役割 |
 |---|---|
@@ -49,7 +49,7 @@ dotnet run --project src/TNDBackup.Cli -- --dry-run --data-root %TEMP%\tndb-manu
 - `RunAsync` の取り消しは各境界で確認される。`OperationCanceledException` が出たら、報告も状態の保存もしない (次回は間引かれずに実行される = 安全側)。
 - 実行の結果を `state.json` に残す前に、複製は済んでいる。保存に失敗したら「実行の結果を記録できませんでした」と案内し、複製の失敗とは言い分ける。
 - UI の文言は `NotRunReason.NoDestinationConfigured` を「未設定か正しくありません」と書く (下の保留を参照)。
-- 文言の手本は `src/TNDBackup.Cli/ReportText.cs`。enum の switch 式は既定の腕 (`_`) を書かずに全部の値を並べる (`Directory.Build.props` で漏れ CS8509 をエラーにしてある)。理由を足したら画面側の switch もビルドで止まる。
+- 文言の手本は `src/TNDBackup.Headless/ReportText.cs`。enum の switch 式は既定の腕 (`_`) を書かずに全部の値を並べる (`Directory.Build.props` で漏れ CS8509 をエラーにしてある)。理由を足したら画面側の switch もビルドで止まる。
 - 実行の排他 (`RunLock`、名前付き Mutex) は `RunAsync` の中で取る。画面の「今すぐバックアップ」と予約の実行が重なると、後から来たほうが `NotRun(AnotherRunInProgress)` で返る (待たない)。この報告は dry run と同じく `StateStore.Apply` / `Save` しない (先の実行の記録を古い状態で上書きしないため。Cli の取り決め)。
 - 対象 0 件は `NotRun(NoSourcesConfigured)` になる。初回起動 (settings が無い) の案内は画面側で別に扱う (Clamp が不正な対象を黙って落とす件は計画 2 の UI の入力検証で扱い、Clamp に ILogger は足していない)。
 
