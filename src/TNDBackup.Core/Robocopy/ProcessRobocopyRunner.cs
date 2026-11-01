@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using TNDBackup.Core.Logging;
 
 namespace TNDBackup.Core.Robocopy;
 
@@ -12,18 +13,29 @@ public sealed class ProcessRobocopyRunner : IRobocopyRunner
 
     readonly Action<Process> _kill;
     readonly TimeSpan _stopWait;
+    readonly ILogger _log;
+    readonly Func<ProcessStartInfo, Process?> _start;
 
-    public ProcessRobocopyRunner()
-        : this(p => p.Kill(entireProcessTree: true), DefaultStopWait)
+    /// <param name="log">起動できなかった理由の書き出し先。省略時は何も書かない。</param>
+    public ProcessRobocopyRunner(ILogger? log = null)
+        : this(p => p.Kill(entireProcessTree: true), DefaultStopWait, log, Process.Start)
     {
     }
 
     /// <param name="kill">取り消し時にプロセスを止める処理 (テストの差し込み口)。</param>
     /// <param name="stopWait">止めたあと終了を待つ時間と、標準出力の読み捨ての終わりを待つ時間。</param>
     internal ProcessRobocopyRunner(Action<Process> kill, TimeSpan stopWait)
+        : this(kill, stopWait, null, Process.Start)
+    {
+    }
+
+    /// <param name="start">プロセスを起動する処理 (テストの差し込み口)。</param>
+    internal ProcessRobocopyRunner(Action<Process> kill, TimeSpan stopWait, ILogger? log, Func<ProcessStartInfo, Process?> start)
     {
         _kill = kill;
         _stopWait = stopWait;
+        _log = log ?? new NullLogger();
+        _start = start;
     }
 
     /// <exception cref="OperationCanceledException">取り消され、robocopy の終了を確かめた (または起動していない)。</exception>
@@ -45,15 +57,19 @@ public sealed class ProcessRobocopyRunner : IRobocopyRunner
         Process? p;
         try
         {
-            p = Process.Start(psi);
+            p = _start(psi);
         }
-        catch (Exception)
+        catch (Exception e)
         {
             // 起動できなかった (robocopy.exe が無い・開けない等)。呼び出し側は 16 を失敗として扱う。
+            _log.Error("robocopy", "robocopy.exe を起動できませんでした。", e);
             return RobocopyExitCode.Fatal;
         }
         if (p is null)
+        {
+            _log.Error("robocopy", "robocopy.exe を起動できませんでした (プロセスが作られませんでした)。");
             return RobocopyExitCode.Fatal;
+        }
 
         using (p)
         {

@@ -76,6 +76,25 @@ public class ProcessRobocopyRunnerTests
         }
     }
 
+    [Fact]
+    public async Task RunAsync_StartThrows_LogsReason_AndReturnsFatal()
+    {
+        var log = new RecordingLogger();
+        var r = new ProcessRobocopyRunner(p => p.Kill(true), TimeSpan.FromSeconds(1), log,
+                                          _ => throw new Win32Exception(2, "見つかりません"));
+        Assert.Equal(16, await r.RunAsync([@"C:\a", @"C:\b", "/L"], CancellationToken.None));
+        Assert.Contains(log.Entries, e => e.Level == "ERROR" && e.Module == "robocopy" && e.Exception is Win32Exception);
+    }
+
+    [Fact]
+    public async Task RunAsync_StartReturnsNull_LogsReason_AndReturnsFatal()
+    {
+        var log = new RecordingLogger();
+        var r = new ProcessRobocopyRunner(p => p.Kill(true), TimeSpan.FromSeconds(1), log, _ => null);
+        Assert.Equal(16, await r.RunAsync([@"C:\a", @"C:\b", "/L"], CancellationToken.None));
+        Assert.Contains(log.Entries, e => e.Level == "ERROR" && e.Module == "robocopy" && e.Exception is null);
+    }
+
     static bool HasExited(int pid)
     {
         try
