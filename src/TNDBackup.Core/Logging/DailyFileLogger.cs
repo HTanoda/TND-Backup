@@ -12,6 +12,12 @@ namespace TNDBackup.Core.Logging;
 /// 待ってやり直し、それでも書けなければその行はあきらめる (<see cref="TryError"/> は null)。
 /// 例外の詳細の複数行は 1 回の書き込みにまとめ、ほかのプロセスの行と混ざらないようにする。
 /// </para>
+/// <para>
+/// 開いて書いて閉じる区間は名前付き Mutex (<c>Global\TNDBackup.Log</c>、作れなければ <c>Local\TNDBackup.Log</c>) で
+/// プロセスをまたいで直列化する。追記の位置は開いた時点の末尾なので、同時に開いた 2 つの書き込みは同じ位置に重なり、
+/// 片方の行が消える。待つのは最大 2 秒で、取れなければそのまま書く (ログを落とすより競合のほうがまし)。
+/// 相手が持ったまま終了した (AbandonedMutexException) ときは取れたものとして扱う。
+/// </para>
 /// </summary>
 public sealed class DailyFileLogger : ILogger, IDisposable
 {
@@ -19,12 +25,15 @@ public sealed class DailyFileLogger : ILogger, IDisposable
     private const int RetryDelayMilliseconds = 15;
     private const int ErrorSharingViolation = 32;
     private const int ErrorLockViolation = 33;
+    private const int MutexWaitMilliseconds = 2000;
 
     private static readonly UTF8Encoding Utf8NoBom = new(false);
+    private static readonly string[] MutexNames = [@"Global\TNDBackup.Log", @"Local\TNDBackup.Log"];
 
     private readonly object _gate = new();
     private readonly string _directory;
     private readonly Func<DateTime> _clock;
+    private readonly Mutex? _crossProcess;
     private bool _disposed;
 
     public DailyFileLogger(string directory, Func<DateTime>? clock = null)
@@ -32,6 +41,40 @@ public sealed class DailyFileLogger : ILogger, IDisposable
         _directory = Path.GetFullPath(directory);
         _clock = clock ?? (() => DateTime.Now);
         Directory.CreateDirectory(_directory);
+        _crossProcess = OpenSharedMutex();
+    }
+
+    /// <summary>名前付き Mutex を開く (無ければ作る)。Global が駄目なら Local、それも駄目なら null (直列化なしで書く)。</summary>
+    private static Mutex? OpenSharedMutex()
+    {
+        foreach (var name in MutexNames)
+        {
+            try
+            {
+                return new Mutex(initiallyOwned: false, name);
+            }
+            catch (Exception e) when (e is UnauthorizedAccessException or IOException or WaitHandleCannotBeOpenedException)
+            {
+                // 次の名前を試す
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>Mutex を待つ。取れたら true (呼び出し側が手放す)。取れない・Mutex が無いなら false (直列化なしで書く)。</summary>
+    private bool AcquireCrossProcess()
+    {
+        if (_crossProcess is null)
+            return false;
+        try
+        {
+            return _crossProcess.WaitOne(MutexWaitMilliseconds);
+        }
+        catch (AbandonedMutexException)
+        {
+            return true;   // 前の持ち主が手放さずに終わった。所有権はこちらに移っている
+        }
     }
 
     public void Info(string module, string message) => Write("INFO", module, message);
@@ -55,27 +98,36 @@ public sealed class DailyFileLogger : ILogger, IDisposable
             var path = Path.Combine(_directory, AppPaths.LogFileName(now));
             var bytes = Utf8NoBom.GetBytes(Format(now, level, module, message, ex));
 
-            for (var attempt = 0; ; attempt++)
+            var held = AcquireCrossProcess();
+            try
             {
-                try
+                for (var attempt = 0; ; attempt++)
                 {
-                    // 開いてすぐ 1 回で書く (追記の位置は開いた時点の末尾。開いてから書くまでを短くする)。
-                    using (var stream = new FileStream(path, FileMode.Append, FileAccess.Write, FileShare.ReadWrite))
+                    try
                     {
-                        stream.Write(bytes);
-                    }
+                        // 開いてすぐ 1 回で書く (追記の位置は開いた時点の末尾。開いてから書くまでを短くする)。
+                        using (var stream = new FileStream(path, FileMode.Append, FileAccess.Write, FileShare.ReadWrite))
+                        {
+                            stream.Write(bytes);
+                        }
 
-                    return path;
+                        return path;
+                    }
+                    catch (IOException failure) when (IsSharingViolation(failure) && attempt < MaxRetries)
+                    {
+                        Thread.Sleep(RetryDelayMilliseconds);
+                    }
+                    catch (Exception failure) when (failure is IOException or UnauthorizedAccessException)
+                    {
+                        // ログの失敗で呼び出し側のエラー回復を止めない。次の行はまた開き直す。
+                        return null;
+                    }
                 }
-                catch (IOException failure) when (IsSharingViolation(failure) && attempt < MaxRetries)
-                {
-                    Thread.Sleep(RetryDelayMilliseconds);
-                }
-                catch (Exception failure) when (failure is IOException or UnauthorizedAccessException)
-                {
-                    // ログの失敗で呼び出し側のエラー回復を止めない。次の行はまた開き直す。
-                    return null;
-                }
+            }
+            finally
+            {
+                if (held)
+                    _crossProcess!.ReleaseMutex();
             }
         }
     }
@@ -102,12 +154,15 @@ public sealed class DailyFileLogger : ILogger, IDisposable
 
     private static string SingleLine(string value) => value.Replace('\r', ' ').Replace('\n', ' ');
 
-    /// <summary>ファイルは行ごとに閉じているので、閉じるものは無い。以後の書き込みを <see cref="ObjectDisposedException"/> にするだけ。</summary>
+    /// <summary>ファイルは行ごとに閉じているので、閉じるのは Mutex だけ。以後の書き込みは <see cref="ObjectDisposedException"/>。</summary>
     public void Dispose()
     {
         lock (_gate)
         {
+            if (_disposed)
+                return;
             _disposed = true;
+            _crossProcess?.Dispose();
         }
     }
 }

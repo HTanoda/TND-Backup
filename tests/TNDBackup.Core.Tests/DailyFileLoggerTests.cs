@@ -113,4 +113,36 @@ public class DailyFileLoggerTests
         log.Dispose();
         Assert.Throws<ObjectDisposedException>(() => log.TryError("run", "閉じたあと"));
     }
+
+    // 画面を出す起動と予約の実行 (別のプロセス) が同時に追記しても、行が欠けたり重なって壊れたりしないこと。
+    // 別のインスタンスはロックを共有しないので、プロセスをまたぐ場合と同じ形になる。
+    [Fact]
+    public void ConcurrentWriters_LoseNoLines()
+    {
+        const int PerWriter = 200;
+        var dir = TestDir.New();
+        var clock = () => new DateTime(2026, 10, 22, 8, 0, 0);
+        using var a = new DailyFileLogger(dir, clock);
+        using var b = new DailyFileLogger(dir, clock);
+        using var start = new Barrier(2);
+        void Run(DailyFileLogger log, string module)
+        {
+            start.SignalAndWait();
+            for (var i = 0; i < PerWriter; i++)
+                log.Info(module, $"line {i:D3} " + new string('x', 80));
+        }
+
+        var ta = new Thread(() => Run(a, "app"));
+        var tb = new Thread(() => Run(b, "headless"));
+        ta.Start();
+        tb.Start();
+        ta.Join();
+        tb.Join();
+
+        var lines = File.ReadAllLines(Path.Combine(dir, "app-20261022.log"));
+        var expected = new[] { "app", "headless" }
+            .SelectMany(m => Enumerable.Range(0, PerWriter).Select(i => $"2026-10-22 08:00:00 [INFO] {m}: line {i:D3} " + new string('x', 80)))
+            .Order(StringComparer.Ordinal);
+        Assert.Equal(expected, lines.Order(StringComparer.Ordinal));
+    }
 }
