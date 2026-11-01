@@ -19,8 +19,8 @@ namespace TNDBackup.App;
 /// <item>それ以外の引数: 使い方を出して 2。</item>
 /// <item>引数なし: 画面を出す (2 つ目の起動は 1 つ目を前に出して 0 で終わる)。</item>
 /// </list>
-/// WinExe なので、エクスプローラーから起動したときはコンソールが無い (出力はどこにも出ない)。
-/// コンソールから起動したときは標準出力を引き継ぐ。AttachConsole / AllocConsole はしない
+/// WinExe なのでコンソールを持たない。標準出力が見えるのは、起動側が出力をリダイレクトしたとき
+/// (パイプ・ファイル) だけ。AttachConsole / AllocConsole はしない
 /// (予約は画面を出さずに走らせる。結果はどのみちログに書かれる)。
 /// </summary>
 public static class Program
