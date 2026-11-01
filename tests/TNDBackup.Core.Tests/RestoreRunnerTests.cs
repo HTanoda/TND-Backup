@@ -322,6 +322,54 @@ public class RestoreRunnerTests
         Assert.Equal("3", File.ReadAllText(Path.Combine(src, "new.txt")));
     }
 
+    /// <summary>
+    /// SkipExisting: 確かめた時点では無かった先に、コピーまでの間にファイルが現れた。上書き禁止でコピーするので
+    /// 「既に在る」で失敗し、それを飛ばした (在ると確かめた) に数える。現れたファイルの中身は変えない。
+    /// </summary>
+    [Fact]
+    public async Task SkipExisting_FileAppearsAfterProbe_IsSkipped_NotOverwritten()
+    {
+        var dest = TestDir.New();
+        var src = TestDir.New();
+        var a = Backup(dest, "Documents", "a.txt", "from backup");
+        var sources = new Dictionary<string, string> { ["Documents"] = src };
+        var overwrites = new List<bool>();
+        static FileAttributes Missing(string path) => throw new FileNotFoundException("差し込み: 無い", path);
+        void Copy(string from, string to, bool overwrite)
+        {
+            overwrites.Add(overwrite);
+            File.WriteAllText(to, "appeared");                                  // 確かめた後に利用者が作った
+            if (!overwrite)
+                throw new IOException("ファイルが既に存在します (差し込み)", unchecked((int)0x80070050));
+            File.Copy(from, to, overwrite);
+        }
+
+        var r = await new RestoreRunner(new NullLogger(), Copy, Missing)
+            .RestoreAsync([a], RestoreMode.ToOriginal, null, sources, ConflictPolicy.SkipExisting, null, CancellationToken.None);
+
+        Assert.Equal(new[] { false }, overwrites);
+        Assert.Equal(0, r.Restored);
+        Assert.Equal(1, r.Skipped);
+        Assert.Empty(r.Failures);
+        Assert.Equal("appeared", File.ReadAllText(Path.Combine(src, "a.txt")));
+    }
+
+    /// <summary>上の判定の前提: 既定のコピー (File.Copy、上書き禁止、\\?\ 付き) は先が在ると HResult 0x80070050 の IOException を投げる。</summary>
+    [Fact]
+    public void FileCopy_NoOverwrite_ExistingTarget_ThrowsFileExistsHResult()
+    {
+        var dir = TestDir.New();
+        var from = Path.Combine(dir, "from.txt");
+        var to = Path.Combine(dir, "to.txt");
+        File.WriteAllText(from, "new");
+        File.WriteAllText(to, "old");
+
+        var e = Assert.ThrowsAny<IOException>(() => File.Copy(@"\\?\" + from, @"\\?\" + to, overwrite: false));
+
+        Assert.Equal(unchecked((int)0x80070050), e.HResult);
+        Assert.Equal("old", File.ReadAllText(to));
+    }
+
     [Fact]
     public void CountConflicts_CountsExistingOnly()
     {

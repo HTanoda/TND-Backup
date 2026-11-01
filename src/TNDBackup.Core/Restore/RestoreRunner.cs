@@ -25,6 +25,7 @@ public sealed record RestoreResult(int Restored, int Skipped, IReadOnlyList<(Res
 ///   設定したフォルダーなので含めない) と、先のファイル本体が実リンク (FolderSizeEstimator.IsRealLink の規則) なら書かない。
 /// - ToOriginal で元の根が無い・フォルダーでない・見に行けないときは、その表示名の項目をすべて失敗にし、何も作らない。
 /// - 先のファイル本体を見に行けないときは、上書きの方針によらずその項目を失敗にして書かない (Skipped には数えない)。
+/// - SkipExisting は上書き禁止でコピーする。確かめた後に先へ現れたファイルは「既に在る」で失敗し、Skipped に数える。
 /// - 存在の判定は例外の種類で行う: FileNotFound / DirectoryNotFound だけを「無い」と読む。
 /// - コピーが成功を返しても、先の大きさがコピー直前の元の大きさと一致すると確かめるまで復元したと数えない (§7-5)。
 /// 全ファイル操作は \\?\ 付きのパスで行う (260 文字超と、末尾の空白・ピリオドを持つ名前)。
@@ -248,9 +249,20 @@ public sealed class RestoreRunner
             return Outcome.Failed(e.Message);
         }
 
+        // SkipExisting は上書き禁止でコピーする: 確かめた後に先へ現れたファイルを上書きしない。
+        var overwrite = conflicts switch
+        {
+            ConflictPolicy.Overwrite => true,
+            ConflictPolicy.SkipExisting => false,
+        };
         try
         {
-            _copy(src, dst, true);
+            _copy(src, dst, overwrite);
+        }
+        catch (IOException e) when (!overwrite && IsAlreadyExists(e))
+        {
+            _log.Info(Module, $"確かめた後に復元先へ現れたので飛ばしました: {entry.DisplayName}\\{entry.RelativePath}");
+            return Outcome.Skip;
         }
         catch (Exception e)
         {
@@ -317,6 +329,12 @@ public sealed class RestoreRunner
         }
         return null;
     }
+
+    private const int ErrorFileExists = unchecked((int)0x80070050);
+    private const int ErrorAlreadyExists = unchecked((int)0x800700B7);
+
+    /// <summary>上書き禁止のコピーが「既に在る」(ERROR_FILE_EXISTS / ERROR_ALREADY_EXISTS) で失敗したか。</summary>
+    private static bool IsAlreadyExists(IOException e) => e.HResult is ErrorFileExists or ErrorAlreadyExists;
 
     private enum EntryState { Plain, Missing, Link, Unreadable }
 
