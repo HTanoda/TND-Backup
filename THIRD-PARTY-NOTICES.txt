@@ -1,0 +1,123 @@
+TND Backup - THIRD-PARTY NOTICES / 第三者ソフトウェアの表示
+
+TND Backup itself is licensed under the MIT License (see LICENSE).
+Copyright (c) 2026 HIROKI TANODA (TND). All rights reserved.
+
+The installer (TNDBackup-Setup-<version>.exe) and the installed folder include the
+third-party components listed below. Each component is distributed under its own
+license terms, which are reproduced or referenced here.
+
+インストーラーとインストール先のフォルダーには、下の第三者のソフトウェアが含まれます。
+それぞれのライセンスに従って同梱しています。
+
+======================================================================
+1. .NET Runtime (self-contained, win-x64)
+======================================================================
+Files: coreclr.dll, System.*.dll, Microsoft.*.dll from the .NET runtime, and others
+Copyright (c) .NET Foundation and Contributors
+License: MIT License (text in section A below)
+Source: https://github.com/dotnet/runtime
+
+======================================================================
+2. C#/WinRT runtime and Windows SDK projection
+======================================================================
+Files: WinRT.Runtime.dll, Microsoft.Windows.SDK.NET.dll
+Copyright (c) Microsoft Corporation
+License: MIT License (text in section A below)
+Source: https://github.com/microsoft/CsWinRT
+
+======================================================================
+3. CommunityToolkit.Mvvm 8.4.2
+======================================================================
+Files: CommunityToolkit.Mvvm.dll
+Copyright (c) .NET Foundation and Contributors
+License: MIT License (text in section A below)
+Source: https://github.com/CommunityToolkit/dotnet
+
+======================================================================
+4. Windows App SDK 2.5.1 (WinUI 3 and the Windows App SDK runtime, self-contained)
+======================================================================
+Files: Microsoft.WindowsAppRuntime.*.dll, Microsoft.UI.Xaml.dll, Microsoft.WinUI.dll,
+       Microsoft.InteractiveExperiences.Projection.dll, the language resource folders
+       (*.mui), the SDK's *.pri files (other than TNDBackup.pri), and the other files placed next to the
+       application by the Microsoft.WindowsAppSDK NuGet packages.
+       Also: Microsoft.WindowsAppRuntime.Insights.Resource.dll (FileVersion 2.5.1.0).
+       This file is part of the Windows App SDK 2.5.1 runtime. It is shipped next to
+       TNDBackup.exe as a workaround for a known issue of the self-contained deployment
+       (microsoft/WindowsAppSDK #6071 / #6774), in which the file is not copied to the
+       output and toast notification registration fails.
+Copyright (c) Microsoft Corporation
+License: The Windows App SDK binaries are distributed by Microsoft under the
+         "MICROSOFT SOFTWARE LICENSE TERMS - MICROSOFT WINDOWS APP SDK"
+         (included in the Microsoft.WindowsAppSDK NuGet package as license.txt;
+         section 3 "Distributable Code"). The source code of the Windows App SDK
+         project is published under the MIT License.
+Source: https://github.com/microsoft/WindowsAppSDK
+
+======================================================================
+5. Microsoft Edge WebView2 SDK 1.0.3719.77 (dependency of the Windows App SDK)
+======================================================================
+Files: Microsoft.Web.WebView2.Core.dll, Microsoft.Web.WebView2.Core.Projection.dll,
+       WebView2Loader.dll
+TND Backup does not display web content. These files are included because the
+Windows App SDK depends on them.
+
+Copyright (C) Microsoft Corporation. All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+   * Redistributions of source code must retain the above copyright
+notice, this list of conditions and the following disclaimer.
+   * Redistributions in binary form must reproduce the above
+copyright notice, this list of conditions and the following disclaimer
+in the documentation and/or other materials provided with the
+distribution.
+   * The name of Microsoft Corporation, or the names of its contributors
+may not be used to endorse or promote products derived from this
+software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+======================================================================
+6. Build-time only (not included in the installed application)
+======================================================================
+- Microsoft.Windows.SDK.BuildTools 10.0.28000.2705
+  Used at build time (resource compiler and SDK tools). Licensed under the
+  Microsoft Software License Terms for the Windows SDK (https://aka.ms/WinSDKLicenseURL).
+- Inno Setup 7 (https://jrsoftware.org/isinfo.php)
+  Used to build the installer. The installer and uninstaller programs are produced
+  by Inno Setup. Copyright (C) 1997-2026 Jordan Russell, Portions Copyright (C)
+  2000-2026 Martijn Laan. Distributed under the Inno Setup License.
+
+======================================================================
+A. MIT License (applies to sections 1, 2 and 3)
+======================================================================
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

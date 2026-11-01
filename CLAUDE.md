@@ -9,9 +9,9 @@ Windows 用のバックアップツール (Windows のファイル履歴の置�
 - 想定利用者: 作者本人、同僚、不特定の公開利用者 (GitHub で配布)
 - 設置先 PC / 共有フォルダ: 利用者の PC (x64 Windows)。保存先は利用者が選ぶ外付けドライブ・NAS など
 - 採用ランタイム: .NET 10 self-contained (win-x64)。コピーの実体は Windows 標準の `robocopy.exe`
-- 採用 UI 形態: WinUI 3 (計画 2 で作る)。現在は画面なしのコンソール `TNDBackup.Cli` のみ
+- 採用 UI 形態: WinUI 3 (Windows App SDK 2.5.1、unpackaged、self-contained) の `TNDBackup.exe` 1 本。引数なしで画面 (状態・設定・復元)、`--run` / `--dry-run` / `--unregister-task` / `--unregister-notifications` は画面を出さずに処理する (予約はこの exe の `--run` を呼ぶ)。`TNDBackup.Cli` は開発用のコンソールで、配布物に入れない
 - 採用 DB / データ保存方式: DB なし。`%LOCALAPPDATA%\TND\TNDBackup\` の JSON (`settings.json` / `state.json`)
-- 配布方式: Inno Setup 7 のインストーラー + GitHub Releases (計画 2)
+- 配布方式: Inno Setup 7 のインストーラー `TNDBackup-Setup-<版>.exe` (`installer\setup.iss`、利用者権限、既定のインストール先 `%LOCALAPPDATA%\Programs\TND Backup`、AppId = `AppIdentity.Guid` で以後変更しない) を GitHub Releases (`https://github.com/HTanoda/TND-Backup`) に置く。コード署名はしない
 
 ## このプロジェクト固有の追加ルール
 
@@ -32,14 +32,17 @@ dotnet build TNDBackup.sln -c Debug
 dotnet test tests/TNDBackup.Core.Tests -c Debug
 dotnet test tests/TNDBackup.Core.Tests -c Debug --filter "Category=Integration"
 dotnet run --project src/TNDBackup.Cli -- --dry-run --data-root %TEMP%\tndb-manual
-dotnet publish src/TNDBackup.Cli -c Release -r win-x64 --self-contained
+powershell -File installer\build.ps1
 ```
 
-- テストは現在 450 件合格。統合テストは実 `robocopy.exe` を使う (`[Trait("Category","Integration")]`)。
+- ビルドは `-p:Platform=x64` 付きと指定なしの両方で 0 警告を保つ。
+- テストは現在 756 件合格 (統合 29 件を含む、2026-11-01 の実測)。統合テストは実 `robocopy.exe` を使う (`[Trait("Category","Integration")]`)。
+- 配布物のビルドは `powershell -File installer\build.ps1` だけ (`Directory.Build.props` の `Version` を読み、`dotnet publish src\TNDBackup.App -c Release -r win-x64 --self-contained -p:Platform=x64 -o dist\publish` → 必要なファイル (`TNDBackup.exe` / `TNDBackup.pri` / `Microsoft.WindowsAppRuntime.Insights.Resource.dll` / `Assets\app.ico`) があり `TNDBackup.Cli` が無いことを確かめる → ISCC → `dist\TNDBackup-Setup-<版>.exe`)。**`PublishTrimmed` を使わない** (予約の COM を `dynamic` で呼んでいるため trimming で壊れる)。
+- `setup.iss` の `AppMutex` は画面の錠 (`SingleInstance.MutexName`) と画面なしの実行の錠 (`HeadlessLock.MutexName`) の実値。`AppIdentity.Guid` を変えるなら両方とも変わるので、変えない。
 - enum の switch 式は既定の腕 (`_`) を書かずに全部の値を並べる (`Directory.Build.props` で CS8509 をエラー、CS8524 を抑止)。`NotRunReason` / `SkipReason` / `SettingsIssue` に値を足すと、文言 (Headless の `ReportText`) と `StateStore` の書き忘れがビルドで止まる。
 - 手動確認 (保存先が未設定の状態): 「実行しませんでした (保存先が設定されていません)」、終了コード 2。
-- Cli の引数: `--run [--force] [--override-guard]` / `--dry-run` / `--data-root <フォルダー>`。終了コード 0 成功、1 失敗あり、2 実行せず。
-- publish のコマンドは計画 2 で確定する (WinUI 3 とインストーラーの形に合わせる)。
+- 画面なしの引数 (`TNDBackup.exe` と Cli で共通): `--run [--force] [--override-guard]` / `--dry-run` / `--data-root <フォルダー>`。終了コード 0 成功、1 失敗あり、2 実行せず。
+- 画面なしの実行のログのモジュール名は `headless` (計画 1 の `cli` から改名)。ほかに `run` (BackupRunner)、`toast` (通知) など。
 
 ## 壊しやすいところ
 
@@ -61,12 +64,13 @@ src/TNDBackup.Core/                ロジック (UI 非依存)
   Robocopy/                        引数、起動、一覧と集計の読み取り
   Run/                             歯止め・退避・整理・間引き・BackupRunner・RunReport
 src/TNDBackup.Headless/            画面なし実行の中身 (引数・手順・文言・IRunObserver)。Cli と配布物の exe が共有
-src/TNDBackup.Cli/                 開発用の入口 (--run / --dry-run)。HeadlessRun を呼ぶだけ
+src/TNDBackup.Cli/                 開発用の入口 (--run / --dry-run)。HeadlessRun を呼ぶだけ。配布物に入れない
+src/TNDBackup.App/                 配布物の TNDBackup.exe (WinUI 3。自前の Program.Main、画面、通知、Vendor\ の Insights DLL)
 tests/TNDBackup.Core.Tests/        xUnit (Fakes/、Integration/)
-docs/                              HANDOFF.md、superpowers/specs、superpowers/plans
+installer/                         setup.iss (Inno Setup 7)、build.ps1 (publish → ISCC)
+docs/                              HANDOFF.md、manual-test-checklist.md、releases/、superpowers/specs、superpowers/plans
+THIRD-PARTY-NOTICES.txt            同梱する第三者のソフトウェアのライセンス (インストール先にも入れる)
 ```
-
-計画 2 で `src/TNDBackup.App/` (WinUI 3) と `installer/` (Inno Setup) を足す。
 
 ## 文書ポインタ
 
@@ -74,3 +78,5 @@ docs/                              HANDOFF.md、superpowers/specs、superpowers/
 - 計画 1 (Core と画面なし実行): [docs/superpowers/plans/2026-10-22-tnd-backup-core.md](docs/superpowers/plans/2026-10-22-tnd-backup-core.md) (冒頭の Global Constraints がパス・ログ書式・設定の既定・robocopy 引数・終了コードの正)
 - 引き継ぎ (最初に読む): [docs/HANDOFF.md](docs/HANDOFF.md)
 - 計画 2 (WinUI 3 の画面・予約登録・通知・復元・インストーラー): [docs/superpowers/plans/2026-10-24-tnd-backup-app.md](docs/superpowers/plans/2026-10-24-tnd-backup-app.md) (設計書 §12 の決定を前提にする。Core の変更は「Core への変更」節に限る)
+- 手動テスト一覧 (実機・人の目で確かめる項目と結果): [docs/manual-test-checklist.md](docs/manual-test-checklist.md)
+- リリース ノート: [docs/releases/](docs/releases/) (`v1.0.0.md` が初版)

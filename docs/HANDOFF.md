@@ -1,15 +1,16 @@
 # HANDOFF — TND Backup (次のセッションが最初に読む)
 
-更新: 2026-11-01 (計画 2 の Task 1〜14 完了、修正波 A / B 完了・再レビュー済み、Task 15 へ)
+更新: 2026-11-01 (計画 2 の Task 1〜15 完了、修正波 A / B 完了・再レビュー済み、Task 16 へ)
 
 ## いまの状態
 
 - ブランチ `feature/app` (main 311240b から分岐)。計画 2 ([docs/superpowers/plans/2026-10-24-tnd-backup-app.md](superpowers/plans/2026-10-24-tnd-backup-app.md)) を superpowers:subagent-driven-development で実行中。
   - **Task 1〜14 完了** (Core の追加、Headless、通知、予約、保存先の判定、整理、既知フォルダー、入力検証、復元の一覧と実行、WinUI 3 の骨組み、トースト、設定画面、状態画面と初回の案内、復元画面)。各 Task は Claude のレビュー承認済み。
   - **Codex (GPT) のレビュー** を Task 1〜13 の差分に対して実施済み (Core/Headless と App の 2 本。結果は台帳フォルダーの `codex-*-report.md`)。採用した指摘は修正波 A (Core/Headless、完了・再レビュー済み) と修正波 B (App) に振り分けた。
-  - **修正波 B (App) は完了・再レビュー済み** (コミット 12f215b / a6bc76e / f5a00d4 / dd282d7 / 448d6c6 / c03e593)。B1〜B11 すべて対処済み、新たな Critical / Important なし。承認した逸脱 (B1 は Stretch + MaxWidth のまま / B2 対象から外れた複製は自動で調べ直す / B4 は「最後に要求した値と比べる」形、448d6c6 と c03e593 は組 / B8 は適用のたびに世代を進める) と、最終修正波に回した Minor 4 件 (閉じる拒否の穴、世代に更新時刻を含めるため配色の保存でも Stale になる、RemnantSummaryText の既定の腕、Cancel が錠の中でコールバックを走らせる) は台帳の `Fix wave B:` 行にある。**B1 の症状が利用者の環境で消えたかは利用者の目で未確認** (Task 16 の手動テスト一覧に入れる)。
-  - 残り: Task 15 (Inno Setup、README、第三者ライセンス、版 1.0.0、手動テスト一覧) → Task 16 (受け入れ確認) → 最終の全体レビュー (Claude + Codex の両方) → main への仕上げ。
-- テスト: 756 件 (単体、統合 29 件を含む) 合格 (修正波 B 時点)。ビルドは `dotnet build TNDBackup.sln -c Debug -p:Platform=x64` と指定なしの両方で 0 警告。
+  - **修正波 B (App) は完了・再レビュー済み** (コミット 12f215b / a6bc76e / f5a00d4 / dd282d7 / 448d6c6 / c03e593)。B1〜B11 すべて対処済み、新たな Critical / Important なし。承認した逸脱 (B1 は Stretch + MaxWidth のまま / B2 対象から外れた複製は自動で調べ直す / B4 は「最後に要求した値と比べる」形、448d6c6 と c03e593 は組 / B8 は適用のたびに世代を進める) と、最終修正波に回した Minor 4 件 (閉じる拒否の穴、世代に更新時刻を含めるため配色の保存でも Stale になる、RemnantSummaryText の既定の腕、Cancel が錠の中でコールバックを走らせる) は台帳の `Fix wave B:` 行にある。**B1 の症状が利用者の環境で消えたかは利用者の目で未確認** (手動テスト一覧の 6-1。Task 16 で確かめる)。
+  - **Task 15 完了 (レビュー待ち)**: `installer/setup.iss` (Inno Setup 7、AppId = `AppIdentity.Guid`、`AppMutex` に画面と画面なしの実行の 2 つの錠、`[UninstallRun]` で予約と通知の登録を解除、`[UninstallDelete]` なし、LICENSE と THIRD-PARTY-NOTICES.txt もインストール先に入れる)、`installer/build.ps1` (publish → 必要なファイルの確認 → ISCC)、`THIRD-PARTY-NOTICES.txt`、README (利用者向けに書き直し)、`docs/releases/v1.0.0.md` (SHA-256 は Task 16 で記入)、`docs/manual-test-checklist.md`、版 `1.0.0`。開発機でインストール → 初回の案内 → 予約 (空白を含むインストール先から起動) → 実行中の上書きインストールで「実行中を検出」→ アンインストール (予約・通知の登録が消え、データの置き場と保存先は残る) を確かめた (結果は手動テスト一覧の 1 章)。画面のボタンからの予約登録は未確認 (保存先が要るため、同じ Core の関数で代替した)。
+  - 残り: Task 16 (受け入れ確認) → 最終の全体レビュー (Claude + Codex の両方) → main への仕上げ。
+- テスト: 756 件 (単体、統合 29 件を含む) 合格 (Task 15 時点、2026-11-01 の実測)。ビルドは `dotnet build TNDBackup.sln -c Debug -p:Platform=x64` と指定なしの両方で 0 警告。インストーラーは `dist\TNDBackup-Setup-1.0.0.exe` (約 63 MB、ISCC 警告 0)。
 - 台帳 (ledger): `.superpowers/sdd/2026-10-24-tnd-backup-app/progress.md` (作者のローカル、git 管理外)。`Task N: complete` の行があるタスクは再実行しない。**裁定 (`Ruling:`)、deferred minor、人の目で確かめる項目、受け入れ確認への申し送りはすべてここにある。** 再開時は最初に読む。
 - GitHub: 公開リポジトリ `https://github.com/HTanoda/TND-Backup` (空。利用者が作成し、綴りの誤りを 2026-11-01 に改名して修正)。`origin` を追加済み、**push は未実施** (利用者の明示の指示があるまで行わない)。README / リリース ノートの URL はこの名前に合わせる。
 - 旧スクリプトの予約「TND Profile Backup」(`D:\Backup\scripts\backup-profile.ps1`、毎日 12:00) は 2026-11-01 に利用者の指示で**無効化**した (削除はしていない。アプリの予約が安定したら削除を検討)。
@@ -27,10 +28,9 @@
 
 ## 次にやること (この順)
 
-1. Task 15 (計画書の Task 15 + 台帳の申し送り: `TNDBackup.pri` の同梱、`PublishTrimmed` を使わない、AppId = `AppIdentity.Guid` (新規採番しない)、`AppMutex` に SingleInstance と Headless の両方、空白を含むインストール先での予約の起動確認)。`inno-setup-packaging` スキルを読む。
-2. Task 16 (受け入れ確認。台帳の「受け入れ確認」と「人の目で確かめる項目」を `docs/manual-test-checklist.md` にまとめて実施。修正波 B の B1 / B5 / B9 の目視を含める)。
-3. 最終の全体レビュー (Claude の最上位モデル + Codex の 2 本。Codex は領域別に分ける)。修正は 1 回の修正波にまとめる (修正波 A / B の deferred minor もここで要否を判断)。
-4. main への仕上げ (マージ) と push、タグ `v1.0.0`、Releases への添付は**利用者の明示の指示があったときだけ**。push の前に `git log --all -p | grep` で作者の環境固有の値 (ユーザー名、ドライブ構成、共有名) が無いことを確かめる。
+1. Task 16 (受け入れ確認)。項目は `docs/manual-test-checklist.md` にまとめ済み (受け入れ確認 = 4 章、§9 の手動テスト = 2 章、Review Focus 1 / 2 = 3 章、各タスクの人の目 = 5 章、修正波 B の B1 / B5 / B9 = 6 章)。結果を同じ表に書き、最後に `installer\build.ps1` で作り直したインストーラーの SHA-256 を `docs/releases/v1.0.0.md` に書く。
+2. 最終の全体レビュー (Claude の最上位モデル + Codex の 2 本。Codex は領域別に分ける)。修正は 1 回の修正波にまとめる (修正波 A / B の deferred minor もここで要否を判断)。
+3. main への仕上げ (マージ) と push、タグ `v1.0.0`、Releases への添付は**利用者の明示の指示があったときだけ**。push の前に `git log --all -p | grep` で作者の環境固有の値 (ユーザー名、ドライブ構成、共有名) が無いことを確かめる。
 
 ## 検証手順
 
@@ -39,11 +39,13 @@ dotnet build TNDBackup.sln -c Debug
 dotnet test tests/TNDBackup.Core.Tests -c Debug
 dotnet test tests/TNDBackup.Core.Tests -c Debug --filter "Category=Integration"
 dotnet run --project src/TNDBackup.Cli -- --dry-run --data-root %TEMP%\tndb-manual
+powershell -File installer\build.ps1
 ```
 
 - 手動確認 (保存先が未設定の空のデータ置き場): 「実行しませんでした (保存先が設定されていません)」、終了コード 2。`--data-root` を付けると、設定・状態・ログを `%LOCALAPPDATA%\TND\TNDBackup` ではなく指定フォルダーに置く (本物のデータを触らない)。
 - 実機での通し確認が要るときは、`settings.json` に架空のフォルダー (元と保存先) を書いて `--dry-run` → `--run` の順に実行し、`logs\app-YYYYMMDD.log` と `logs\robocopy\` を見る。
-- publish (計画 2 で確定): `dotnet publish src/TNDBackup.Cli -c Release -r win-x64 --self-contained`。
+- 配布物のビルド: `powershell -File installer\build.ps1` (App を Release / win-x64 / self-contained / `-p:Platform=x64` で `dist\publish` に publish し、必要なファイルと Cli が無いことを確かめてから ISCC で `dist\TNDBackup-Setup-<版>.exe`)。`PublishTrimmed` は使わない (予約の COM を `dynamic` で呼ぶため)。
+- ログのモジュール名: 画面なしの実行は `headless` (計画 1 の `cli` から改名)、実行の本体は `run`、通知は `toast`。
 
 ## 計画 2 で使う Core のエントリ
 
@@ -55,7 +57,7 @@ dotnet run --project src/TNDBackup.Cli -- --dry-run --data-root %TEMP%\tndb-manu
 | `DailyFileLogger` | `new DailyFileLogger(paths.LogDir)`。`ILogger` と `IDisposable`。`TryError` は書けたログファイルの完全パスを返す (書けなければ null。名前ではないので `Path.Combine` しない)。利用者向けの案内は、書けたファイルだけを指す。 |
 | `SettingsStore` | `Load(path)` / `Save(path, settings)` / `Clamp`。壊れていれば `SettingsLoadException` (CLI は終了コード 2)。ファイルが無ければ既定値。 |
 | `StateStore` | `Load(path)` / `Apply(prev, report)` / `Save(path, state)`。壊れていれば `StateLoadException` (CLI は Warn して `RunState.Empty` から続ける)。**お試し実行 (`report.DryRun`) の結果は `Apply` も `Save` もしない。** |
-| `BackupRunner` | `new BackupRunner(paths, new RealFileSystemProbe(), new ProcessRobocopyRunner(), log, () => DateTimeOffset.Now)`。`RunAsync(settings, state, options, progress, ct)` が `RunReport` を返す。`progress` は `IProgress<string>?`。 |
+| `BackupRunner` | `new BackupRunner(paths, new RealFileSystemProbe(), new ProcessRobocopyRunner(log), log, () => DateTimeOffset.Now)` (Headless と画面の実行はどちらもこの形。`ProcessRobocopyRunner` に log を渡すと robocopy の起動失敗の理由がログに出る)。`RunAsync(settings, state, options, progress, ct)` が `RunReport` を返す。`progress` は `IProgress<string>?`。 |
 | `RunOptions` | `RunOptions(DryRun, Force, OverrideGuard, MachineName, AppVersion)`。`Force` は間引きを無視、`OverrideGuard` は大量変更の歯止めを外す。 |
 | `RunReport` | `Outcome` (`RunOutcome`: Success / SuccessWithWarnings / Failed / NotRun)、`ExitCode` (0 / 1 / 2)、`Sources` (`SourceReport`: 対象ごとの `Skip`、robocopy の終了コード、集計、退避の数・失敗数、歯止めの判定、空き容量不足の `Space` (必要量と空き)、一覧の後の変更の `UnstagedChanges`)、`NotRunReason` (実行せずの理由、`NotRun` のとき。`NoSourcesConfigured` / `InvalidSettings` / `AnotherRunInProgress` を含む)、`SettingsIssue` (`InvalidSettings` の中身)、`DryRun`、`StartedAt` / `EndedAt`、`DestinationFreeBytes`。 |
 | `ProcessRobocopyRunner` / `RealFileSystemProbe` | 実機用の実装。`IRobocopyRunner` / `IFileSystemProbe` は単体テスト用の差し込み口。 |
