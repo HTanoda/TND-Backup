@@ -1,19 +1,37 @@
 # HANDOFF — TND Backup (次のセッションが最初に読む)
 
-更新: 2026-10-23 (計画 1 の最終レビュー・修正波・再レビューまで完了)
+更新: 2026-11-01 (計画 2 の Task 1〜14 完了、修正波 A 完了、修正波 B 実行中)
 
 ## いまの状態
 
-- ブランチ `feature/core` (main から分岐)。計画 1/2 ([docs/superpowers/plans/2026-10-22-tnd-backup-core.md](superpowers/plans/2026-10-22-tnd-backup-core.md)): **計画 1 は完了。** Task 1〜10 完了、最終の全体レビュー (Claude + Codex) → 修正波 (F1〜F5、F7〜F12) → 再レビュー → 小修正 (M1〜M4) → 再確認まで済み、Critical / Important の残りなし。main へのマージ (または PR) は利用者の判断待ち。
-- Core (`src/TNDBackup.Core`) と画面なしの Cli (`src/TNDBackup.Cli`、`--run` / `--dry-run`) が動く。UI (WinUI 3)、予約登録、通知、インストーラーは未着手 (計画 2)。
-- テスト: 450 件合格 (統合テストは実 `robocopy.exe` を使う)。
-- 台帳 (ledger): `.superpowers/sdd/2026-10-22-tnd-backup-core/progress.md` (作者のローカル、git 管理外。公開リポジトリには無い)。`Task N: complete` の行があるタスクは再実行しない。各タスクの Minor (deferred) は台帳の `minor (deferred)` 行に、最終レビューの指摘と裁定は同じフォルダーの `final-fix-findings.md` にある (どちらも作者のローカル)。
+- ブランチ `feature/app` (main 311240b から分岐)。計画 2 ([docs/superpowers/plans/2026-10-24-tnd-backup-app.md](superpowers/plans/2026-10-24-tnd-backup-app.md)) を superpowers:subagent-driven-development で実行中。
+  - **Task 1〜14 完了** (Core の追加、Headless、通知、予約、保存先の判定、整理、既知フォルダー、入力検証、復元の一覧と実行、WinUI 3 の骨組み、トースト、設定画面、状態画面と初回の案内、復元画面)。各 Task は Claude のレビュー承認済み。
+  - **Codex (GPT) のレビュー** を Task 1〜13 の差分に対して実施済み (Core/Headless と App の 2 本。結果は台帳フォルダーの `codex-*-report.md`)。採用した指摘は修正波 A (Core/Headless、完了・再レビュー済み) と修正波 B (App) に振り分けた。
+  - **修正波 B (App) が実行中**: 画面の配置修正 (12f215b) はコミット済み。残り (整理と実行の排他、終了時の保存待ち、StateWatcher の世代、高 DPI の窓サイズ、復元画面の細部、GUID の一本化 `AppIdentity`) を実装中。作業ツリーに未コミットの変更がある場合は、その実装の途中。台帳の `fixwave-B-brief.md` が要件、`fixwave-B-report.md` が報告 (無ければ未完)。
+  - 残り: 修正波 B の再レビュー → Task 15 (Inno Setup、README、第三者ライセンス、版 1.0.0、手動テスト一覧) → Task 16 (受け入れ確認) → 最終の全体レビュー (Claude + Codex の両方) → main への仕上げ。
+- テスト: 739 件 (単体) + 29 件 (統合、実 `robocopy.exe`) 合格 (修正波 A 時点)。ビルドは `dotnet build TNDBackup.sln -c Debug -p:Platform=x64` と指定なしの両方で 0 警告。
+- 台帳 (ledger): `.superpowers/sdd/2026-10-24-tnd-backup-app/progress.md` (作者のローカル、git 管理外)。`Task N: complete` の行があるタスクは再実行しない。**裁定 (`Ruling:`)、deferred minor、人の目で確かめる項目、受け入れ確認への申し送りはすべてここにある。** 再開時は最初に読む。
+- GitHub: 利用者が公開リポジトリ `https://github.com/HTanoda/TND-Buckup` を作成 (空)。`origin` を追加済み、**push は未実施** (利用者の明示の指示があるまで行わない)。名前の "Buckup" は綴りの誤りの可能性があり、利用者に確認中。README / リリース ノートの URL は実名に合わせる。
+- 旧スクリプトの予約「TND Profile Backup」(`D:\Backup\scripts\backup-profile.ps1`、毎日 12:00) は 2026-11-01 に利用者の指示で**無効化**した (削除はしていない。アプリの予約が安定したら削除を検討)。
+- アプリ アイコンは利用者作成の絵 (`assets/icon-source.png`) から生成した `src/TNDBackup.App/Assets/app.ico` (多サイズ) に差し替え済み。
+
+## 計画からの主な逸脱 (台帳に理由つきで記録済み)
+
+- `TaskStatus` → `ScheduledTaskStatus` に改名 (`System.Threading.Tasks.TaskStatus` と衝突)。
+- `MirrorCleanup.Delete(DestinationSettings, machineName, dirs, ct)` は削除の直前 (と各件の直前) に目印を照合し、不一致なら `MarkerVerificationException` / `Failures` で何も消さない。
+- `FolderSizeEstimator` と `RestoreCatalog` は実リンク (ReparsePoint かつ LinkTarget != null) だけを除外し、OneDrive のプレースホルダーは数える・一覧に入れる。Staging / Retention / SafeDelete は従来どおり ReparsePoint 属性で判定 (README の制限事項)。
+- `DailyFileLogger` は 1 行ごとに開いて追記して閉じる (FileShare.ReadWrite + 名前付き Mutex `Global\TNDBackup.Log`)。画面を開いたままでも予約の実行がログを書ける。
+- 復元: 同じ先 (表示名 + 相対パス) を指す項目が選択に複数あれば Core は全件失敗し、画面は事前に弾く。`CountConflicts` が 0 でも `SkipExisting` で実行 (数えた後に現れたファイルを上書きしない)。`Failures.Error` は分類済みの固定文。
+- 「このまま実行」はお試し実行の報告には出さない。
+- トーストのクリック起動は COM が付ける `-Embedding` 引数を受け付ける (`HeadlessArguments.IsNotificationLaunch`)。
 
 ## 次にやること (この順)
 
-1. (済 2026-10-24) feature/core を main にローカルでマージ、ブランチと台帳フォルダー (`.superpowers/sdd/...`) を削除した。リモートは未設定で push はしていない。
-2. (済 2026-10-24) 元フォルダーが「アクセス拒否 (Unreachable)」のときは警告 (設計書 §6.3 どおり) のままと利用者が決定 (下の「保留」F6)。
-3. (済 2026-10-24) 計画 2 の計画書: [docs/superpowers/plans/2026-10-24-tnd-backup-app.md](superpowers/plans/2026-10-24-tnd-backup-app.md)。利用者の決定 (英語は雛形のみ、復元は §6.5 + 設定なしの復元、exe は 1 本) と設計者の判断 (通知の規則、予約は COM、既定の除外) は設計書 §12 にある。次は計画 2 の Task 1 から (superpowers:subagent-driven-development)。
+1. 修正波 B の完了を確認 (`fixwave-B-report.md`、作業ツリーが空、ビルド 0 警告、テスト全件合格) → 範囲限定の再レビュー。
+2. Task 15 (計画書の Task 15 + 台帳の申し送り: `TNDBackup.pri` の同梱、`PublishTrimmed` を使わない、GUID = AppId、`AppMutex` に SingleInstance と Headless の両方、空白を含むインストール先での予約の起動確認)。`inno-setup-packaging` スキルを読む。
+3. Task 16 (受け入れ確認。台帳の「受け入れ確認」と「人の目で確かめる項目」を `docs/manual-test-checklist.md` にまとめて実施)。
+4. 最終の全体レビュー (Claude の最上位モデル + Codex の 2 本。Codex は領域別に分ける)。修正は 1 回の修正波にまとめる。
+5. main への仕上げ (マージ) と push、タグ `v1.0.0`、Releases への添付は**利用者の明示の指示があったときだけ**。push の前に `git log --all -p | grep` で作者の環境固有の値 (ユーザー名、ドライブ構成、共有名) が無いことを確かめる。
 
 ## 検証手順
 
