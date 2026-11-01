@@ -95,6 +95,23 @@ public class FolderSizeEstimatorTests
     public void IsRealLink_Core_RequiresReparsePointAndLinkTarget(FileAttributes attributes, string? linkTarget, bool expected)
         => Assert.Equal(expected, FolderSizeEstimator.IsRealLink(attributes, linkTarget));
 
+    // 根の中のアクセス拒否を握りつぶすと、根を一覧できないのに 0 件 (空) に見える。根だけは例外のまま出す。
+    // 根の列挙の失敗は差し込めないので、根用と子用の列挙の設定を固定する。
+    [Fact]
+    public void EnumerationOptions_RootIsStrict_ChildrenIgnoreInaccessible()
+    {
+        var root = FolderSizeEstimator.EnumerationOptionsFor(isRoot: true);
+        var child = FolderSizeEstimator.EnumerationOptionsFor(isRoot: false);
+
+        Assert.False(root.IgnoreInaccessible);
+        Assert.True(child.IgnoreInaccessible);
+        foreach (var options in new[] { root, child })
+        {
+            Assert.False(options.RecurseSubdirectories);
+            Assert.Equal((FileAttributes)0, options.AttributesToSkip);
+        }
+    }
+
     [Fact]
     public void IsRealLink_Junction_IsTrue_PlainDirectoryAndFile_AreFalse()
     {

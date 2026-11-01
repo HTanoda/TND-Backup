@@ -20,6 +20,7 @@ public static class FolderSizeEstimator
 
     /// <exception cref="OperationCanceledException">ct が取り消されたとき。</exception>
     /// <exception cref="IOException">path 自体を開けないとき (「数えられなかった」であり、0 件ではない)。</exception>
+    /// <exception cref="UnauthorizedAccessException">path 自体、または path の中の一覧をアクセス拒否で読めないとき (同上)。</exception>
     public static FolderSizeEstimate Estimate(string path, IReadOnlyList<string> excludeDirNames, TimeSpan budget, CancellationToken ct = default)
     {
         var stopwatch = Stopwatch.StartNew();
@@ -27,14 +28,8 @@ public static class FolderSizeEstimator
         foreach (var name in RobocopyArgs.VolumeSystemDirNames)
             skipNames.Add(name);
 
-        var options = new EnumerationOptions
-        {
-            RecurseSubdirectories = false,
-            IgnoreInaccessible = true,
-            // ReparsePoint 属性では除外しない。OneDrive のプレースホルダーも持つ属性で、除外すると丸ごと 0 件に見える。
-            // 実リンクだけを IsRealLink で個別に外す。
-            AttributesToSkip = 0,
-        };
+        var rootOptions = EnumerationOptionsFor(isRoot: true);
+        var childOptions = EnumerationOptionsFor(isRoot: false);
 
         long bytes = 0, files = 0;
         var truncated = false;
@@ -48,7 +43,7 @@ public static class FolderSizeEstimator
             var entries = 0;
             try
             {
-                foreach (var info in new DirectoryInfo(dirPath).EnumerateFileSystemInfos("*", options))
+                foreach (var info in new DirectoryInfo(dirPath).EnumerateFileSystemInfos("*", isRoot ? rootOptions : childOptions))
                 {
                     if (++entries % CheckInterval == 0 && ShouldStop())
                         break;
@@ -85,6 +80,19 @@ public static class FolderSizeEstimator
             return truncated;
         }
     }
+
+    /// <summary>
+    /// 列挙の設定。根は見に行けないものを飛ばさない (根の中のアクセス拒否を握りつぶすと 0 件に見える。
+    /// UnauthorizedAccessException のまま呼び出し側へ出す。RestoreCatalog の最上位と同じ)。子は飛ばす (概算から外す)。
+    /// </summary>
+    internal static EnumerationOptions EnumerationOptionsFor(bool isRoot) => new()
+    {
+        RecurseSubdirectories = false,
+        IgnoreInaccessible = !isRoot,
+        // ReparsePoint 属性では除外しない。OneDrive のプレースホルダーも持つ属性で、除外すると丸ごと 0 件に見える。
+        // 実リンクだけを IsRealLink で個別に外す。
+        AttributesToSkip = 0,
+    };
 
     /// <summary>
     /// ジャンクション・シンボリックリンクのような「実リンク」か。再解析ポイント属性があり、かつリンク先 (LinkTarget) を持つものだけ。
