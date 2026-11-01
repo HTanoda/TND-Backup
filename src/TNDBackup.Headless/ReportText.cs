@@ -78,7 +78,8 @@ public static class ReportText
     }
 
     // 既定の腕 (_) は書かない: 理由を足したときに文言の書き忘れをビルドで止める (Directory.Build.props の CS8509)。
-    static string SkipText(SkipReason reason) => reason switch
+    // ToastText も同じ文を使う (文言の表を二重に持たない)。
+    internal static string SkipText(SkipReason reason) => reason switch
     {
         SkipReason.SourceMissing => "元フォルダーがありません",
         SkipReason.SourceUnreachable => "元フォルダーを見に行けません",
@@ -88,7 +89,7 @@ public static class ReportText
         SkipReason.None => "飛ばしていません",
     };
 
-    static string NotRunText(NotRunReason reason, SettingsIssue issue, BackupSettings settings) => reason switch
+    internal static string NotRunText(NotRunReason reason, SettingsIssue issue, BackupSettings settings) => reason switch
     {
         NotRunReason.NoDestinationConfigured when settings.Destination is null => "保存先が設定されていません",
         NotRunReason.NoDestinationConfigured => "保存先の設定が正しくありません",
