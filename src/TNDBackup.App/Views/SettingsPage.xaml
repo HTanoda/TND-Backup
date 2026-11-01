@@ -2,6 +2,7 @@
     x:Class="TNDBackup.App.Views.SettingsPage"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:v="using:TNDBackup.App.Views"
     xmlns:controls="using:TNDBackup.App.Controls">
 
     <!-- 設定の画面。変更はその場で保存する (保存ボタンなし)。節は 保存先 → 対象 → 予約 → 残す日数と通知 → 表示 の順。 -->
@@ -33,7 +34,7 @@
             <InfoBar
                 IsOpen="{x:Bind ViewModel.NoticeMessage.IsOpen, Mode=TwoWay}"
                 Message="{x:Bind ViewModel.NoticeMessage.Text, Mode=OneWay}"
-                Severity="{x:Bind ViewModel.NoticeMessage.Severity, Mode=OneWay}" />
+                Severity="{x:Bind v:InfoBarLevel.Severity(ViewModel.NoticeMessage.Level), Mode=OneWay}" />
 
             <StackPanel Spacing="12">
                 <TextBlock
@@ -113,7 +114,7 @@
             <InfoBar
                 IsOpen="{x:Bind ViewModel.GeneralMessage.IsOpen, Mode=TwoWay}"
                 Message="{x:Bind ViewModel.GeneralMessage.Text, Mode=OneWay}"
-                Severity="{x:Bind ViewModel.GeneralMessage.Severity, Mode=OneWay}" />
+                Severity="{x:Bind v:InfoBarLevel.Severity(ViewModel.GeneralMessage.Level), Mode=OneWay}" />
         </StackPanel>
     </ScrollViewer>
 </Page>

@@ -3,6 +3,7 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:controls="using:TNDBackup.App.Controls"
+    xmlns:v="using:TNDBackup.App.Views"
     xmlns:vm="using:TNDBackup.App.ViewModels">
 
     <!--
@@ -164,7 +165,7 @@
                 <InfoBar
                     IsOpen="{x:Bind ViewModel.DestinationMessage.IsOpen, Mode=TwoWay}"
                     Message="{x:Bind ViewModel.DestinationMessage.Text, Mode=OneWay}"
-                    Severity="{x:Bind ViewModel.DestinationMessage.Severity, Mode=OneWay}" />
+                    Severity="{x:Bind v:InfoBarLevel.Severity(ViewModel.DestinationMessage.Level), Mode=OneWay}" />
             </StackPanel>
 
             <!-- 対象ごとの前回の結果 -->
@@ -295,7 +296,7 @@
                 <InfoBar
                     IsOpen="{x:Bind ViewModel.CleanupMessage.IsOpen, Mode=TwoWay}"
                     Message="{x:Bind ViewModel.CleanupMessage.Text, Mode=OneWay}"
-                    Severity="{x:Bind ViewModel.CleanupMessage.Severity, Mode=OneWay}" />
+                    Severity="{x:Bind v:InfoBarLevel.Severity(ViewModel.CleanupMessage.Level), Mode=OneWay}" />
             </StackPanel>
         </StackPanel>
     </ScrollViewer>

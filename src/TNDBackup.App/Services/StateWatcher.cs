@@ -8,7 +8,8 @@ namespace TNDBackup.App.Services;
 /// state.json の変更を見張り、読み直した状態を UI スレッドに渡す (予約の実行が終わったら状態画面が更新される)。
 /// 変更の通知は 500 ms まとめてから読む (書き込みは一時ファイル → 置き換えなので、通知が数回続く)。
 /// 読み込みはバックグラウンドで行い、壊れている・読めないときはログに Warn を書いて前の状態のまま (何も渡さない)。
-/// 古い読み込みが新しい読み込みより後に終わっても、新しいほうだけを渡す。UI スレッドで作り、UI スレッドで Dispose する。
+/// 古い読み込みが新しい読み込みより後に終わっても、新しいほうだけを渡す。画面の実行が状態を記録したときは
+/// <see cref="Invalidate"/> で世代を進め、それより前に始まった読み込みを捨てる。UI スレッドで作り、UI スレッドで Dispose する。
 /// </summary>
 internal sealed class StateWatcher : IDisposable
 {
@@ -72,6 +73,21 @@ internal sealed class StateWatcher : IDisposable
 
         _timer.Stop();
         _ = LoadAsync();
+    }
+
+    /// <summary>
+    /// 読み込みの世代を進める (UI スレッドから)。画面の実行が状態を記録して表示に写したときに呼ぶ:
+    /// それより前に始まった読み込みの結果は、記録より古い中身かもしれないので渡さない。続けて <see cref="ReloadNow"/> で読み直すこと。
+    /// </summary>
+    public void Invalidate()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _timer.Stop();
+        _generation++;
     }
 
     /// <summary>FileSystemWatcher のスレッドから。UI スレッドでまとめの時計をかけ直す。</summary>

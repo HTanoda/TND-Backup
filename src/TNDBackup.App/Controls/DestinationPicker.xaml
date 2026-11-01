@@ -1,7 +1,8 @@
 <UserControl
     x:Class="TNDBackup.App.Controls.DestinationPicker"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:v="using:TNDBackup.App.Views">
 
     <!-- 保存先の選択。設定画面と初回の案内の 1 段目で使う。 -->
     <StackPanel Spacing="12">
@@ -54,6 +55,6 @@
         <InfoBar
             IsOpen="{x:Bind ViewModel.DestinationMessage.IsOpen, Mode=TwoWay}"
             Message="{x:Bind ViewModel.DestinationMessage.Text, Mode=OneWay}"
-            Severity="{x:Bind ViewModel.DestinationMessage.Severity, Mode=OneWay}" />
+            Severity="{x:Bind v:InfoBarLevel.Severity(ViewModel.DestinationMessage.Level), Mode=OneWay}" />
     </StackPanel>
 </UserControl>

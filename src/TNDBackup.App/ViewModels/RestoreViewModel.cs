@@ -2,7 +2,6 @@ using System.Diagnostics;
 using System.Globalization;
 using CommunityToolkit.Mvvm.ComponentModel;
 using Microsoft.UI.Dispatching;
-using Microsoft.UI.Xaml.Controls;
 using TNDBackup.App.Services;
 using TNDBackup.Core.Destination;
 using TNDBackup.Core.Restore;
@@ -325,7 +324,7 @@ public sealed class RestoreViewModel : ObservableObject, IDisposable
         catch (Exception ex)
         {
             _services.Log.Error(Module, "フォルダーの選択ダイアログを開けませんでした。", ex);
-            Message.Show(InfoBarSeverity.Error, string.Format(CultureInfo.CurrentCulture, Strings.Get("Picker_Failed"), _services.Paths.LogDir));
+            Message.Show(StatusLevel.Error, string.Format(CultureInfo.CurrentCulture, Strings.Get("Picker_Failed"), _services.Paths.LogDir));
             return;
         }
 
@@ -336,7 +335,7 @@ public sealed class RestoreViewModel : ObservableObject, IDisposable
 
         if (path.Length == 0)
         {
-            Message.Show(InfoBarSeverity.Warning, Strings.Get("Picker_NoPath"));
+            Message.Show(StatusLevel.Warning, Strings.Get("Picker_NoPath"));
             return;
         }
 
@@ -374,19 +373,19 @@ public sealed class RestoreViewModel : ObservableObject, IDisposable
 
         if (inspection.InvalidPath)
         {
-            Message.Show(InfoBarSeverity.Warning, Strings.Get("Restore_Other_Invalid"));
+            Message.Show(StatusLevel.Warning, Strings.Get("Restore_Other_Invalid"));
             return;
         }
 
         if (RestorePageRules.InspectKey(inspection.Kind) is { } refusal)
         {
-            Message.Show(InfoBarSeverity.Warning, InspectText(refusal));
+            Message.Show(StatusLevel.Warning, InspectText(refusal));
             return;
         }
 
         if (inspection.Machines.Count == 0)
         {
-            Message.Show(InfoBarSeverity.Warning, Strings.Get("Restore_Other_NoMachines"));
+            Message.Show(StatusLevel.Warning, Strings.Get("Restore_Other_NoMachines"));
             return;
         }
 
@@ -455,10 +454,11 @@ public sealed class RestoreViewModel : ObservableObject, IDisposable
             return new OtherInspection(inspected.Kind, [], false);
         }
 
-        IReadOnlyList<string> folders;
+        // 属性も読む: 保存先がドライブ直下のとき、隠し・システムのフォルダー ($RECYCLE.BIN など) を PC 名の候補にしない。
+        IReadOnlyList<(string Name, FileAttributes Attributes)> folders;
         try
         {
-            folders = new DirectoryInfo(path).EnumerateDirectories().Select(d => d.Name).ToList();
+            folders = new DirectoryInfo(path).EnumerateDirectories().Select(d => (d.Name, d.Attributes)).ToList();
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Security.SecurityException)
         {
@@ -467,7 +467,7 @@ public sealed class RestoreViewModel : ObservableObject, IDisposable
             folders = [];
         }
 
-        return new OtherInspection(inspected.Kind, RestorePageRules.MachineNames(inspected.Marker?.Machines, folders), false);
+        return new OtherInspection(inspected.Kind, RestorePageRules.MachineNamesFromFolders(inspected.Marker?.Machines, folders), false);
     }
 
     // ---- 走査 ----
@@ -499,11 +499,11 @@ public sealed class RestoreViewModel : ObservableObject, IDisposable
                 {
                     case DestinationConfig.NotSet:
                         ClearList();
-                        Message.Show(InfoBarSeverity.Informational, Strings.Get("Restore_DestinationNotSet"));
+                        Message.Show(StatusLevel.Normal, Strings.Get("Restore_DestinationNotSet"));
                         return;
                     case DestinationConfig.Invalid:
                         ClearList();
-                        Message.Show(InfoBarSeverity.Warning, Strings.Get("Restore_DestinationInvalid"));
+                        Message.Show(StatusLevel.Warning, Strings.Get("Restore_DestinationInvalid"));
                         return;
                     case DestinationConfig.Ok:
                         break;
@@ -515,10 +515,12 @@ public sealed class RestoreViewModel : ObservableObject, IDisposable
                 where = layout.MachineRoot;
                 PrepareScan(key);
 
+                // 「中止」を確認の完了 (SMB のタイムアウトは数十秒) まで待たせない: 待つのをやめるだけで、確認そのものは裏で終わり、
+                // 結果は世代で捨てる。
                 DestinationCheck check;
                 try
                 {
-                    check = await Task.Run(() => new DestinationProbe(new RealFileSystemProbe()).Check(destination), ct);
+                    check = await Task.Run(() => new DestinationProbe(new RealFileSystemProbe()).Check(destination)).WaitAsync(ct);
                 }
                 catch (OperationCanceledException)
                 {
@@ -540,7 +542,7 @@ public sealed class RestoreViewModel : ObservableObject, IDisposable
                     // 前の一覧は確かめられない保存先のものになったので出さない (目印が違うなら別のドライブの中身かもしれない)。
                     _services.Log.Warn(Module, $"保存先を確かめられないため一覧を作りません ({check.Status}): {destination.Path}");
                     ClearList();
-                    Message.Show(InfoBarSeverity.Warning, DestinationText(refusal));
+                    Message.Show(StatusLevel.Warning, DestinationText(refusal));
                     return;
                 }
             }
@@ -567,7 +569,7 @@ public sealed class RestoreViewModel : ObservableObject, IDisposable
                     {
                         return null;
                     }
-                }, ct);
+                }).WaitAsync(ct); // 「中止」で待つのをやめる (確認は裏で終わり、結果は世代で捨てる)
 
                 if (generation != _scanGeneration || _disposed)
                 {
@@ -577,7 +579,7 @@ public sealed class RestoreViewModel : ObservableObject, IDisposable
                 if (inspection is not { } kind)
                 {
                     ClearList();
-                    Message.Show(InfoBarSeverity.Warning, Strings.Get("Restore_Other_Invalid"));
+                    Message.Show(StatusLevel.Warning, Strings.Get("Restore_Other_Invalid"));
                     return;
                 }
 
@@ -585,7 +587,7 @@ public sealed class RestoreViewModel : ObservableObject, IDisposable
                 {
                     _services.Log.Warn(Module, $"保存先を確かめられないため一覧を作りません ({kind}): {path}");
                     ClearList();
-                    Message.Show(InfoBarSeverity.Warning, InspectText(refusal));
+                    Message.Show(StatusLevel.Warning, InspectText(refusal));
                     return;
                 }
             }
@@ -612,7 +614,7 @@ public sealed class RestoreViewModel : ObservableObject, IDisposable
         {
             if (generation == _scanGeneration && !_disposed)
             {
-                Message.Show(InfoBarSeverity.Informational, Strings.Get("Restore_ScanCancelled"));
+                Message.Show(StatusLevel.Normal, Strings.Get("Restore_ScanCancelled"));
             }
         }
         catch (Exception ex)
@@ -620,7 +622,7 @@ public sealed class RestoreViewModel : ObservableObject, IDisposable
             if (generation == _scanGeneration && !_disposed)
             {
                 var file = _services.FileLog.TryError(Module, $"復元の一覧を作れませんでした: {where}", ex);
-                Message.Show(InfoBarSeverity.Error,
+                Message.Show(StatusLevel.Error,
                     string.Format(CultureInfo.CurrentCulture, Strings.Get("Restore_ScanFailed"), SeeLog(file)));
             }
         }
@@ -780,15 +782,19 @@ public sealed class RestoreViewModel : ObservableObject, IDisposable
     /// <summary>「取り出す」: デスクトップの「復元」の下の新しいフォルダーへコピーし、エクスプローラーで開く。</summary>
     public async Task ExtractAsync(IReadOnlyList<RestoreEntry> selected)
     {
-        if (!CanExtract || selected.Count == 0 || RefuseDuplicates(selected))
+        if (!CanExtract || selected.Count == 0 || RefuseDuplicates(RestorePageRules.DuplicateTargets(selected)))
         {
             return;
         }
 
         var desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
-        var root = RestoreRunner.ExtractRoot(desktop, DateTimeOffset.Now);
+        var baseRoot = RestoreRunner.ExtractRoot(desktop, DateTimeOffset.Now);
+        string? root = null;
         await RunAsync(selected.Count, async (progress, ct) =>
         {
+            // 同じ秒の 2 回目が前の取り出しの中へ上書きで重ならないよう、在れば -2、-3 … を付ける (見に行けないものは在る側に倒す)。
+            root = await Task.Run(() => RestorePageRules.UniqueExtractRoot(baseRoot, FolderEntryMayExist), ct)
+                ?? throw new IOException($"取り出し先のフォルダーを決められませんでした (同じ名前が続いています): {baseRoot}");
             _services.Log.Info(Module, $"取り出します: {selected.Count} 件 → {root}");
             var result = await _runner.RestoreAsync(selected, RestoreMode.Extract, root,
                 new Dictionary<string, string>(), ConflictPolicy.Overwrite, progress, ct);
@@ -802,10 +808,33 @@ public sealed class RestoreViewModel : ObservableObject, IDisposable
             ShowResult(result, text);
             if (opens && !OpenInExplorer(root))
             {
-                ResultMessage.Show(InfoBarSeverity.Warning, text + " " + string.Format(CultureInfo.CurrentCulture,
+                ResultMessage.Show(StatusLevel.Warning, text + " " + string.Format(CultureInfo.CurrentCulture,
                     Strings.Get("Restore_OpenFailed"), _services.Paths.LogDir));
             }
-        });
+        }, cancelledNote: () => root is null
+            ? null
+            : string.Format(CultureInfo.CurrentCulture, Strings.Get("Restore_Result_Folder"), root));
+    }
+
+    /// <summary>
+    /// フォルダー (またはファイル) が在りうるか。「無い」と言われた (FileNotFound / DirectoryNotFound) ときだけ false。
+    /// 見に行けないとき (権限・切断など) は在る側に倒す (取り出し先を重ねないため)。
+    /// </summary>
+    private static bool FolderEntryMayExist(string path)
+    {
+        try
+        {
+            File.GetAttributes(path);
+            return true;
+        }
+        catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return false;
+        }
+        catch (Exception)
+        {
+            return true;
+        }
     }
 
     /// <summary>
@@ -814,12 +843,13 @@ public sealed class RestoreViewModel : ObservableObject, IDisposable
     /// </summary>
     public async Task RestoreToOriginalAsync(IReadOnlyList<RestoreEntry> selected)
     {
-        if (!CanRestoreToOriginal || selected.Count == 0 || RefuseDuplicates(selected))
+        // 重なりは実際の先のパスで判定する (入れ子の対象では、表示名が違っても同じファイルを指すことがある)。
+        var sources = RestorePageRules.SourcePaths(_settings.Current.Sources);
+        if (!CanRestoreToOriginal || selected.Count == 0 || RefuseDuplicates(RestorePageRules.DuplicateOriginalTargets(selected, sources)))
         {
             return;
         }
 
-        var sources = RestorePageRules.SourcePaths(_settings.Current.Sources);
         await RunAsync(selected.Count, async (progress, ct) =>
         {
             _isCountingConflicts = true;
@@ -846,11 +876,20 @@ public sealed class RestoreViewModel : ObservableObject, IDisposable
                     Strings.Get("Restore_Conflict_Overwrite"),
                     Strings.Get("Restore_Conflict_Skip"),
                     Strings.Get("Restore_Conflict_Cancel"));
+                if (choice == DialogChoice.Failed)
+                {
+                    // ダイアログを出せなかった (理由は UiHost がログに書いた)。何も書かずに案内する。
+                    ResultMessage.Show(StatusLevel.Warning,
+                        string.Format(CultureInfo.CurrentCulture, Strings.Get("Restore_DialogFailed"), _services.Paths.LogDir));
+                    return;
+                }
+
                 ConflictPolicy? chosen = choice switch
                 {
                     DialogChoice.Primary => ConflictPolicy.Overwrite,
                     DialogChoice.Secondary => ConflictPolicy.SkipExisting,
                     DialogChoice.Close => null,
+                    DialogChoice.Failed => null,
                 };
                 if (chosen is not { } picked)
                 {
@@ -874,23 +913,23 @@ public sealed class RestoreViewModel : ObservableObject, IDisposable
         });
     }
 
-    /// <summary>同じファイルの版が 2 つ以上選ばれていたら、実行せずに案内する (RestoreRunner はそれらを全部失敗にするため)。</summary>
-    private bool RefuseDuplicates(IReadOnlyList<RestoreEntry> selected)
+    /// <summary>同じ先を指す項目が 2 つ以上選ばれていたら、実行せずに案内する (RestoreRunner はそれらを全部失敗にするため)。</summary>
+    private bool RefuseDuplicates(IReadOnlyList<string> duplicates)
     {
         ResultMessage.Clear();
-        var duplicates = RestorePageRules.DuplicateTargets(selected);
         if (duplicates.Count == 0)
         {
             return false;
         }
 
-        ResultMessage.Show(InfoBarSeverity.Warning,
+        ResultMessage.Show(StatusLevel.Warning,
             string.Format(CultureInfo.CurrentCulture, Strings.Get("Restore_Duplicates"), duplicates.Count, duplicates[0]));
         return true;
     }
 
     /// <summary>復元の 1 回分 (数え上げ・確認・コピー)。取り消しと想定外の失敗をここで受け、終わったら閉じるのを待っていた処理を呼ぶ。</summary>
-    private async Task RunAsync(int total, Func<IProgress<int>, CancellationToken, Task> body)
+    /// <param name="cancelledNote">中止したときの案内に添える 1 文 (取り出し先の場所など)。無ければ null を返す。</param>
+    private async Task RunAsync(int total, Func<IProgress<int>, CancellationToken, Task> body, Func<string?>? cancelledNote = null)
     {
         if (_disposed || _isRestoring)
         {
@@ -925,9 +964,14 @@ public sealed class RestoreViewModel : ObservableObject, IDisposable
         {
             if (!_disposed)
             {
-                // 項目の境目で止めた。それまでに復元したものは残る (件数は Core がログに書く)。
-                ResultMessage.Show(InfoBarSeverity.Warning,
-                    string.Format(CultureInfo.CurrentCulture, Strings.Get("Restore_Cancelled"), _services.Paths.LogDir));
+                // 項目の境目で止めた。それまでに復元したものは残る (件数は Core がログに書く)。取り出しなら、その場所も案内する。
+                var text = string.Format(CultureInfo.CurrentCulture, Strings.Get("Restore_Cancelled"), _services.Paths.LogDir);
+                if (cancelledNote?.Invoke() is { Length: > 0 } note)
+                {
+                    text += " " + note;
+                }
+
+                ResultMessage.Show(StatusLevel.Warning, text);
             }
         }
         catch (Exception ex)
@@ -935,7 +979,7 @@ public sealed class RestoreViewModel : ObservableObject, IDisposable
             var file = _services.FileLog.TryError(Module, "復元できませんでした。", ex);
             if (!_disposed)
             {
-                ResultMessage.Show(InfoBarSeverity.Error,
+                ResultMessage.Show(StatusLevel.Error,
                     string.Format(CultureInfo.CurrentCulture, Strings.Get("Restore_Failed"), SeeLog(file)));
             }
         }
@@ -991,12 +1035,13 @@ public sealed class RestoreViewModel : ObservableObject, IDisposable
             text += " " + SeeLog(file);
         }
 
-        ResultMessage.Show(Severity(RestorePageRules.ResultLevel(result)), text);
+        ResultMessage.Show(RestorePageRules.ResultLevel(result), text);
     }
 
     /// <summary>
-    /// エクスプローラーで path を開く。作った直後のフォルダー (初めての「復元」フォルダー) は、エクスプローラーがパスを読めずに
-    /// 起動元の作業フォルダーを開くことがあった (手動確認で 1 回)。作業フォルダーも path にして、どちらでも取り出し先が開くようにする。
+    /// エクスプローラーで path を開く。作った直後のフォルダー (初めての「復元」フォルダー) で、エクスプローラーが取り出し先でなく
+    /// 起動元の作業フォルダーを開いたことがあった (手動確認で 1 回。原因は確かめていない: 作った直後のパスをエクスプローラーが
+    /// まだ読めなかったと推定)。作業フォルダーも path にして、どちらでも取り出し先が開くようにする。
     /// </summary>
     private bool OpenInExplorer(string path)
     {
@@ -1036,14 +1081,6 @@ public sealed class RestoreViewModel : ObservableObject, IDisposable
         "Restore_Other_MarkerCorrupt" => Strings.Get("Restore_Other_MarkerCorrupt"),
         "Restore_Other_NoMarker" => Strings.Get("Restore_Other_NoMarker"),
         _ => key,
-    };
-
-    private static InfoBarSeverity Severity(StatusLevel level) => level switch
-    {
-        StatusLevel.Normal => InfoBarSeverity.Informational,
-        StatusLevel.Success => InfoBarSeverity.Success,
-        StatusLevel.Warning => InfoBarSeverity.Warning,
-        StatusLevel.Error => InfoBarSeverity.Error,
     };
 
     // ---- 変更の通知 ----

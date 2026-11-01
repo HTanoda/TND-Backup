@@ -26,6 +26,16 @@ public sealed partial class StatusPage : Page
         ViewModel?.OnPageShown();
     }
 
+    /// <summary>
+    /// 画面を離れたら、共有の ViewModel の変更を追うのをやめる (ページはナビゲーションのたびに作られるので、
+    /// 離れたページを ViewModel の PropertyChanged につないだままにしない)。4 つの画面で同じ形。
+    /// </summary>
+    protected override void OnNavigatedFrom(NavigationEventArgs e)
+    {
+        Bindings.StopTracking();
+        base.OnNavigatedFrom(e);
+    }
+
     private void OnOpenSettingsClick(object sender, RoutedEventArgs e) => ViewModel?.OpenSettings();
 
     private void OnRunNowClick(object sender, RoutedEventArgs e) => _ = ViewModel?.RunNowAsync();

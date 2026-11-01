@@ -29,6 +29,13 @@ public sealed partial class RestorePage : Page
         ViewModel?.OnPageShown();
     }
 
+    /// <summary>画面を離れたら、共有の ViewModel の変更を追うのをやめる (状態の画面と同じ形)。</summary>
+    protected override void OnNavigatedFrom(NavigationEventArgs e)
+    {
+        Bindings.StopTracking();
+        base.OnNavigatedFrom(e);
+    }
+
     private IReadOnlyList<RestoreEntry> SelectedEntries()
         => EntryList.SelectedItems.OfType<RestoreEntryViewModel>().Select(row => row.Entry).ToList();
 

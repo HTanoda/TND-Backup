@@ -9,6 +9,7 @@ using TNDBackup.App.Services;
 using TNDBackup.App.ViewModels;
 using TNDBackup.App.Views;
 using TNDBackup.Core.Scheduling;
+using TNDBackup.Headless;
 using Windows.Graphics;
 using WinRT.Interop;
 
@@ -65,10 +66,13 @@ public sealed partial class MainWindow : Window
             TitleBarIcon.Source = new BitmapImage(new Uri(iconPath));
         }
 
+        // 最小の大きさと初めの大きさは、表示モニターの作業領域 (DPI 倍のあと) を上限にする (高 DPI の小さい画面で下が外に出ないため)。
+        // 最小の大きさは WM_GETMINMAXINFO のたびに今のモニターで計算し直し、DPI が変わったときも作業領域に収め直す。
         WindowSizeLimits.SetMinimumSize(handle, MinimumWidth, MinimumHeight);
-        AppWindow.Resize(new SizeInt32(
-            WindowSizeLimits.Scale(handle, DefaultWidth),
-            WindowSizeLimits.Scale(handle, DefaultHeight)));
+        var work = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Nearest)?.WorkArea;
+        var (width, height) = StatusPageRules.FitWindowSize(DefaultWidth, DefaultHeight, WindowSizeLimits.ScaleFactor(handle),
+            work?.Width ?? 0, work?.Height ?? 0);
+        AppWindow.Resize(new SizeInt32(width, height));
         CenterOnScreen();
 
         // 配色: settings.json の theme を RootGrid に写す (system は OS の設定に追従)。
@@ -150,11 +154,23 @@ public sealed partial class MainWindow : Window
     }
 
     /// <summary>
-    /// 実行と復元のどちらかが進んでいれば取り消しを出し、終わったら <see cref="CloseWhenIdle"/> を呼ばせる (待たせたら true)。
-    /// 両方に頼む (| で短絡させない): 待っている間に始まったもう一方も、終わってから閉じる。
+    /// 実行・整理の削除・復元・設定の保存 (と予約の操作) のどれかが進んでいれば、取り消しを出す (保存は待つだけ)。終わったら
+    /// <see cref="CloseWhenIdle"/> を呼ばせる (待たせたら true)。全部に頼む (| で短絡させない): 待っている間に始まったほかのものも、
+    /// 終わってから閉じる。保存に失敗したときは閉じずに設定の画面を出す (案内を見せる。もう一度閉じれば閉じる)。
     /// </summary>
     private bool DeferCloseWhileBusy()
-        => StatusViewModel.DeferCloseWhileRunning(CloseWhenIdle) | RestoreViewModel.DeferCloseWhileBusy(CloseWhenIdle);
+        => StatusViewModel.DeferCloseWhileRunning(CloseWhenIdle)
+           | RestoreViewModel.DeferCloseWhileBusy(CloseWhenIdle)
+           | SettingsViewModel.DeferCloseWhilePending(CloseWhenIdle, ShowSettingsAfterSaveFailure);
+
+    /// <summary>閉じる前の保存に失敗した: 閉じずに、各欄の案内が見える設定の画面に移す。</summary>
+    private void ShowSettingsAfterSaveFailure()
+    {
+        if (!_closed)
+        {
+            Navigate(typeof(SettingsPage));
+        }
+    }
 
     /// <summary>取り消しが終わったあと。もう一方がまだ進んでいれば、それが終わるのを待つ。</summary>
     private void CloseWhenIdle()
@@ -198,9 +214,10 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        AppWindow.Move(new PointInt32(
-            area.WorkArea.X + ((area.WorkArea.Width - AppWindow.Size.Width) / 2),
-            area.WorkArea.Y + ((area.WorkArea.Height - AppWindow.Size.Height) / 2)));
+        // 作業領域より大きくても、左上を作業領域の外 (負の側) に出さない (タイトルバーをつかめなくなるため)。
+        var (x, y) = StatusPageRules.CenterInWorkArea(area.WorkArea.X, area.WorkArea.Y, area.WorkArea.Width, area.WorkArea.Height,
+            AppWindow.Size.Width, AppWindow.Size.Height);
+        AppWindow.Move(new PointInt32(x, y));
     }
 
     private void OnNavSelectionChanged(NavigationView sender, NavigationViewSelectionChangedEventArgs args)

@@ -60,11 +60,7 @@ public sealed class SourceItemViewModel : ObservableObject
         get => _source.Enabled;
         set
         {
-            if (value == _source.Enabled)
-            {
-                return;
-            }
-
+            // 保存済みの値と比べて捨てない (速い二度押しで後の操作が失われるため)。同じなら gate の中で何もしない。
             _enabledRequested = true;
             _ = _owner.SetSourceEnabledAsync(this, value);
         }
@@ -83,8 +79,6 @@ public sealed class SourceItemViewModel : ObservableObject
 
     /// <summary>除外するフォルダー (この対象の中のパス)。</summary>
     public ObservableCollection<ExcludePathItemViewModel> ExcludePaths { get; } = [];
-
-    public bool HasExcludePaths => ExcludePaths.Count > 0;
 
     /// <summary>除外の欄の見出し (件数つき)。</summary>
     public string ExcludeHeader
@@ -256,6 +250,17 @@ public sealed class SourceItemViewModel : ObservableObject
                 SizeText = Strings.Get("Size_Failed");
             }
         }
+        finally
+        {
+            // この数え上げの CTS はここで捨てる (取り消した側は Cancel するだけで Dispose しない)。
+            if (ReferenceEquals(_estimateCts, cts))
+            {
+                _estimateCts = null;
+                _runningKey = null;
+            }
+
+            cts.Dispose();
+        }
     }
 
     private void SyncExcludePaths()
@@ -265,8 +270,6 @@ public sealed class SourceItemViewModel : ObservableObject
         {
             ExcludePaths.Add(new ExcludePathItemViewModel(this, p));
         }
-
-        OnPropertyChanged(nameof(HasExcludePaths));
     }
 }
 
@@ -302,14 +305,8 @@ public sealed class KnownFolderItemViewModel : ObservableObject
     public bool? IsChecked
     {
         get => _owner.HasSourceAt(Path);
-        set
-        {
-            var include = value == true;
-            if (include != _owner.HasSourceAt(Path))
-            {
-                _ = _owner.SetKnownFolderAsync(this, include);
-            }
-        }
+        // 保存済みの Current と比べて捨てない (速い二度押しで後の操作が失われるため)。同じなら gate の中で何もしない。
+        set => _ = _owner.SetKnownFolderAsync(this, value == true);
     }
 
     internal void Refresh() => OnPropertyChanged(nameof(IsChecked));

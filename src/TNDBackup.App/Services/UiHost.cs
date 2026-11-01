@@ -22,7 +22,7 @@ public interface IUiHost
 
     /// <summary>
     /// 3 択のダイアログ (主 / 副 / 閉じる)。既定のボタン (Enter) は「閉じる」(やめる側)。
-    /// 出せなかったときは Close (やめる) を返す (ログに残す)。
+    /// 出せなかったときは Failed を返す (ログに残す。呼び出し側が「出せなかった」と案内する。何も書き込まない)。
     /// </summary>
     Task<DialogChoice> ChooseAsync(string title, string message, string primaryText, string secondaryText, string closeText);
 }
@@ -33,12 +33,15 @@ public enum DialogChoice
     Primary,
     Secondary,
     Close,
+
+    /// <summary>ダイアログを出せなかった (別のダイアログが開いているなど)。やめると同じく何もしないが、利用者には案内する。</summary>
+    Failed,
 }
 
 /// <summary><see cref="IUiHost"/> のメインウインドウ版。UI スレッドから呼ぶ。</summary>
 internal sealed class UiHost(Window window, ThemeService theme, ILogger log) : IUiHost
 {
-    private const string Module = "settings";
+    private const string Module = "ui";
 
     public Task<string?> PickFolderAsync() => FolderPickers.PickFolderAsync(WindowNative.GetWindowHandle(window));
 
@@ -91,9 +94,9 @@ internal sealed class UiHost(Window window, ThemeService theme, ILogger log) : I
         }
         catch (Exception ex)
         {
-            // 確かめられなかったので「やめる」と同じ扱いにする (何も書き込まない)。
+            // 確かめられなかったので何も書き込まない。呼び出し側が「出せなかった」と案内する。
             log.Warn(Module, $"確認のダイアログを出せませんでした: {ex.GetType().Name}: {ex.Message}");
-            return DialogChoice.Close;
+            return DialogChoice.Failed;
         }
     }
 }

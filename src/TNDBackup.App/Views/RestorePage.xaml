@@ -2,6 +2,7 @@
     x:Class="TNDBackup.App.Views.RestorePage"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:v="using:TNDBackup.App.Views"
     xmlns:vm="using:TNDBackup.App.ViewModels">
 
     <!--
@@ -158,7 +159,7 @@
             <InfoBar
                 IsOpen="{x:Bind ViewModel.Message.IsOpen, Mode=TwoWay}"
                 Message="{x:Bind ViewModel.Message.Text, Mode=OneWay}"
-                Severity="{x:Bind ViewModel.Message.Severity, Mode=OneWay}" />
+                Severity="{x:Bind v:InfoBarLevel.Severity(ViewModel.Message.Level), Mode=OneWay}" />
         </StackPanel>
 
         <!-- 一覧 -->
@@ -324,7 +325,7 @@
             <InfoBar
                 IsOpen="{x:Bind ViewModel.ResultMessage.IsOpen, Mode=TwoWay}"
                 Message="{x:Bind ViewModel.ResultMessage.Text, Mode=OneWay}"
-                Severity="{x:Bind ViewModel.ResultMessage.Severity, Mode=OneWay}" />
+                Severity="{x:Bind v:InfoBarLevel.Severity(ViewModel.ResultMessage.Level), Mode=OneWay}" />
 
             <Grid ColumnSpacing="12">
                 <Grid.ColumnDefinitions>

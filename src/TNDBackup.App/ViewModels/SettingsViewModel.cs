@@ -1,7 +1,6 @@
 using System.Collections.ObjectModel;
 using System.Globalization;
 using CommunityToolkit.Mvvm.ComponentModel;
-using Microsoft.UI.Xaml.Controls;
 using TNDBackup.App.Services;
 using TNDBackup.Core.Destination;
 using TNDBackup.Core.Scheduling;
@@ -47,6 +46,23 @@ public sealed class SettingsViewModel : ObservableObject
     /// 同じフォルダーに残す (起動時の「上書きしない」を、画面で何かを変えただけで破らないため)。残せなければ保存しない。
     /// </summary>
     private bool _preserveBrokenFile;
+
+    /// <summary>読み込めなかった設定ファイルを写し終えた (保存に失敗しても、次の保存で写し直さない)。</summary>
+    private bool _brokenCopyDone;
+
+    /// <summary>写した先 (元が「無い」と言われて写すものが無かったときは null)。</summary>
+    private string? _brokenCopyPath;
+
+    /// <summary>ウインドウを閉じるときに、保存・予約の操作を待つ上限。</summary>
+    private static readonly TimeSpan CloseWaitLimit = TimeSpan.FromSeconds(10);
+
+    /// <summary>進行中の保存と予約の操作 (UI スレッドだけが読み書きする)。</summary>
+    private readonly List<Task> _pending = [];
+
+    private bool _isWaitingForClose;
+
+    /// <summary>保存に失敗した回数 (閉じるのを待っている間に失敗したかを見分ける)。</summary>
+    private int _saveFailures;
 
     private IReadOnlyList<SettingsProblem> _problems = [];
     private ScheduledTaskStatus? _scheduleStatus;
@@ -136,20 +152,16 @@ public sealed class SettingsViewModel : ObservableObject
         set => RequestInt(value, 1, 365, s => s.RetentionDays, (s, v) => s with { RetentionDays = v });
     }
 
+    // 書き込み (setter) は、保存済みの Current と比べて捨てない。速い二度押し (オフ → オン) では、後の操作が保存済みの値と
+    // 同じに見えるが、先の操作がまだ保存待ちのことがある。毎回 ApplyAsync に積み、gate の中で「その時点の Current と同じなら
+    // 何もしない」を判断する (余計な保存は起きない)。
+
     public bool NotifyOnFailure
     {
         get => NotificationsOf(Current).OnFailure;
-        set
-        {
-            if (value == NotificationsOf(Current).OnFailure)
-            {
-                return; // バインディングが同じ値を書き戻しただけ
-            }
-
-            _ = ApplyAsync(s => NotificationsOf(s).OnFailure == value
-                ? null
-                : s with { Notifications = NotificationsOf(s) with { OnFailure = value } }, GeneralMessage);
-        }
+        set => _ = ApplyAsync(s => NotificationsOf(s).OnFailure == value
+            ? null
+            : s with { Notifications = NotificationsOf(s) with { OnFailure = value } }, GeneralMessage);
     }
 
     public double DestinationMissingDays
@@ -170,9 +182,9 @@ public sealed class SettingsViewModel : ObservableObject
         };
         set
         {
-            if (value < 0 || value == ThemeIndex)
+            if (value < 0)
             {
-                return; // ComboBox が選択なしを書くことがある / 同じ値の書き戻し
+                return; // ComboBox が選択なしを書くことがある
             }
 
             var theme = value switch
@@ -204,11 +216,6 @@ public sealed class SettingsViewModel : ObservableObject
             }
 
             var text = new TimeOnly(t.Hours, t.Minutes).ToString("HH:mm", CultureInfo.InvariantCulture);
-            if (text == ScheduleOf(Current).DailyAt)
-            {
-                return; // バインディングが同じ値を書き戻しただけ
-            }
-
             _ = SetScheduleAsync(x => x.DailyAt == text ? null : x with { DailyAt = text });
         }
     }
@@ -216,15 +223,7 @@ public sealed class SettingsViewModel : ObservableObject
     public bool RunAtLogon
     {
         get => ScheduleOf(Current).RunAtLogon;
-        set
-        {
-            if (value == ScheduleOf(Current).RunAtLogon)
-            {
-                return; // バインディングが同じ値を書き戻しただけ
-            }
-
-            _ = SetScheduleAsync(x => x.RunAtLogon == value ? null : x with { RunAtLogon = value });
-        }
+        set => _ = SetScheduleAsync(x => x.RunAtLogon == value ? null : x with { RunAtLogon = value });
     }
 
     public bool IsScheduleBusy => _isScheduleBusy;
@@ -249,7 +248,11 @@ public sealed class SettingsViewModel : ObservableObject
                 ScheduleDisplay.Registered => status.NextRun is { } next
                     ? string.Format(CultureInfo.CurrentCulture, Strings.Get("Schedule_Status_Registered"), Formatters.DateTime(next))
                     : Strings.Get("Schedule_Status_RegisteredNoNext"),
-                ScheduleDisplay.RegisteredDiffers => Strings.Get("Schedule_Status_Differs"),
+                ScheduleDisplay.RegisteredDiffers => SettingsPageRules.ScheduleDiffersKey(CanRun) switch
+                {
+                    "Schedule_Status_Differs" => Strings.Get("Schedule_Status_Differs"),
+                    _ => Strings.Get("Schedule_Status_DiffersBlocked"),
+                },
                 ScheduleDisplay.NotRegistered => Strings.Get("Schedule_Status_NotRegistered"),
                 ScheduleDisplay.Unavailable => string.Format(CultureInfo.CurrentCulture, Strings.Get("Schedule_Status_Unavailable"), _services.Paths.LogDir),
             };
@@ -344,11 +347,11 @@ public sealed class SettingsViewModel : ObservableObject
             switch (SettingsPageRules.CheckDestinationPath(_services.Paths.DataRoot, path))
             {
                 case DestinationPathCheck.OverlapsDataRoot:
-                    DestinationMessage.Show(InfoBarSeverity.Warning,
+                    DestinationMessage.Show(StatusLevel.Warning,
                         string.Format(CultureInfo.CurrentCulture, Strings.Get("Destination_OverlapsDataRoot"), _services.Paths.DataRoot));
                     return;
                 case DestinationPathCheck.InvalidPath:
-                    DestinationMessage.Show(InfoBarSeverity.Warning,
+                    DestinationMessage.Show(StatusLevel.Warning,
                         string.Format(CultureInfo.CurrentCulture, Strings.Get("Destination_InvalidPath"), path));
                     return;
                 case DestinationPathCheck.Ok:
@@ -364,7 +367,7 @@ public sealed class SettingsViewModel : ObservableObject
             catch (ArgumentException ex)
             {
                 _services.Log.Warn(Module, $"保存先の候補を確かめられませんでした: {path}: {ex.Message}");
-                DestinationMessage.Show(InfoBarSeverity.Warning,
+                DestinationMessage.Show(StatusLevel.Warning,
                     string.Format(CultureInfo.CurrentCulture, Strings.Get("Destination_InvalidPath"), path));
                 return;
             }
@@ -453,12 +456,12 @@ public sealed class SettingsViewModel : ObservableObject
                     return;
 
                 case DestinationAction.RefuseNotAFolder:
-                    DestinationMessage.Show(InfoBarSeverity.Warning,
+                    DestinationMessage.Show(StatusLevel.Warning,
                         string.Format(CultureInfo.CurrentCulture, Strings.Get("Destination_NotAFolder"), path));
                     return;
 
                 case DestinationAction.RefuseMarkerCorrupt:
-                    DestinationMessage.Show(InfoBarSeverity.Warning, Strings.Get("Destination_MarkerCorrupt"));
+                    DestinationMessage.Show(StatusLevel.Warning, Strings.Get("Destination_MarkerCorrupt"));
                     return;
             }
 
@@ -467,7 +470,7 @@ public sealed class SettingsViewModel : ObservableObject
     }
 
     private void ShowUnreachable(string path)
-        => DestinationMessage.Show(InfoBarSeverity.Warning,
+        => DestinationMessage.Show(StatusLevel.Warning,
             string.Format(CultureInfo.CurrentCulture, Strings.Get("Destination_Unreachable"), path));
 
     /// <summary>
@@ -498,7 +501,7 @@ public sealed class SettingsViewModel : ObservableObject
         {
             // 目印が先に作られていた (MarkerExistsException)、書き込めない、切断されたなど。目印は上書きしない。
             _services.Log.Error(Module, $"保存先を用意できませんでした: {target}", ex);
-            DestinationMessage.Show(InfoBarSeverity.Error,
+            DestinationMessage.Show(StatusLevel.Error,
                 string.Format(CultureInfo.CurrentCulture, Strings.Get("Destination_CreateFailed"), _services.Paths.LogDir));
             return null;
         }
@@ -509,7 +512,7 @@ public sealed class SettingsViewModel : ObservableObject
         if (await ApplyAsync(s => s with { Destination = destination }, DestinationMessage))
         {
             _services.Log.Info(Module, $"保存先を設定しました: {destination.Path}");
-            DestinationMessage.Show(InfoBarSeverity.Success, successText);
+            DestinationMessage.Show(StatusLevel.Success, successText);
         }
     }
 
@@ -523,7 +526,8 @@ public sealed class SettingsViewModel : ObservableObject
         SourcesMessage.Clear();
         if (include)
         {
-            await AddSourcePathAsync(folder.Path);
+            // チェックの書き戻しで同じフォルダーを「もう在る」と断らない (在れば何もしない)。
+            await AddSourcePathAsync(folder.Path, quietIfPresent: true);
         }
         else
         {
@@ -545,23 +549,41 @@ public sealed class SettingsViewModel : ObservableObject
         var path = await PickFolderAsync(SourcesMessage);
         if (path is not null)
         {
-            await AddSourcePathAsync(path);
+            await AddSourcePathAsync(path, quietIfPresent: false);
         }
     }
 
-    private async Task AddSourcePathAsync(string path)
+    /// <summary>
+    /// 対象を加える。加えられるかは保存の順番の中 (gate の中) で、その時点の Current に対して判断する
+    /// (先に積まれた変更がまだ保存待ちでも、その結果に対して判断する)。断ったら理由を案内し、チェックは正の値に戻る。
+    /// </summary>
+    /// <param name="quietIfPresent">同じフォルダーの対象が既にあれば、断らずに何もしない (既知フォルダーのチェック)。</param>
+    private async Task AddSourcePathAsync(string path, bool quietIfPresent)
     {
-        if (!SettingsEditor.CanAddPath(Current, path, out var reason))
+        SettingsProblemKind? refused = null;
+        var added = false;
+        var ok = await ApplyAsync(s =>
         {
-            SourcesMessage.Show(InfoBarSeverity.Warning,
-                Strings.Get(SettingsPageRules.AddRefusalKey(reason ?? SettingsProblemKind.InvalidSourcePath)));
-            await ApplyAsync(_ => null, SourcesMessage); // チェックを正の値に戻す
-            return;
-        }
+            if (quietIfPresent && (s.Sources ?? []).Any(x => x is not null && SettingsPageRules.SamePath(x.Path, path)))
+            {
+                return null;
+            }
 
-        if (await ApplyAsync(s => SettingsEditor.CanAddPath(s, path, out _)
-                ? s with { Sources = [.. s.Sources ?? [], SettingsEditor.NewSource(path, s)] }
-                : null, SourcesMessage))
+            if (!SettingsEditor.CanAddPath(s, path, out var reason))
+            {
+                refused = reason ?? SettingsProblemKind.InvalidSourcePath;
+                return null;
+            }
+
+            added = true;
+            return s with { Sources = [.. s.Sources ?? [], SettingsEditor.NewSource(path, s)] };
+        }, SourcesMessage);
+
+        if (refused is { } kind)
+        {
+            SourcesMessage.Show(StatusLevel.Warning, Strings.Get(SettingsPageRules.AddRefusalKey(kind)));
+        }
+        else if (ok && added)
         {
             _services.Log.Info(Module, $"対象を加えました: {path}");
         }
@@ -596,7 +618,7 @@ public sealed class SettingsViewModel : ObservableObject
         var names = SettingsPageRules.ParseExcludeNames(text, out var invalid);
         if (invalid.Count > 0)
         {
-            SourcesMessage.Show(InfoBarSeverity.Warning,
+            SourcesMessage.Show(StatusLevel.Warning,
                 string.Format(CultureInfo.CurrentCulture, Strings.Get("Sources_ExcludeNamesInvalid"), string.Join(", ", invalid)));
         }
 
@@ -616,14 +638,14 @@ public sealed class SettingsViewModel : ObservableObject
 
         if (!SettingsPageRules.IsStrictlyInside(item.Path, path))
         {
-            SourcesMessage.Show(InfoBarSeverity.Warning,
+            SourcesMessage.Show(StatusLevel.Warning,
                 string.Format(CultureInfo.CurrentCulture, Strings.Get("Sources_ExcludeOutside"), item.Path));
             return;
         }
 
         if ((item.Source.ExcludePaths ?? []).Any(p => SettingsPageRules.SamePath(p, path)))
         {
-            SourcesMessage.Show(InfoBarSeverity.Informational, Strings.Get("Sources_ExcludeDuplicate"));
+            SourcesMessage.Show(StatusLevel.Normal, Strings.Get("Sources_ExcludeDuplicate"));
             return;
         }
 
@@ -716,11 +738,6 @@ public sealed class SettingsViewModel : ObservableObject
             return;
         }
 
-        if (value == read(Current))
-        {
-            return; // バインディングが同じ値を書き戻しただけ
-        }
-
         var v = (int)Math.Clamp(Math.Round(value), min, max);
         _ = ApplyAsync(s => read(s) == v ? null : write(s, v), GeneralMessage);
     }
@@ -743,21 +760,15 @@ public sealed class SettingsViewModel : ObservableObject
     private TaskDefinition ExpectedDefinition()
         => SettingsPageRules.BuildTaskDefinition(Environment.ProcessPath ?? string.Empty, SettingsStore.Clamp(Current).Schedule);
 
-    /// <summary>予約の状態を読み直す (SchedulePanel の Loaded と、操作の失敗のあと)。</summary>
+    /// <summary>
+    /// 予約の状態を読み直す (SchedulePanel の Loaded と、操作の失敗のあと)。Unavailable の生の理由は画面に出さない
+    /// (ログには Core の Query が書く。ここでは重ねて書かない)。
+    /// </summary>
     public async Task<ScheduledTaskStatus?> RefreshScheduleAsync()
-    {
-        var status = await RunSchedulerAsync(Strings.Get("Schedule_Checking"), _scheduler.Query);
-        if (status.Kind == TaskStatusKind.Unavailable)
-        {
-            // 生の理由は画面に出さず、ログにだけ書く (Core の Query もログに書く)。
-            _services.Log.Warn(Module, "予約の状態を確かめられませんでした: " + status.Error);
-        }
-
-        return status;
-    }
+        => await RunSchedulerAsync(Strings.Get("Schedule_Checking"), _scheduler.Query);
 
     /// <summary>「毎日の予約を登録する」。読み戻しが一致したとき (Register が返ったとき) だけ「登録しました」と出す。</summary>
-    public Task RegisterAsync() => RegisterCoreAsync(automatic: false);
+    public Task RegisterAsync() => Track(RegisterCoreAsync(automatic: false));
 
     private async Task RegisterCoreAsync(bool automatic)
     {
@@ -770,7 +781,7 @@ public sealed class SettingsViewModel : ObservableObject
         if (Environment.ProcessPath is not { Length: > 0 } exePath)
         {
             _services.Log.Error(Module, "実行ファイルのパスが分からないため、予約を登録できません。");
-            ScheduleMessage.Show(InfoBarSeverity.Error,
+            ScheduleMessage.Show(StatusLevel.Error,
                 string.Format(CultureInfo.CurrentCulture, Strings.Get("Schedule_OperationFailedGeneric"), _services.Paths.LogDir));
             return;
         }
@@ -780,28 +791,30 @@ public sealed class SettingsViewModel : ObservableObject
         {
             await RunSchedulerAsync(Strings.Get("Schedule_Registering"), () => _scheduler.Register(definition));
             var time = Formatters.TimeOfDay(definition.DailyAt);
-            ScheduleMessage.Show(InfoBarSeverity.Success, automatic
+            ScheduleMessage.Show(StatusLevel.Success, automatic
                 ? string.Format(CultureInfo.CurrentCulture, Strings.Get("Schedule_ReRegistered"), time)
                 : string.Format(CultureInfo.CurrentCulture, Strings.Get("Schedule_Registered"), time));
         }
         catch (TaskSchedulerException ex)
         {
             // 文は Core が決めた利用者向けの 1 行 (登録できなかった / 読み戻しが一致しない)。詳細はログ。
-            ScheduleMessage.Show(InfoBarSeverity.Error,
+            ScheduleMessage.Show(StatusLevel.Error,
                 string.Format(CultureInfo.CurrentCulture, Strings.Get("Schedule_OperationFailed"), ex.Message, _services.Paths.LogDir));
             await RefreshScheduleAsync();
         }
         catch (Exception ex)
         {
             _services.Log.Error(Module, "予約を登録できませんでした。", ex);
-            ScheduleMessage.Show(InfoBarSeverity.Error,
+            ScheduleMessage.Show(StatusLevel.Error,
                 string.Format(CultureInfo.CurrentCulture, Strings.Get("Schedule_OperationFailedGeneric"), _services.Paths.LogDir));
             await RefreshScheduleAsync();
         }
     }
 
     /// <summary>「予約を解除」。読み戻して無いと分かったときだけ「解除しました」と出す。</summary>
-    public async Task UnregisterAsync()
+    public Task UnregisterAsync() => Track(UnregisterCoreAsync());
+
+    private async Task UnregisterCoreAsync()
     {
         ScheduleMessage.Clear();
         try
@@ -809,39 +822,52 @@ public sealed class SettingsViewModel : ObservableObject
             var status = await RunSchedulerAsync(Strings.Get("Schedule_Unregistering"), _scheduler.Unregister);
             if (status.Kind == TaskStatusKind.NotRegistered)
             {
-                ScheduleMessage.Show(InfoBarSeverity.Success, Strings.Get("Schedule_Unregistered"));
+                ScheduleMessage.Show(StatusLevel.Success, Strings.Get("Schedule_Unregistered"));
             }
             else
             {
-                ScheduleMessage.Show(InfoBarSeverity.Warning,
+                ScheduleMessage.Show(StatusLevel.Warning,
                     string.Format(CultureInfo.CurrentCulture, Strings.Get("Schedule_UnregisterUnconfirmed"), _services.Paths.LogDir));
             }
         }
         catch (TaskSchedulerException ex)
         {
-            ScheduleMessage.Show(InfoBarSeverity.Error,
+            ScheduleMessage.Show(StatusLevel.Error,
                 string.Format(CultureInfo.CurrentCulture, Strings.Get("Schedule_OperationFailed"), ex.Message, _services.Paths.LogDir));
             await RefreshScheduleAsync();
         }
         catch (Exception ex)
         {
             _services.Log.Error(Module, "予約を解除できませんでした。", ex);
-            ScheduleMessage.Show(InfoBarSeverity.Error,
+            ScheduleMessage.Show(StatusLevel.Error,
                 string.Format(CultureInfo.CurrentCulture, Strings.Get("Schedule_OperationFailedGeneric"), _services.Paths.LogDir));
             await RefreshScheduleAsync();
         }
     }
 
     /// <summary>実行時刻・ログオン時を変えたとき: 保存できて、予約が登録済みで内容が今の設定と違えば登録し直す。</summary>
-    private async Task SetScheduleAsync(Func<ScheduleSettings, ScheduleSettings?> change)
+    private Task SetScheduleAsync(Func<ScheduleSettings, ScheduleSettings?> change) => Track(SetScheduleCoreAsync(change));
+
+    private async Task SetScheduleCoreAsync(Func<ScheduleSettings, ScheduleSettings?> change)
     {
-        var before = ScheduleOf(Current);
-        if (!await ApplyAsync(s => change(ScheduleOf(s)) is { } next ? s with { Schedule = next } : null, ScheduleMessage))
+        // 「変わったか」は保存の順番の中 (gate の中) の Current で比べる (先に積まれた変更の保存待ちに左右されない)。
+        var changed = false;
+        if (!await ApplyAsync(s =>
+            {
+                var before = ScheduleOf(s);
+                if (change(before) is not { } next || Equals(next, before))
+                {
+                    return null;
+                }
+
+                changed = true;
+                return s with { Schedule = next };
+            }, ScheduleMessage))
         {
             return;
         }
 
-        if (Equals(ScheduleOf(Current), before))
+        if (!changed)
         {
             return; // 変わっていない
         }
@@ -853,7 +879,7 @@ public sealed class SettingsViewModel : ObservableObject
                 await RegisterCoreAsync(automatic: true);
                 break;
             case TaskStatusKind.Unavailable:
-                ScheduleMessage.Show(InfoBarSeverity.Warning,
+                ScheduleMessage.Show(StatusLevel.Warning,
                     string.Format(CultureInfo.CurrentCulture, Strings.Get("Schedule_ReRegisterSkipped"), _services.Paths.LogDir));
                 break;
         }
@@ -900,7 +926,7 @@ public sealed class SettingsViewModel : ObservableObject
         catch (Exception ex)
         {
             _services.Log.Error(Module, "フォルダーの選択ダイアログを開けませんでした。", ex);
-            area.Show(InfoBarSeverity.Error, string.Format(CultureInfo.CurrentCulture, Strings.Get("Picker_Failed"), _services.Paths.LogDir));
+            area.Show(StatusLevel.Error, string.Format(CultureInfo.CurrentCulture, Strings.Get("Picker_Failed"), _services.Paths.LogDir));
             return null;
         }
 
@@ -911,7 +937,7 @@ public sealed class SettingsViewModel : ObservableObject
 
         if (path.Length == 0)
         {
-            area.Show(InfoBarSeverity.Warning, Strings.Get("Picker_NoPath"));
+            area.Show(StatusLevel.Warning, Strings.Get("Picker_NoPath"));
             return null;
         }
 
@@ -923,7 +949,10 @@ public sealed class SettingsViewModel : ObservableObject
     /// <see cref="Current"/> を next にする。成功・変更なしで true、保存できなければ area に案内を出して false。
     /// どの場合も最後に画面を <see cref="Current"/> の値に合わせ直す (失敗したトグルや入力はここで元に戻る)。
     /// </summary>
-    private async Task<bool> ApplyAsync(Func<BackupSettings, BackupSettings?> change, InfoMessage area)
+    private Task<bool> ApplyAsync(Func<BackupSettings, BackupSettings?> change, InfoMessage area)
+        => Track(ApplyCoreAsync(change, area));
+
+    private async Task<bool> ApplyCoreAsync(Func<BackupSettings, BackupSettings?> change, InfoMessage area)
     {
         // 呼び出し元のバインディング (TwoWay の書き込み) が終わってから画面を合わせ直すため、いったん戻る。
         await Task.Yield();
@@ -938,41 +967,48 @@ public sealed class SettingsViewModel : ObservableObject
             }
 
             var settingsPath = _services.Paths.SettingsPath;
-            var preserve = _preserveBrokenFile;
-            string? preservedTo;
+
+            // 読み込めなかった設定ファイルを、最初の保存の前に 1 回だけ残す。残せたあとで保存に失敗しても、次の保存で
+            // 同じファイルを写し直さない (同じ秒だと overwrite:false で「残せない」と誤って案内するため)。
+            if (_preserveBrokenFile && !_brokenCopyDone)
+            {
+                try
+                {
+                    _brokenCopyPath = await Task.Run(() => PreserveBrokenSettings(settingsPath));
+                    _brokenCopyDone = true;
+                }
+                catch (BrokenSettingsNotPreservedException ex)
+                {
+                    _services.Log.Error(Module, "読み込めなかった設定ファイルを残せないため、変更を保存しませんでした。", ex.InnerException);
+                    area.Show(StatusLevel.Error,
+                        string.Format(CultureInfo.CurrentCulture, Strings.Get("Settings_BrokenCopyFailed"), _services.Paths.LogDir));
+                    _saveFailures++;
+                    return false;
+                }
+            }
+
             try
             {
-                preservedTo = await Task.Run(() =>
-                {
-                    var copy = preserve ? PreserveBrokenSettings(settingsPath) : null;
-                    SettingsStore.Save(settingsPath, SettingsStore.Clamp(next));
-                    return copy;
-                });
-            }
-            catch (BrokenSettingsNotPreservedException ex)
-            {
-                _services.Log.Error(Module, "読み込めなかった設定ファイルを残せないため、変更を保存しませんでした。", ex.InnerException);
-                area.Show(InfoBarSeverity.Error,
-                    string.Format(CultureInfo.CurrentCulture, Strings.Get("Settings_BrokenCopyFailed"), _services.Paths.LogDir));
-                return false;
+                await Task.Run(() => SettingsStore.Save(settingsPath, SettingsStore.Clamp(next)));
             }
             catch (Exception ex)
             {
                 _services.Log.Error(Module, "設定を保存できませんでした。", ex);
-                area.Show(InfoBarSeverity.Error,
+                area.Show(StatusLevel.Error,
                     string.Format(CultureInfo.CurrentCulture, Strings.Get("Settings_SaveFailed"), _services.Paths.LogDir));
+                _saveFailures++;
                 return false;
             }
 
             Current = next;
             _services.ReplaceSettings(next);
-            if (preserve)
+            if (_preserveBrokenFile)
             {
                 _preserveBrokenFile = false;
-                if (preservedTo is not null)
+                if (_brokenCopyPath is { } preservedTo)
                 {
                     _services.Log.Info(Module, $"読み込めなかった設定ファイルを残しました: {preservedTo}");
-                    NoticeMessage.Show(InfoBarSeverity.Informational,
+                    NoticeMessage.Show(StatusLevel.Normal,
                         string.Format(CultureInfo.CurrentCulture, Strings.Get("Settings_BrokenPreserved"), preservedTo));
                 }
             }
@@ -984,6 +1020,88 @@ public sealed class SettingsViewModel : ObservableObject
             _saveGate.Release();
             Refresh();
         }
+    }
+
+    // ---- 保留中の保存・予約の操作 (ウインドウを閉じるとき) ----
+
+    /// <summary>進行中の保存と予約の操作を数える (終わったものは外す)。UI スレッドから使う。</summary>
+    private T Track<T>(T task) where T : Task
+    {
+        if (task.IsCompleted)
+        {
+            return task;
+        }
+
+        _pending.Add(task);
+        _ = task.ContinueWith(t => _pending.Remove(t), CancellationToken.None, TaskContinuationOptions.None,
+            TaskScheduler.FromCurrentSynchronizationContext());
+        return task;
+    }
+
+    /// <summary>
+    /// ウインドウを閉じようとしたとき。保存・予約の操作が残っていれば、それが終わってから close を呼ぶ (上限 <see cref="CloseWaitLimit"/>。
+    /// 超えたらログに Warn を書いて close を呼ぶ)。待っている間に保存に失敗したら、閉じずに saveFailed を呼ぶ
+    /// (各欄の案内を見せる。もう一度閉じれば、そのときは閉じる)。閉じるのを待たせたら true。
+    /// </summary>
+    public bool DeferCloseWhilePending(Action close, Action saveFailed)
+    {
+        if (_pending.Count == 0)
+        {
+            return false;
+        }
+
+        if (!_isWaitingForClose)
+        {
+            _isWaitingForClose = true;
+            _ = WaitPendingThenCloseAsync(close, saveFailed);
+        }
+
+        return true;
+    }
+
+    private async Task WaitPendingThenCloseAsync(Action close, Action saveFailed)
+    {
+        var failuresBefore = _saveFailures;
+        _services.Log.Info(Module, $"保存・予約の操作が {_pending.Count} 件残っているため、終わってから閉じます。");
+        var deadline = DateTime.UtcNow + CloseWaitLimit;
+        var timedOut = false;
+        while (_pending.Count > 0)
+        {
+            var remaining = deadline - DateTime.UtcNow;
+            if (remaining <= TimeSpan.Zero)
+            {
+                timedOut = true;
+                break;
+            }
+
+            var all = Task.WhenAll(_pending.ToArray());
+            if (await Task.WhenAny(all, Task.Delay(remaining)) != all)
+            {
+                timedOut = true;
+                break;
+            }
+
+            // 終わった操作の後片付け (_pending から外す継続) を先に回す。
+            await Task.Yield();
+        }
+
+        _isWaitingForClose = false;
+        if (timedOut)
+        {
+            _services.Log.Warn(Module, $"保存・予約の操作が {CloseWaitLimit.TotalSeconds:0} 秒で終わらないため、待たずに閉じます (残り {_pending.Count} 件)。");
+            close();
+            return;
+        }
+
+        if (_saveFailures != failuresBefore)
+        {
+            _services.Log.Warn(Module, "閉じる前の保存に失敗したため、ウインドウを閉じずに残しました。");
+            NoticeMessage.Show(StatusLevel.Error, Strings.Get("Settings_CloseSaveFailed"));
+            saveFailed();
+            return;
+        }
+
+        close();
     }
 
     /// <summary>

@@ -23,4 +23,11 @@ public sealed partial class SettingsPage : Page
         ViewModel = e.Parameter as SettingsViewModel;
         Bindings.Update();
     }
+
+    /// <summary>画面を離れたら、共有の ViewModel の変更を追うのをやめる (状態の画面と同じ形)。</summary>
+    protected override void OnNavigatedFrom(NavigationEventArgs e)
+    {
+        Bindings.StopTracking();
+        base.OnNavigatedFrom(e);
+    }
 }

@@ -4,7 +4,6 @@ using System.Diagnostics;
 using System.Globalization;
 using CommunityToolkit.Mvvm.ComponentModel;
 using Microsoft.UI.Dispatching;
-using Microsoft.UI.Xaml.Controls;
 using TNDBackup.App.Services;
 using TNDBackup.Core.Destination;
 using TNDBackup.Core.Robocopy;
@@ -59,6 +58,7 @@ public sealed class StatusViewModel : ObservableObject, IDisposable
     private readonly Action _openStatus;
     private readonly MirrorCleanup _cleanup;
     private readonly StateWatcher? _watcher;
+    private readonly DispatcherQueue _queue;
     private readonly DispatcherQueueTimer _clock;
     private readonly CancellationTokenSource _lifetime = new();
 
@@ -73,11 +73,20 @@ public sealed class StatusViewModel : ObservableObject, IDisposable
     private bool _isCancelling;
     private Action? _afterRun;
 
+    /// <summary>
+    /// 「中止」の受け付けと、Runner が返ったあとの「もう中止しない」の境目を 1 つにする錠 (UI スレッドの Cancel と
+    /// バックグラウンドの ExecuteAsync が取り合う)。
+    /// </summary>
+    private readonly object _commitLock = new();
+
+    /// <summary>Runner が返り、中止を受け付けない段に入った (記録と表示は最後まで行う)。_commitLock の中で書く。</summary>
+    private volatile bool _runCommitted;
+
     // 結果
     private string _resultTitle = string.Empty;
     private string _resultTimeText = string.Empty;
     private string _resultFinalLine = string.Empty;
-    private InfoBarSeverity _resultSeverity = InfoBarSeverity.Informational;
+    private StatusLevel _resultLevel = StatusLevel.Normal;
 
     // 予約
     private string _nextRunText = string.Empty;
@@ -97,10 +106,37 @@ public sealed class StatusViewModel : ObservableObject, IDisposable
     // 整理
     private IReadOnlyList<string> _orphanPaths = [];
     private IReadOnlyList<string> _remnantPaths = [];
-    private bool _remnantsScanned;
+    private RemnantScanState _remnantState = RemnantScanState.NotScanned;
+    private int _remnantUnchecked;
     private bool _isScanningRemnants;
     private CancellationTokenSource? _remnantCts;
+
+    /// <summary>整理の確認のダイアログから削除の終わりまで真 (実行と整理は同時にしない)。</summary>
     private bool _isCleanupBusy;
+
+    /// <summary>削除そのもの (ダイアログを閉じたあと) の間だけ真。ウインドウを閉じるのはこれが終わるまで待つ。</summary>
+    private bool _isDeleting;
+
+    private CancellationTokenSource? _deleteCts;
+    private Action? _afterDelete;
+
+    /// <summary>
+    /// 候補を調べたときの設定の世代 (StatusPageRules.CleanupGeneration)。今の世代と違えば候補は古い (捨てて調べ直す。削除もしない)。
+    /// </summary>
+    private string? _orphanGeneration;
+    private string? _remnantGeneration;
+
+    /// <summary>画面の設定が保存し直された回数 (UI スレッドだけが読み書きする)。候補を調べ始めたときの値と比べる。</summary>
+    private int _settingsVersion;
+
+    /// <summary>最後に数えた設定 (SettingsViewModel.Current は保存に成功したときだけ替わる)。</summary>
+    private BackupSettings? _lastSettings;
+
+    /// <summary>最後に始めた保存先の確認 (対象から外れた複製を含む) が使った <see cref="_settingsVersion"/>。</summary>
+    private int _refreshVersion = -1;
+
+    /// <summary>最後に始めた除外の残りの走査が使った <see cref="_settingsVersion"/>。</summary>
+    private int _remnantVersion = -1;
 
     /// <param name="openSettings">設定の画面に移る (保存先が未設定のときの案内から)。</param>
     /// <param name="openStatus">状態の画面に移る (初回の案内の「あとで」から)。</param>
@@ -117,6 +153,7 @@ public sealed class StatusViewModel : ObservableObject, IDisposable
         _state = services.State;
 
         var queue = DispatcherQueue.GetForCurrentThread();
+        _queue = queue;
         _watcher = new StateWatcher(services.Paths.DataRoot, services.Paths.StatePath, services.Log, queue, OnStateLoaded);
 
         // 「N 分前」を時間の経過に合わせて書き直す (表示だけ。ファイルは読まない)。
@@ -126,6 +163,7 @@ public sealed class StatusViewModel : ObservableObject, IDisposable
         _clock.Tick += OnClockTick;
         _clock.Start();
 
+        _lastSettings = settings.Current;
         _settings.PropertyChanged += OnSettingsChanged;
 
         ShowReport(_state.LastReport, null);
@@ -158,10 +196,11 @@ public sealed class StatusViewModel : ObservableObject, IDisposable
 
     public bool IsRunning => _isRunning;
 
-    /// <summary>「今すぐバックアップ」「お試し実行」を押せる (実行中でなく、設定に実行を止める問題が無い)。</summary>
-    public bool CanStart => !_isRunning && _settings.CanRun;
+    /// <summary>「今すぐバックアップ」「お試し実行」を押せる (実行中・整理中でなく、設定に実行を止める問題が無い)。</summary>
+    public bool CanStart => !_isRunning && !_isCleanupBusy && _settings.CanRun;
 
-    public bool CanCancel => _isRunning && !_isCancelling;
+    /// <summary>中止を押せる (実行中で、まだ中止していない。Runner が返ったあとは記録まで進むので押せない)。</summary>
+    public bool CanCancel => _isRunning && !_isCancelling && !_runCommitted;
 
     public string RunningText => _isCancelling
         ? Strings.Get("Status_Cancelling")
@@ -193,7 +232,7 @@ public sealed class StatusViewModel : ObservableObject, IDisposable
 
     public string ResultFinalLine => _resultFinalLine;
 
-    public InfoBarSeverity ResultSeverity => _resultSeverity;
+    public StatusLevel ResultLevel => _resultLevel;
 
     /// <summary>「このまま実行」を出すか (出している結果に歯止めで止めた対象がある)。押せるかは <see cref="CanStart"/>。</summary>
     public bool ShowGuardOverride => StatusPageRules.OffersGuardOverride(_shownReport);
@@ -308,11 +347,28 @@ public sealed class StatusViewModel : ObservableObject, IDisposable
     /// <summary>除外の残り (保存先の PC 名フォルダーからの相対パス)。</summary>
     public ObservableCollection<string> RemnantNames { get; } = [];
 
-    public string RemnantSummaryText => !_remnantsScanned
-        ? string.Empty
-        : _remnantPaths.Count == 0
-            ? Strings.Get("Status_Remnants_None")
-            : string.Format(CultureInfo.CurrentCulture, Strings.Get("Status_Remnants_Count"), _remnantPaths.Count);
+    /// <summary>除外の残りの欄の 1 行 (「ありません」はすべての対象を確かめられたときだけ。失敗は「確かめられませんでした」)。</summary>
+    public string RemnantSummaryText
+    {
+        get
+        {
+            var summary = StatusPageRules.DescribeRemnants(_remnantState, _remnantPaths.Count, _remnantUnchecked);
+            var log = _services.Paths.LogDir;
+            return summary.Key switch
+            {
+                null => string.Empty,
+                "Status_Remnants_Stale" => Strings.Get("Status_Remnants_Stale"),
+                "Status_Remnants_ScanFailed" => string.Format(CultureInfo.CurrentCulture, Strings.Get("Status_Remnants_ScanFailed"), log),
+                "Status_Remnants_None" => Strings.Get("Status_Remnants_None"),
+                "Status_Remnants_Count" => string.Format(CultureInfo.CurrentCulture, Strings.Get("Status_Remnants_Count"), summary.Count),
+                "Status_Remnants_PartialNone" => string.Format(CultureInfo.CurrentCulture, Strings.Get("Status_Remnants_PartialNone"),
+                    summary.Unchecked, log),
+                "Status_Remnants_PartialCount" => string.Format(CultureInfo.CurrentCulture, Strings.Get("Status_Remnants_PartialCount"),
+                    summary.Count, summary.Unchecked, log),
+                _ => string.Empty,
+            };
+        }
+    }
 
     public bool IsScanningRemnants => _isScanningRemnants;
 
@@ -361,19 +417,36 @@ public sealed class StatusViewModel : ObservableObject, IDisposable
 
     /// <summary>
     /// ウインドウを閉じようとしたとき。実行中なら取り消して、終わってから close を呼ぶ (robocopy を残して終わらないため)。
-    /// 閉じるのを待たせたら true。
+    /// 整理の削除の途中なら、項目の境目で止めてから close を呼ぶ。閉じるのを待たせたら true。
+    /// robocopy を止められなかったときは close を呼ばない (案内を残す。もう一度閉じるを押せば、そのときは閉じる)。
     /// </summary>
     public bool DeferCloseWhileRunning(Action close)
     {
-        if (!_isRunning)
+        if (_isRunning)
         {
-            return false;
+            _services.Log.Info(Module, "実行中にウインドウを閉じようとしたため、取り消してから閉じます。");
+            _afterRun = close;
+            Cancel();
+            return true;
         }
 
-        _services.Log.Info(Module, "実行中にウインドウを閉じようとしたため、取り消してから閉じます。");
-        _afterRun = close;
-        Cancel();
-        return true;
+        if (_isDeleting)
+        {
+            _services.Log.Info(Module, "整理の削除の途中でウインドウを閉じようとしたため、止めてから閉じます。");
+            _afterDelete = close;
+            try
+            {
+                _deleteCts?.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+                // 終わった直後。
+            }
+
+            return true;
+        }
+
+        return false;
     }
 
     // ---- 実行 ----
@@ -387,7 +460,10 @@ public sealed class StatusViewModel : ObservableObject, IDisposable
     /// <summary>「お試し実行」(保存先に何も書かず、state.json も変えない)。</summary>
     public Task DryRunAsync() => RunAsync(dryRun: true, overrideGuard: false);
 
-    /// <summary>「中止」。robocopy を止めて、記録はしない。</summary>
+    /// <summary>
+    /// 「中止」。robocopy を止めて、記録はしない。Runner が返ったあと (記録に進んだあと) は受け付けない
+    /// (受け付けたように見せて、実際には記録と表示が最後まで進むのを防ぐ)。
+    /// </summary>
     public void Cancel()
     {
         if (_runCts is not { } cts || _isCancelling)
@@ -395,21 +471,30 @@ public sealed class StatusViewModel : ObservableObject, IDisposable
             return;
         }
 
-        _isCancelling = true;
+        lock (_commitLock)
+        {
+            if (_runCommitted)
+            {
+                return;
+            }
+
+            _isCancelling = true;
+            try
+            {
+                cts.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+                // 終わった直後。
+            }
+        }
+
         NotifyRun();
-        try
-        {
-            cts.Cancel();
-        }
-        catch (ObjectDisposedException)
-        {
-            // 終わった直後。
-        }
     }
 
     private async Task RunAsync(bool dryRun, bool overrideGuard)
     {
-        if (_disposed || _isRunning || !_settings.CanRun)
+        if (_disposed || _isRunning || _isCleanupBusy || !_settings.CanRun)
         {
             return;
         }
@@ -421,6 +506,7 @@ public sealed class StatusViewModel : ObservableObject, IDisposable
         _isRunning = true;
         _isDryRunning = dryRun;
         _isCancelling = false;
+        _runCommitted = false;
         NotifyRun();
 
         var progress = new Progress<string>(AppendProgress);
@@ -441,16 +527,24 @@ public sealed class StatusViewModel : ObservableObject, IDisposable
             _isRunning = false;
             _isDryRunning = false;
             _isCancelling = false;
-        }
-
-        if (!_disposed)
-        {
-            ShowRunResult(result);
-            NotifyRun();
+            _runCommitted = false;
         }
 
         var after = _afterRun;
         _afterRun = null;
+        if (!_disposed)
+        {
+            ShowRunResult(result, closeRequested: after is not null);
+            NotifyRun();
+        }
+
+        if (after is not null && result.End == RunEnd.StopFailed)
+        {
+            // robocopy が残っているかもしれない。閉じると案内が消えるので、閉じずに残す (もう一度閉じるを押せば閉じる)。
+            _services.Log.Warn(Module, "robocopy を停止できなかったため、ウインドウを閉じずに残しました。");
+            return;
+        }
+
         after?.Invoke();
     }
 
@@ -491,8 +585,22 @@ public sealed class StatusViewModel : ObservableObject, IDisposable
             try
             {
                 report = await runner.RunAsync(settings, state, options, progress, ct).ConfigureAwait(false);
+
                 // Core の最後の取り消し確認を通ったあとに押された「中止」も中断として扱い、記録しない (画面なしの実行と同じ)。
-                ct.ThrowIfCancellationRequested();
+                // ここを境に中止を受け付けない (Cancel と同じ錠の中で確かめて印を立てる。以後の記録と表示は止めない)。
+                lock (_commitLock)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    _runCommitted = true;
+                }
+
+                _queue.TryEnqueue(() =>
+                {
+                    if (!_disposed)
+                    {
+                        NotifyRun();
+                    }
+                });
             }
             catch (OperationCanceledException)
             {
@@ -532,13 +640,16 @@ public sealed class StatusViewModel : ObservableObject, IDisposable
         }
     }
 
-    private void ShowRunResult(RunResult result)
+    /// <param name="closeRequested">ウインドウを閉じようとして取り消した実行か (止められなかったときに、閉じずに残したと言う)。</param>
+    private void ShowRunResult(RunResult result, bool closeRequested)
     {
         switch (result.End)
         {
             case RunEnd.Completed:
                 if (result.StateAfter is { } applied)
                 {
+                    // 実行の前に始まった状態ファイルの読み込みが、記録した状態を後から古い中身で上書きしないように、見張りの世代を進める。
+                    _watcher?.Invalidate();
                     ApplyState(applied);
                 }
 
@@ -551,24 +662,32 @@ public sealed class StatusViewModel : ObservableObject, IDisposable
                 break;
 
             case RunEnd.Cancelled:
-                Message.Show(InfoBarSeverity.Warning, Strings.Get("Status_Run_Cancelled"));
+                Message.Show(StatusLevel.Warning, Strings.Get("Status_Run_Cancelled"));
                 break;
 
             case RunEnd.StopFailed:
-                Message.Show(InfoBarSeverity.Error, string.Format(CultureInfo.CurrentCulture,
-                    Strings.Get("Status_Run_StopFailed"), SeeLog(result.LogFile)));
+                var text = string.Format(CultureInfo.CurrentCulture, Strings.Get("Status_Run_StopFailed"), SeeLog(result.LogFile));
+                if (closeRequested)
+                {
+                    text += " " + Strings.Get("Status_Run_StopFailedKeptOpen");
+                }
+
+                Message.Show(StatusLevel.Error, text);
                 break;
 
             case RunEnd.SettingsUnreadable:
-                Message.Show(InfoBarSeverity.Error, string.Format(CultureInfo.CurrentCulture,
+                Message.Show(StatusLevel.Error, string.Format(CultureInfo.CurrentCulture,
                     Strings.Get("Status_Run_SettingsUnreadable"), SeeLog(result.LogFile)));
                 break;
 
             case RunEnd.Failed:
-                Message.Show(InfoBarSeverity.Error, string.Format(CultureInfo.CurrentCulture,
+                Message.Show(StatusLevel.Error, string.Format(CultureInfo.CurrentCulture,
                     Strings.Get("Status_Run_Failed"), SeeLog(result.LogFile)));
                 break;
         }
+
+        // 実行のあとに一度、状態ファイルを読み直す (見張りの世代を進めたので、ここから読んだものが正)。
+        _watcher?.ReloadNow();
 
         // 複製・退避で保存先の中身が変わったかもしれない (お試しでも保存先の状態は確かめ直してよい)。
         _ = RefreshDestinationAsync();
@@ -617,11 +736,17 @@ public sealed class StatusViewModel : ObservableObject, IDisposable
         {
             // 予約の実行など、別の実行の結果が記録された。お試しの結果を出していても、新しい記録に替える。
             ShowReport(state.LastReport, null);
+
+            // 予約の実行が終わると次回の予定も変わる (画面に入ったときだけでなく、ここでも読み直す)。
+            _ = RefreshScheduleAsync();
         }
 
         RebuildSourceRows();
         Notify();
+
+        // 保存先の確認は対象から外れた複製も調べ直す (今の設定の世代で)。除外の残りは世代が変わっていれば捨てる。
         _ = RefreshDestinationAsync();
+        _ = DiscardStaleRemnantsAsync();
     }
 
     /// <summary>
@@ -638,7 +763,7 @@ public sealed class StatusViewModel : ObservableObject, IDisposable
             _resultTitle = string.Empty;
             _resultTimeText = string.Empty;
             _resultFinalLine = string.Empty;
-            _resultSeverity = InfoBarSeverity.Informational;
+            _resultLevel = StatusLevel.Normal;
             NotifyResult();
             return;
         }
@@ -659,13 +784,13 @@ public sealed class StatusViewModel : ObservableObject, IDisposable
         if (finalOverride is not null)
         {
             _resultFinalLine = finalOverride;
-            _resultSeverity = InfoBarSeverity.Error;
+            _resultLevel = StatusLevel.Error;
         }
         else
         {
             var note = failureNote ?? string.Format(CultureInfo.CurrentCulture, Strings.Get("Status_SeeLog"), _services.Paths.LogDir);
             _resultFinalLine = ReportText.FinalLine(report, settings ?? _settings.Current, note);
-            _resultSeverity = Severity(StatusPageRules.ResultLevel(report));
+            _resultLevel = StatusPageRules.ResultLevel(report);
         }
 
         NotifyResult();
@@ -725,12 +850,101 @@ public sealed class StatusViewModel : ObservableObject, IDisposable
             RebuildSourceRows();
         }
 
+        // 設定が保存し直された回数を数える。保存されなかった操作 (同じ値の書き戻しや失敗) でも知らせは来るので、
+        // Current が替わったときだけ数える (削除の直前の照合と、候補の入れ替えに使う)。
+        var saved = string.IsNullOrEmpty(e.PropertyName) && !ReferenceEquals(_lastSettings, _settings.Current);
+        if (saved)
+        {
+            _lastSettings = _settings.Current;
+            _settingsVersion++;
+        }
+
         // 保存先が変わったら確かめ直す (初回の案内で保存先を選んだときなど)。
         if (!string.Equals(_settings.Current.Destination?.Path, _checkedDestinationPath, StringComparison.OrdinalIgnoreCase))
         {
             ClearRemnants();
             _ = RefreshDestinationAsync();
+            return;
         }
+
+        // 対象・除外などが保存し直された: 整理の候補はもう今の設定のものではない (対象から外れた複製は調べ直し、
+        // 除外の残りは捨てて「もう一度調べてください」)。削除の確認中・削除中は触らない (削除の直前に世代を照合し、
+        // 終わったあとで RecheckCandidatesAfterBusy が合わせる)。
+        if (saved)
+        {
+            RecheckCandidatesAfterBusy();
+        }
+    }
+
+    // ---- 整理の候補の世代 ----
+
+    /// <summary>settings の世代 (設定ファイルの最終更新時刻を読むので、バックグラウンドで呼ぶ)。</summary>
+    private string GenerationOf(BackupSettings settings)
+        => StatusPageRules.CleanupGeneration(settings, SettingsWriteTime(_services.Paths.SettingsPath));
+
+    /// <summary>設定ファイルの最終更新時刻 (UTC)。見に行けなければ null (世代には「分からない」として入る)。</summary>
+    private static DateTime? SettingsWriteTime(string path)
+    {
+        try
+        {
+            return File.GetLastWriteTimeUtc(path);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>状態が変わったあと (ApplyState): 今の設定の世代と、除外の残りを調べた世代が違えば捨てる。</summary>
+    private async Task DiscardStaleRemnantsAsync()
+    {
+        if (_remnantGeneration is null)
+        {
+            return;
+        }
+
+        string current;
+        try
+        {
+            var settings = _settings.Current;
+            current = await Task.Run(() => GenerationOf(settings));
+        }
+        catch (Exception ex)
+        {
+            _services.Log.Warn(Module, $"設定の世代を確かめられませんでした: {ex.GetType().Name}: {ex.Message}");
+            return;
+        }
+
+        if (!_disposed && !_isCleanupBusy)
+        {
+            DiscardRemnantsIfStale(byVersion: false, current);
+        }
+    }
+
+    /// <summary>
+    /// 除外の残りの候補 (調べた結果と、調べている途中のもの) が古ければ捨てて「もう一度調べてください」にする。
+    /// byVersion: 画面の設定の版で比べる (設定の保存の直後)。そうでなければ current (今の世代) と調べた世代を比べる。
+    /// </summary>
+    private void DiscardRemnantsIfStale(bool byVersion, string? current)
+    {
+        var hasCandidates = _isScanningRemnants || _remnantState is RemnantScanState.Done or RemnantScanState.Failed;
+        if (!hasCandidates)
+        {
+            return;
+        }
+
+        var stale = byVersion
+            ? _remnantVersion != _settingsVersion
+            : _remnantGeneration is not null && current is not null && _remnantGeneration != current;
+        if (!stale)
+        {
+            return;
+        }
+
+        _services.Log.Info(Module, "設定が変わったため、除外の残りの一覧を捨てました (調べ直しを案内します)。");
+        ClearRemnants();
+        _remnantState = RemnantScanState.Stale;
+        NotifyCleanup();
     }
 
     // ---- 予約 ----
@@ -747,7 +961,8 @@ public sealed class StatusViewModel : ObservableObject, IDisposable
         }
         catch (Exception ex)
         {
-            // Query は例外を投げない約束だが、念のため「確かめられなかった」と同じ扱いにする。
+            // Query は例外を投げない約束だが、念のため「確かめられなかった」と同じ扱いにする (この経路だけは Core がログに書かない)。
+            _services.Log.Warn(Module, $"予約の状態を確かめられませんでした: {ex.GetType().Name}: {ex.Message}");
             status = new ScheduledTaskStatus(TaskStatusKind.Unavailable, null, null, ex.Message);
         }
 
@@ -767,8 +982,7 @@ public sealed class StatusViewModel : ObservableObject, IDisposable
                 _nextRunText = Strings.Get("Status_NextRun_NotRegistered");
                 break;
             case TaskStatusKind.Unavailable:
-                // 生の理由は画面に出さず、ログにだけ書く。
-                _services.Log.Warn(Module, "予約の状態を確かめられませんでした: " + status.Error);
+                // 生の理由は画面に出さない (ログには Core の Query が書く)。
                 _nextRunText = Strings.Get("Status_NextRun_Unavailable");
                 break;
         }
@@ -798,10 +1012,12 @@ public sealed class StatusViewModel : ObservableObject, IDisposable
 
         var settings = _settings.Current;
         _checkedDestinationPath = settings.Destination?.Path;
+        _refreshVersion = _settingsVersion;
         _destinationCheck = null;
         _dayCount = null;
         _deletedSize = null;
         _orphansUnknown = false;
+        _orphanGeneration = null;
         SetOrphans([]);
         if (StatusPageRules.ClassifyDestination(settings, Environment.MachineName) != Headless.DestinationConfig.Ok
             || settings.Destination is not { } destination)
@@ -855,14 +1071,16 @@ public sealed class StatusViewModel : ObservableObject, IDisposable
 
         NotifyDestination();
 
-        // 日数と対象から外れた複製 (軽い)。
+        // 日数と対象から外れた複製 (軽い)。候補には、調べたときの設定の世代を結び付ける (削除の直前に照合する)。
         int? days;
         IReadOnlyList<string>? orphans;
+        string? orphanGeneration;
         try
         {
-            (days, orphans) = await Task.Run(() =>
+            (days, orphans, orphanGeneration) = await Task.Run(() =>
             {
                 var count = StatusPageRules.CountDayFolders(layout.DeletedRoot);
+                var gen = GenerationOf(settings);
                 IReadOnlyList<string>? found;
                 try
                 {
@@ -874,12 +1092,18 @@ public sealed class StatusViewModel : ObservableObject, IDisposable
                     found = null;
                 }
 
-                return (count, found);
+                return (count, found, (string?)gen);
             }, ct);
         }
         catch (OperationCanceledException)
         {
             return;
+        }
+        catch (Exception ex)
+        {
+            // 想定外の失敗でも「確かめています…」のまま止めない (不明にする)。
+            _services.Log.Warn(Module, $"退避の日数と対象から外れた複製を確かめられませんでした: {layout.MachineRoot}: {ex.GetType().Name}: {ex.Message}");
+            (days, orphans, orphanGeneration) = (null, null, null);
         }
 
         if (generation != _infoGeneration || _disposed)
@@ -890,6 +1114,7 @@ public sealed class StatusViewModel : ObservableObject, IDisposable
         _dayCount = days;
         _isCountingDays = false;
         _orphansUnknown = orphans is null;
+        _orphanGeneration = orphans is null ? null : orphanGeneration;
         SetOrphans(orphans ?? []);
         NotifyDestination();
 
@@ -917,6 +1142,12 @@ public sealed class StatusViewModel : ObservableObject, IDisposable
         catch (OperationCanceledException)
         {
             return;
+        }
+        catch (Exception ex)
+        {
+            // 想定外の失敗でも「計算中」のまま止めない (不明にする)。
+            _services.Log.Warn(Module, $"退避の容量を数えられませんでした: {layout.DeletedRoot}: {ex.GetType().Name}: {ex.Message}");
+            size = null;
         }
 
         if (generation != _infoGeneration || _disposed)
@@ -965,7 +1196,7 @@ public sealed class StatusViewModel : ObservableObject, IDisposable
 
         if (!OpenInExplorer(target))
         {
-            DestinationMessage.Show(InfoBarSeverity.Error,
+            DestinationMessage.Show(StatusLevel.Error,
                 string.Format(CultureInfo.CurrentCulture, Strings.Get("Status_OpenFailed"), _services.Paths.LogDir));
         }
     }
@@ -976,7 +1207,7 @@ public sealed class StatusViewModel : ObservableObject, IDisposable
         DestinationMessage.Clear();
         if (!OpenInExplorer(_services.Paths.LogDir))
         {
-            DestinationMessage.Show(InfoBarSeverity.Error,
+            DestinationMessage.Show(StatusLevel.Error,
                 string.Format(CultureInfo.CurrentCulture, Strings.Get("Status_OpenFailed"), _services.Paths.LogDir));
         }
     }
@@ -1032,18 +1263,26 @@ public sealed class StatusViewModel : ObservableObject, IDisposable
         var ct = cts.Token;
 
         var layout = new DestinationLayout(destination.Path, Environment.MachineName);
-        var sources = (_settings.Current.Sources ?? [])
+        var settings = _settings.Current;
+        var sources = (settings.Sources ?? [])
             .Where(s => s is not null && ((s.ExcludeDirNames?.Count ?? 0) > 0 || (s.ExcludePaths?.Count ?? 0) > 0))
             .ToList();
 
+        _remnantVersion = _settingsVersion;
         _isScanningRemnants = true;
         NotifyCleanup();
         IReadOnlyList<string> found;
+        int uncheckedSources;
+        string scanGeneration;
+        var failed = false;
         try
         {
-            found = await Task.Run(() =>
+            (found, uncheckedSources, scanGeneration) = await Task.Run(() =>
             {
+                // 候補には、調べ始めたときの設定の世代を結び付ける (削除の直前に照合する)。
+                var gen = GenerationOf(settings);
                 var all = new List<string>();
+                var skippedSources = 0;
                 foreach (var source in sources)
                 {
                     ct.ThrowIfCancellationRequested();
@@ -1055,12 +1294,13 @@ public sealed class StatusViewModel : ObservableObject, IDisposable
                     }
                     catch (ArgumentException e)
                     {
-                        // 表示名をフォルダー名に使えない・元のパスが完全でない対象 (実行でも飛ばされる)。
-                        _services.Log.Warn(Module, $"除外の残りを調べられない対象を飛ばしました: {source.DisplayName}: {e.Message}");
+                        // 表示名をフォルダー名に使えない・元のパスが完全でない対象 (実行でも飛ばされる)。この対象は確かめていない。
+                        _services.Log.Warn(Module, $"除外の残りを確かめられない対象を飛ばしました: {source.DisplayName}: {e.Message}");
+                        skippedSources++;
                     }
                 }
 
-                return (IReadOnlyList<string>)all;
+                return ((IReadOnlyList<string>)all, skippedSources, gen);
             }, ct);
         }
         catch (OperationCanceledException)
@@ -1069,10 +1309,10 @@ public sealed class StatusViewModel : ObservableObject, IDisposable
         }
         catch (Exception ex)
         {
-            _services.Log.Error(Module, "除外の残りを調べられませんでした。", ex);
-            found = [];
-            CleanupMessage.Show(InfoBarSeverity.Error,
-                string.Format(CultureInfo.CurrentCulture, Strings.Get("Status_Remnants_ScanFailed"), _services.Paths.LogDir));
+            // 確かめられなかった。「見つかりませんでした」とは言わない (件数も記録しない)。
+            _services.Log.Error(Module, "除外の残りを確かめられませんでした。", ex);
+            (found, uncheckedSources, scanGeneration) = ([], 0, string.Empty);
+            failed = true;
         }
         finally
         {
@@ -1087,10 +1327,30 @@ public sealed class StatusViewModel : ObservableObject, IDisposable
             return;
         }
 
-        _remnantsScanned = true;
+        if (failed)
+        {
+            _remnantState = RemnantScanState.Failed;
+            _remnantUnchecked = 0;
+            _remnantGeneration = null;
+            SetRemnants([], layout.MachineRoot);
+            NotifyCleanup();
+            return;
+        }
+
+        _remnantState = RemnantScanState.Done;
+        _remnantUnchecked = uncheckedSources;
+        _remnantGeneration = scanGeneration;
         SetRemnants(found, layout.MachineRoot);
-        _services.Log.Info(Module, $"除外の残りを調べました: {found.Count} 個");
+        _services.Log.Info(Module, uncheckedSources == 0
+            ? $"除外の残りを調べました: {found.Count} 個"
+            : $"除外の残りを調べました: {found.Count} 個 (確かめられなかった対象 {uncheckedSources} 件)");
         NotifyCleanup();
+
+        // 走査の間に設定が保存し直されていれば、この結果はもう古い。
+        if (!_isCleanupBusy)
+        {
+            DiscardRemnantsIfStale(byVersion: true, current: null);
+        }
     }
 
     private async Task DeleteAsync(IReadOnlyList<string> paths, bool remnants)
@@ -1109,12 +1369,12 @@ public sealed class StatusViewModel : ObservableObject, IDisposable
         var (deletable, skipped) = StatusPageRules.PartitionForDelete(layout.MachineRoot, paths);
         foreach (var path in skipped)
         {
-            _services.Log.Warn(Module, $"保存先の管理用のフォルダーを含むため削除の対象から外しました: {path}");
+            _services.Log.Warn(Module, $"削除できない場所のため削除の対象から外しました: {path}");
         }
 
         if (deletable.Count == 0)
         {
-            CleanupMessage.Show(InfoBarSeverity.Warning, FormatCleanup(0, 0, skipped.Count, onlySkipped: true));
+            CleanupMessage.Show(StatusLevel.Warning, FormatCleanup(0, 0, skipped.Count, onlySkipped: true));
             return;
         }
 
@@ -1128,8 +1388,14 @@ public sealed class StatusViewModel : ObservableObject, IDisposable
                        + string.Format(CultureInfo.CurrentCulture, Strings.Get("Status_Cleanup_Skipped"), skipped.Count);
         }
 
+        // 候補を調べたときの設定の世代と版。ダイアログのあいだに設定が変われば、削除の直前の照合で断る。
+        var candidateGeneration = remnants ? _remnantGeneration : _orphanGeneration;
+        var candidateVersion = remnants ? _remnantVersion : _refreshVersion;
+        var settingsAtStart = _settings.Current;
+
         _isCleanupBusy = true;
-        NotifyCleanup();
+        NotifyRun();
+        var stopped = false;
         try
         {
             if (!await _ui.ConfirmAsync(
@@ -1139,54 +1405,107 @@ public sealed class StatusViewModel : ObservableObject, IDisposable
                 return;
             }
 
-            CleanupResult result;
+            if (_disposed)
+            {
+                return;
+            }
+
+            // 削除の直前に、候補が今の設定のものかを照合する (対象・除外・保存先・設定ファイルの更新時刻)。
+            string? currentGeneration;
             try
             {
-                var ct = _lifetime.Token;
+                var settingsNow = _settings.Current;
+                currentGeneration = await Task.Run(() => GenerationOf(settingsNow));
+            }
+            catch (Exception ex)
+            {
+                _services.Log.Warn(Module, $"設定の世代を確かめられませんでした: {ex.GetType().Name}: {ex.Message}");
+                currentGeneration = null;
+            }
+
+            if (candidateGeneration is null || currentGeneration != candidateGeneration
+                || candidateVersion != _settingsVersion || !ReferenceEquals(settingsAtStart, _settings.Current))
+            {
+                _services.Log.Warn(Module, "候補を調べたあとで設定が変わったため、何も削除しませんでした。");
+                CleanupMessage.Show(StatusLevel.Warning, Strings.Get("Status_Cleanup_SettingsChanged"));
+                return;
+            }
+
+            CleanupResult result;
+            var deleteCts = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
+            _deleteCts = deleteCts;
+            _isDeleting = true;
+            try
+            {
+                var ct = deleteCts.Token;
                 result = await Task.Run(() => _cleanup.Delete(destination, machine, deletable, ct));
+            }
+            catch (OperationCanceledException)
+            {
+                // ウインドウを閉じようとして止めた (項目の境目。それまでに消したものの数は Core がログに書く)。
+                stopped = true;
+                return;
             }
             catch (MarkerVerificationException ex)
             {
-                // 何も消していない。保存先が差し替わった・目印が変わった。
+                // 何も消していない。保存先が差し替わった・目印が変わった (途中の項目で変わったときは Core が Failures に入れて返す)。
                 _services.Log.Warn(Module, ex.Message);
-                CleanupMessage.Show(InfoBarSeverity.Error, Strings.Get("Status_Cleanup_MarkerMismatch"));
+                CleanupMessage.Show(StatusLevel.Error, Strings.Get("Status_Cleanup_MarkerMismatch"));
                 return;
             }
             catch (ArgumentException ex)
             {
                 // 何も消していない (検証に通らないパス。先に外しているので通常は来ない)。
                 _services.Log.Error(Module, "削除の対象の検証に通らないパスがあったため、何も削除しませんでした。", ex);
-                CleanupMessage.Show(InfoBarSeverity.Error,
+                CleanupMessage.Show(StatusLevel.Error,
                     string.Format(CultureInfo.CurrentCulture, Strings.Get("Status_Cleanup_Refused"), _services.Paths.LogDir));
                 return;
-            }
-            catch (OperationCanceledException)
-            {
-                return; // ウインドウを閉じた
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
                 // 目印を読めなかった (切断など)。何も消していない。
                 _services.Log.Error(Module, "保存先の目印を確かめられなかったため、何も削除しませんでした。", ex);
-                CleanupMessage.Show(InfoBarSeverity.Error,
+                CleanupMessage.Show(StatusLevel.Error,
                     string.Format(CultureInfo.CurrentCulture, Strings.Get("Status_Cleanup_Unreachable"), _services.Paths.LogDir));
                 return;
             }
             catch (Exception ex)
             {
                 _services.Log.Error(Module, "対象から外れた複製を整理できませんでした。", ex);
-                CleanupMessage.Show(InfoBarSeverity.Error,
+                CleanupMessage.Show(StatusLevel.Error,
                     string.Format(CultureInfo.CurrentCulture, Strings.Get("Status_Cleanup_Failed"), _services.Paths.LogDir));
                 return;
             }
+            finally
+            {
+                _isDeleting = false;
+                _deleteCts = null;
+                deleteCts.Dispose();
+            }
 
             var level = StatusPageRules.CleanupLevel(result.Failures.Count, skipped.Count);
-            CleanupMessage.Show(Severity(level), FormatCleanup(result.Deleted, result.Failures.Count, skipped.Count, onlySkipped: false));
+            CleanupMessage.Show(level, FormatCleanup(result.Deleted, result.Failures.Count, skipped.Count, onlySkipped: false));
         }
         finally
         {
             _isCleanupBusy = false;
-            NotifyCleanup();
+            if (!_disposed)
+            {
+                NotifyRun();
+
+                // ダイアログ・削除の間に設定が変わっていれば、候補を今の設定に合わせる。
+                RecheckCandidatesAfterBusy();
+            }
+
+            // 閉じるのを待っていたら閉じる (MainWindow がほかに待つものが無いかを確かめ直す)。
+            var after = _afterDelete;
+            _afterDelete = null;
+            after?.Invoke();
+        }
+
+        if (stopped || _disposed)
+        {
+            return;
         }
 
         // 消えたものを一覧から外す (実際に残っているかを見直す)。
@@ -1198,6 +1517,24 @@ public sealed class StatusViewModel : ObservableObject, IDisposable
         {
             _ = RefreshDestinationAsync();
         }
+    }
+
+    /// <summary>
+    /// 確認のダイアログ・削除の間は候補を入れ替えないので、終わったあとに、その間の設定の変更を反映する。
+    /// </summary>
+    private void RecheckCandidatesAfterBusy()
+    {
+        if (_disposed || _isCleanupBusy)
+        {
+            return;
+        }
+
+        if (_refreshVersion != _settingsVersion && DestinationConfig == Headless.DestinationConfig.Ok)
+        {
+            _ = RefreshDestinationAsync();
+        }
+
+        DiscardRemnantsIfStale(byVersion: true, current: null);
     }
 
     private string FormatCleanup(int deleted, int failures, int skipped, bool onlySkipped)
@@ -1240,7 +1577,9 @@ public sealed class StatusViewModel : ObservableObject, IDisposable
         _remnantCts?.Dispose();
         _remnantCts = null;
         _isScanningRemnants = false;
-        _remnantsScanned = false;
+        _remnantState = RemnantScanState.NotScanned;
+        _remnantUnchecked = 0;
+        _remnantGeneration = null;
         _remnantPaths = [];
         RemnantNames.Clear();
         NotifyCleanup();
@@ -1255,14 +1594,6 @@ public sealed class StatusViewModel : ObservableObject, IDisposable
     private string SeeLog(string? logFile) => logFile is not null
         ? string.Format(CultureInfo.CurrentCulture, Strings.Get("Status_SeeLog"), logFile)
         : string.Format(CultureInfo.CurrentCulture, Strings.Get("Status_LogNotWritten"), _services.Paths.LogDir);
-
-    private static InfoBarSeverity Severity(StatusLevel level) => level switch
-    {
-        StatusLevel.Normal => InfoBarSeverity.Informational,
-        StatusLevel.Success => InfoBarSeverity.Success,
-        StatusLevel.Warning => InfoBarSeverity.Warning,
-        StatusLevel.Error => InfoBarSeverity.Error,
-    };
 
     private void Notify()
     {
@@ -1292,7 +1623,7 @@ public sealed class StatusViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(ResultTitle));
         OnPropertyChanged(nameof(ResultTimeText));
         OnPropertyChanged(nameof(ResultFinalLine));
-        OnPropertyChanged(nameof(ResultSeverity));
+        OnPropertyChanged(nameof(ResultLevel));
         OnPropertyChanged(nameof(ShowGuardOverride));
     }
 
@@ -1339,6 +1670,7 @@ public sealed class StatusViewModel : ObservableObject, IDisposable
         try
         {
             _runCts?.Cancel(); // 後始末 (Dispose) は RunAsync の finally が行う
+            _deleteCts?.Cancel(); // 同じく DeleteAsync の finally
         }
         catch (ObjectDisposedException)
         {
