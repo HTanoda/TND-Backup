@@ -208,10 +208,10 @@ settings.json
 
 ## 8. 配布
 
-- GitHub の公開リポジトリ (`HTanoda/TNDBackup`)。`LICENSE` (MIT)、`THIRD-PARTY-NOTICES.txt` (Windows App SDK、CommunityToolkit.Mvvm 等)、`README.md` (日本語。できること / 必要環境 / インストール / 使い方 / 復元 / 安全性の考え方 / ビルドとテスト)、`docs/releases/v<ver>.md`、`docs/HANDOFF.md`。
+- GitHub の公開リポジトリ (`HTanoda/TND-Backup`)。`LICENSE` (MIT)、`THIRD-PARTY-NOTICES.txt` (Windows App SDK、CommunityToolkit.Mvvm 等)、`README.md` (日本語。できること / 必要環境 / インストール / 使い方 / 復元 / 安全性の考え方 / ビルドとテスト)、`docs/releases/v<ver>.md`、`docs/HANDOFF.md`。
 - 配布物は GitHub Releases の `TNDBackup-Setup-<ver>.exe`。コード署名は行わない (SmartScreen の警告が出ることを README に書く)。
 - リポジトリに作者の環境固有の値を含めない。テストのフィクスチャは架空の名前を使う。
-- 作者の現在の運用 (PowerShell 版、保存先 `D:\Backup`) は、この版が使えるまで動かし続ける。移行は新しい保存先フォルダーで始める (既存フォルダーの引き継ぎは最初の版では行わない)。
+- 作者の現在の運用 (PowerShell 版のスクリプトと、その保存先) は、この版が使えるまで動かし続ける。移行は新しい保存先フォルダーで始める (既存フォルダーの引き継ぎは最初の版では行わない)。
 
 ## 9. 品質
 

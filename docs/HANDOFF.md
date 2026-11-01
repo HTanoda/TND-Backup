@@ -13,7 +13,7 @@
 - テスト: 756 件 (単体、統合 29 件を含む) 合格 (Task 15 時点、2026-11-01 の実測)。ビルドは `dotnet build TNDBackup.sln -c Debug -p:Platform=x64` と指定なしの両方で 0 警告。インストーラーは `dist\TNDBackup-Setup-1.0.0.exe` (約 63 MB、ISCC 警告 0)。
 - 台帳 (ledger): `.superpowers/sdd/2026-10-24-tnd-backup-app/progress.md` (作者のローカル、git 管理外)。`Task N: complete` の行があるタスクは再実行しない。**裁定 (`Ruling:`)、deferred minor、人の目で確かめる項目、受け入れ確認への申し送りはすべてここにある。** 再開時は最初に読む。
 - GitHub: 公開リポジトリ `https://github.com/HTanoda/TND-Backup` (空。利用者が作成し、綴りの誤りを 2026-11-01 に改名して修正)。`origin` を追加済み、**push は未実施** (利用者の明示の指示があるまで行わない)。README / リリース ノートの URL はこの名前に合わせる。
-- 旧スクリプトの予約「TND Profile Backup」(`D:\Backup\scripts\backup-profile.ps1`、毎日 12:00) は 2026-11-01 に利用者の指示で**無効化**した (削除はしていない。アプリの予約が安定したら削除を検討)。
+- 旧スクリプトの予約「TND Profile Backup」(作者のローカルの PowerShell 版スクリプト、毎日 12:00。場所は台帳に記録) は 2026-11-01 に利用者の指示で**無効化**した (削除はしていない。アプリの予約が安定したら削除を検討)。
 - アプリ アイコンは利用者作成の絵 (`assets/icon-source.png`) から生成した `src/TNDBackup.App/Assets/app.ico` (多サイズ) に差し替え済み。
 
 ## 計画からの主な逸脱 (台帳に理由つきで記録済み)
