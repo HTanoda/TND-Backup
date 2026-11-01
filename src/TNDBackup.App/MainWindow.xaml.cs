@@ -6,7 +6,9 @@ using Microsoft.UI.Xaml.Media.Animation;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Microsoft.UI.Xaml.Navigation;
 using TNDBackup.App.Services;
+using TNDBackup.App.ViewModels;
 using TNDBackup.App.Views;
+using TNDBackup.Core.Scheduling;
 using Windows.Graphics;
 using WinRT.Interop;
 
@@ -34,6 +36,10 @@ public sealed partial class MainWindow : Window
         ArgumentNullException.ThrowIfNull(services);
 
         InitializeComponent();
+
+        // 設定画面と初回の案内が共有する中身 (ページを行き来しても概算サイズや予約の状態を保つ)。
+        SettingsViewModel = new SettingsViewModel(
+            services, new UiHost(this, services.Theme, services.Log), new ComTaskScheduler(services.Log));
 
         Title = Strings.Get("Main_WindowTitle");
         SystemBackdrop = new MicaBackdrop();
@@ -68,6 +74,9 @@ public sealed partial class MainWindow : Window
         // 最初のページ。Task 13 で services.IsFirstRun なら FirstRunPage を先に出す。
         ContentFrame.Navigate(typeof(StatusPage), null, new SuppressNavigationTransitionInfo());
     }
+
+    /// <summary>設定画面と初回の案内が共有する中身。</summary>
+    internal SettingsViewModel SettingsViewModel { get; }
 
     /// <summary>ウインドウの内容が描かれてから 1 回だけ action を呼ぶ (ダイアログは内容が描かれてから出せる)。</summary>
     internal void WhenContentLoaded(Action action)
@@ -138,9 +147,12 @@ public sealed partial class MainWindow : Window
         var target = PageTypeFor(item.Tag as string);
         if (target is not null && ContentFrame.CurrentSourcePageType != target)
         {
-            ContentFrame.Navigate(target, null, PageTransition());
+            ContentFrame.Navigate(target, ParameterFor(target), PageTransition());
         }
     }
+
+    /// <summary>ページに渡す中身 (設定画面だけが共有の ViewModel を受け取る)。</summary>
+    private object? ParameterFor(Type page) => page == typeof(SettingsPage) ? SettingsViewModel : null;
 
     /// <summary>
     /// ページの切り替えの動き。Windows の「アニメーション効果」が切ってあれば動かさずに切り替える

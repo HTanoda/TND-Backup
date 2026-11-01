@@ -135,6 +135,9 @@ public class StringsReswParityTests
             });
     }
 
+    /// <summary>ja の resw のキーの集合 (SettingsPageRulesTests がコードで組み立てるキーの存在を確かめるのに使う)。</summary>
+    internal static HashSet<string> JaKeys() => ReadReswKeys(ReswPath("ja"));
+
     static string ReswPath(string language) => Path.Combine(AppDir(), "Strings", language, "Resources.resw");
 
     static string AppDir() => Path.Combine(FindRepoRoot(), "src", "TNDBackup.App");

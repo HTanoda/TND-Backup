@@ -67,8 +67,8 @@ public static class ReportText
                + $"確かめたうえで実行するには {guardOverrideCommand}";
     }
 
-    /// <summary>1 GB 未満は MB、それ以上は GB。小数 1 桁 (1024 倍単位、InvariantCulture)。</summary>
-    internal static string Size(long bytes)
+    /// <summary>1 GB 未満は MB、それ以上は GB。小数 1 桁 (1024 倍単位、InvariantCulture)。設定画面の概算サイズも同じ書式を使う。</summary>
+    public static string Size(long bytes)
     {
         const double Mb = 1024d * 1024;
         const double Gb = Mb * 1024;

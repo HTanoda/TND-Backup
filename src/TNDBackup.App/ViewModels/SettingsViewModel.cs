@@ -1,0 +1,1099 @@
+using System.Collections.ObjectModel;
+using System.Globalization;
+using CommunityToolkit.Mvvm.ComponentModel;
+using Microsoft.UI.Xaml.Controls;
+using TNDBackup.App.Services;
+using TNDBackup.Core.Destination;
+using TNDBackup.Core.Scheduling;
+using TNDBackup.Core.Settings;
+using TNDBackup.Core.Sources;
+using TNDBackup.Headless;
+using TaskSchedulerException = TNDBackup.Core.Scheduling.TaskSchedulerException;
+
+namespace TNDBackup.App.ViewModels;
+
+/// <summary>
+/// 設定画面 (と初回の案内) の中身。<see cref="Current"/> が画面の正で、変更のたびに
+/// <c>SettingsStore.Save(SettingsPath, SettingsStore.Clamp(next))</c> を行い、保存できたときだけ <c>Current = next</c> にする
+/// (保存ボタンは無い)。保存できなければ、操作した場所の InfoBar に案内を出し、画面を <see cref="Current"/> の値に戻す。
+/// <para>
+/// 検証 (<see cref="Problems"/>) は Clamp を通す前の <see cref="Current"/> に対して <see cref="SettingsEditor.Validate"/> で行う
+/// (規則は Core の門と同じ関数。ここには持たない)。
+/// </para>
+/// <para>
+/// ファイル・COM (予約)・フォルダーの判定はすべてバックグラウンドで行い、結果を UI スレッドに戻す。UI スレッドから使う。
+/// 部品 (DestinationPicker / SourceList / SchedulePanel) は設定画面と初回の案内で同じインスタンスを共有する。
+/// </para>
+/// </summary>
+public sealed class SettingsViewModel : ObservableObject
+{
+    private const string Module = "settings";
+
+    private readonly AppServices _services;
+    private readonly IUiHost _ui;
+    private readonly ITaskScheduler _scheduler;
+
+    /// <summary>保存を 1 つずつ行う (速い連続操作で、古い内容が後から書かれないように)。</summary>
+    private readonly SemaphoreSlim _saveGate = new(1, 1);
+
+    /// <summary>予約の操作 (問い合わせ・登録・解除) を 1 つずつ行う。</summary>
+    private readonly SemaphoreSlim _scheduleGate = new(1, 1);
+
+    /// <summary>概算サイズを同時に数える数。</summary>
+    private readonly SemaphoreSlim _estimateSlots = new(2, 2);
+
+    /// <summary>
+    /// 起動時に設定ファイルを読めなかった (壊れている・見に行けない) ときは真。画面からの最初の保存の前に、元のファイルを
+    /// 同じフォルダーに残す (起動時の「上書きしない」を、画面で何かを変えただけで破らないため)。残せなければ保存しない。
+    /// </summary>
+    private bool _preserveBrokenFile;
+
+    private IReadOnlyList<SettingsProblem> _problems = [];
+    private ScheduledTaskStatus? _scheduleStatus;
+    private bool _isScheduleBusy;
+    private string _scheduleBusyText = string.Empty;
+    private bool _isDestinationBusy;
+    private bool _knownFoldersRequested;
+    private int _sourcesActivations;
+
+    public SettingsViewModel(AppServices services, IUiHost ui, ITaskScheduler scheduler)
+    {
+        _services = services ?? throw new ArgumentNullException(nameof(services));
+        _ui = ui ?? throw new ArgumentNullException(nameof(ui));
+        _scheduler = scheduler ?? throw new ArgumentNullException(nameof(scheduler));
+        Current = services.Settings;
+        _preserveBrokenFile = services.SettingsOutcome != SettingsLoadOutcome.Loaded;
+        Refresh();
+    }
+
+    // ---- 全体 ----
+
+    /// <summary>画面の正。保存に成功した設定だけが入る。</summary>
+    public BackupSettings Current { get; private set; }
+
+    /// <summary><see cref="Current"/> の検証結果 (SettingsEditor.Validate)。</summary>
+    public IReadOnlyList<SettingsProblem> Problems => _problems;
+
+    /// <summary>実行を止める問題が無い (「今すぐバックアップ」「予約を登録」を押せる)。</summary>
+    public bool CanRun => SettingsPageRules.FirstBlocking(_problems) is null;
+
+    public bool IsRunBlocked => !CanRun;
+
+    /// <summary>実行できない理由 (最初の 1 件)。実行できるときは空。</summary>
+    public string RunBlockedReason => SettingsPageRules.FirstBlocking(_problems) is { } p ? ProblemText(p.Kind) : string.Empty;
+
+    /// <summary>設定ファイルを読めずに既定の設定を出していることの案内 (最初の保存で元のファイルを残すまで)。</summary>
+    public bool ShowBrokenSettingsNotice => _preserveBrokenFile;
+
+    /// <summary>保持日数・通知・配色など、ページに直接置く項目の結果。</summary>
+    public InfoMessage GeneralMessage { get; } = new();
+
+    /// <summary>ページの先頭に出す知らせ (読み込めなかった設定ファイルを残したこと)。</summary>
+    public InfoMessage NoticeMessage { get; } = new();
+
+    public InfoMessage DestinationMessage { get; } = new();
+
+    public InfoMessage SourcesMessage { get; } = new();
+
+    public InfoMessage ScheduleMessage { get; } = new();
+
+    /// <summary>問題 1 件の文 (resw)。キーの対応は SettingsPageRules (単体テストで resw に在ることを固定)。</summary>
+    public static string ProblemText(SettingsProblemKind kind) => Strings.Get(SettingsPageRules.ProblemKey(kind));
+
+    // ---- 保存先 ----
+
+    public bool IsDestinationSet => Current.Destination is { Path.Length: > 0 };
+
+    public string DestinationText => Current.Destination is { Path.Length: > 0 } d ? d.Path : Strings.Get("Destination_NotSet");
+
+    public bool IsDestinationBusy
+    {
+        get => _isDestinationBusy;
+        private set
+        {
+            if (SetProperty(ref _isDestinationBusy, value))
+            {
+                OnPropertyChanged(nameof(CanPickDestination));
+            }
+        }
+    }
+
+    public bool CanPickDestination => !_isDestinationBusy;
+
+    // ---- 対象 ----
+
+    public ObservableCollection<KnownFolderItemViewModel> KnownFolders { get; } = [];
+
+    public ObservableCollection<SourceItemViewModel> Sources { get; } = [];
+
+    public bool HasNoSources => (Current.Sources ?? []).Count == 0;
+
+    // ---- 保持・通知・配色 (TwoWay。書くと保存し、結果で正の値に戻る) ----
+
+    public double RetentionDays
+    {
+        get => Current.RetentionDays;
+        set => RequestInt(value, 1, 365, s => s.RetentionDays, (s, v) => s with { RetentionDays = v });
+    }
+
+    public bool NotifyOnFailure
+    {
+        get => NotificationsOf(Current).OnFailure;
+        set
+        {
+            if (value == NotificationsOf(Current).OnFailure)
+            {
+                return; // バインディングが同じ値を書き戻しただけ
+            }
+
+            _ = ApplyAsync(s => NotificationsOf(s).OnFailure == value
+                ? null
+                : s with { Notifications = NotificationsOf(s) with { OnFailure = value } }, GeneralMessage);
+        }
+    }
+
+    public double DestinationMissingDays
+    {
+        get => NotificationsOf(Current).OnDestinationMissingDays;
+        set => RequestInt(value, 1, 30, s => NotificationsOf(s).OnDestinationMissingDays,
+            (s, v) => s with { Notifications = NotificationsOf(s) with { OnDestinationMissingDays = v } });
+    }
+
+    /// <summary>0 = Windows の設定に従う、1 = ライト、2 = ダーク。</summary>
+    public int ThemeIndex
+    {
+        get => Current.Theme switch
+        {
+            ThemeService.LightValue => 1,
+            ThemeService.DarkValue => 2,
+            _ => 0,
+        };
+        set
+        {
+            if (value < 0 || value == ThemeIndex)
+            {
+                return; // ComboBox が選択なしを書くことがある / 同じ値の書き戻し
+            }
+
+            var theme = value switch
+            {
+                1 => ThemeService.LightValue,
+                2 => ThemeService.DarkValue,
+                _ => ThemeService.SystemValue,
+            };
+            _ = SetThemeAsync(theme);
+        }
+    }
+
+    // ---- 予約 ----
+
+    /// <summary>実行時刻 (TimePicker。分まで)。</summary>
+    public TimeSpan? DailyAtTime
+    {
+        get
+        {
+            var at = ExpectedDefinition().DailyAt;
+            return new TimeSpan(at.Hour, at.Minute, 0);
+        }
+        set
+        {
+            if (value is not { } t)
+            {
+                _ = ApplyAsync(_ => null, ScheduleMessage); // 空にはできない。正の値に戻す
+                return;
+            }
+
+            var text = new TimeOnly(t.Hours, t.Minutes).ToString("HH:mm", CultureInfo.InvariantCulture);
+            if (text == ScheduleOf(Current).DailyAt)
+            {
+                return; // バインディングが同じ値を書き戻しただけ
+            }
+
+            _ = SetScheduleAsync(x => x.DailyAt == text ? null : x with { DailyAt = text });
+        }
+    }
+
+    public bool RunAtLogon
+    {
+        get => ScheduleOf(Current).RunAtLogon;
+        set
+        {
+            if (value == ScheduleOf(Current).RunAtLogon)
+            {
+                return; // バインディングが同じ値を書き戻しただけ
+            }
+
+            _ = SetScheduleAsync(x => x.RunAtLogon == value ? null : x with { RunAtLogon = value });
+        }
+    }
+
+    public bool IsScheduleBusy => _isScheduleBusy;
+
+    /// <summary>予約の状態の 1 行 (登録済み + 次回予定 / 未登録 / 確かめられませんでした)。</summary>
+    public string ScheduleStatusText
+    {
+        get
+        {
+            if (_isScheduleBusy)
+            {
+                return _scheduleBusyText;
+            }
+
+            if (_scheduleStatus is not { } status)
+            {
+                return string.Empty;
+            }
+
+            return SettingsPageRules.DescribeSchedule(status, ExpectedDefinition()) switch
+            {
+                ScheduleDisplay.Registered => status.NextRun is { } next
+                    ? string.Format(CultureInfo.CurrentCulture, Strings.Get("Schedule_Status_Registered"), Formatters.DateTime(next))
+                    : Strings.Get("Schedule_Status_RegisteredNoNext"),
+                ScheduleDisplay.RegisteredDiffers => Strings.Get("Schedule_Status_Differs"),
+                ScheduleDisplay.NotRegistered => Strings.Get("Schedule_Status_NotRegistered"),
+                ScheduleDisplay.Unavailable => string.Format(CultureInfo.CurrentCulture, Strings.Get("Schedule_Status_Unavailable"), _services.Paths.LogDir),
+            };
+        }
+    }
+
+    /// <summary>「毎日の予約を登録する」を押せるか (実行を止める問題が無く、予約の操作中でない)。</summary>
+    public bool CanRegister => CanRun && !_isScheduleBusy;
+
+    /// <summary>「予約を解除」を押せるか (未登録と分かっているときと操作中は押せない)。</summary>
+    public bool CanUnregister => !_isScheduleBusy && _scheduleStatus is { Kind: not TaskStatusKind.NotRegistered };
+
+    /// <summary>「毎日の予約を登録する」の横に出す、押せない理由。</summary>
+    public string RegisterBlockedText => CanRun
+        ? string.Empty
+        : string.Format(CultureInfo.CurrentCulture, Strings.Get("Schedule_BlockedReason"), RunBlockedReason);
+
+    // ---- 部品の表示・非表示 ----
+
+    /// <summary>対象の一覧が画面に出た (SourceList の Loaded)。既知フォルダーを 1 回だけ読み、概算サイズを数え始める。</summary>
+    public void ActivateSources()
+    {
+        _sourcesActivations++;
+        if (!_knownFoldersRequested)
+        {
+            _knownFoldersRequested = true;
+            _ = LoadKnownFoldersAsync();
+        }
+
+        foreach (var item in Sources)
+        {
+            item.StartEstimate(_estimateSlots, _services.Log);
+        }
+    }
+
+    /// <summary>
+    /// 対象の一覧が画面から消えた (SourceList の Unloaded)。数えている概算サイズを取り消す。ページの切り替えでは
+    /// 新しいページの Loaded が古いページの Unloaded より先に来ることがあるので、数で釣り合いを取る。
+    /// </summary>
+    public void DeactivateSources()
+    {
+        _sourcesActivations = Math.Max(0, _sourcesActivations - 1);
+        if (_sourcesActivations > 0)
+        {
+            return;
+        }
+
+        foreach (var item in Sources)
+        {
+            item.CancelEstimate();
+        }
+    }
+
+    // ---- 保存先の選択 ----
+
+    /// <summary>
+    /// 「保存先を選ぶ」。フォルダー選択 → 置き場の重なりを断る → <see cref="DestinationSetup.Inspect"/> の結果で分岐
+    /// (目印あり = 確認して採用、空 = ここに目印を作る、中身あり = 確認して中に「TND Backup」を作る、それ以外 = 案内)。
+    /// </summary>
+    public async Task PickDestinationAsync()
+    {
+        if (_isDestinationBusy)
+        {
+            return;
+        }
+
+        DestinationMessage.Clear();
+        IsDestinationBusy = true;
+        try
+        {
+            var path = await PickFolderAsync(DestinationMessage);
+            if (path is not null)
+            {
+                await ChooseDestinationAsync(path);
+            }
+        }
+        finally
+        {
+            IsDestinationBusy = false;
+        }
+    }
+
+    private async Task ChooseDestinationAsync(string path)
+    {
+        var machine = Environment.MachineName;
+        var version = AppServices.Version;
+
+        // 中身のあるフォルダーの中に「TND Backup」が既に在れば、そのフォルダーで同じ判定をやり直す
+        // (毎回、利用者の確認を挟むので、確認なしに深く潜ることはない)。
+        while (true)
+        {
+            switch (SettingsPageRules.CheckDestinationPath(_services.Paths.DataRoot, path))
+            {
+                case DestinationPathCheck.OverlapsDataRoot:
+                    DestinationMessage.Show(InfoBarSeverity.Warning,
+                        string.Format(CultureInfo.CurrentCulture, Strings.Get("Destination_OverlapsDataRoot"), _services.Paths.DataRoot));
+                    return;
+                case DestinationPathCheck.InvalidPath:
+                    DestinationMessage.Show(InfoBarSeverity.Warning,
+                        string.Format(CultureInfo.CurrentCulture, Strings.Get("Destination_InvalidPath"), path));
+                    return;
+                case DestinationPathCheck.Ok:
+                    break;
+            }
+
+            DestinationInspected inspected;
+            try
+            {
+                var target = path;
+                inspected = await Task.Run(() => DestinationSetup.Inspect(target, machine));
+            }
+            catch (ArgumentException ex)
+            {
+                _services.Log.Warn(Module, $"保存先の候補を確かめられませんでした: {path}: {ex.Message}");
+                DestinationMessage.Show(InfoBarSeverity.Warning,
+                    string.Format(CultureInfo.CurrentCulture, Strings.Get("Destination_InvalidPath"), path));
+                return;
+            }
+
+            switch (SettingsPageRules.ForInspection(inspected.Kind))
+            {
+                case DestinationAction.ConfirmAdopt:
+                {
+                    if (inspected.Marker is not { } marker)
+                    {
+                        ShowUnreachable(path);
+                        return;
+                    }
+
+                    var message = string.Format(CultureInfo.CurrentCulture, Strings.Get("Destination_AdoptMessage"), path);
+                    if (inspected.HasThisMachine)
+                    {
+                        message += Environment.NewLine + Environment.NewLine + Strings.Get("Destination_AdoptThisMachine");
+                    }
+
+                    if (!await _ui.ConfirmAsync(Strings.Get("Destination_AdoptTitle"), message,
+                            Strings.Get("Destination_AdoptPrimary"), Strings.Get("Dialog_Cancel")))
+                    {
+                        return;
+                    }
+
+                    await SaveDestinationAsync(DestinationSetup.Adopt(path, marker),
+                        string.Format(CultureInfo.CurrentCulture, Strings.Get("Destination_Adopted"), path));
+                    return;
+                }
+
+                case DestinationAction.CreateHere:
+                {
+                    var target = path;
+                    var created = await CreateDestinationAsync(() => DestinationSetup.CreateHere(target, machine, version), target);
+                    if (created is not null)
+                    {
+                        await SaveDestinationAsync(created,
+                            string.Format(CultureInfo.CurrentCulture, Strings.Get("Destination_Created"), created.Path));
+                    }
+
+                    return;
+                }
+
+                case DestinationAction.ConfirmSubfolder:
+                {
+                    var parent = path;
+                    var sub = System.IO.Path.Combine(parent, DestinationSetup.SubfolderName);
+                    var message = string.Format(CultureInfo.CurrentCulture, Strings.Get("Destination_SubfolderMessage"), parent, sub);
+                    if (!await _ui.ConfirmAsync(Strings.Get("Destination_SubfolderTitle"), message,
+                            Strings.Get("Dialog_Ok"), Strings.Get("Dialog_Cancel")))
+                    {
+                        return;
+                    }
+
+                    bool exists;
+                    try
+                    {
+                        exists = await Task.Run(() => FolderEntryExists(sub));
+                    }
+                    catch (Exception ex)
+                    {
+                        _services.Log.Warn(Module, $"保存先の候補を確かめられませんでした: {sub}: {ex.GetType().Name}: {ex.Message}");
+                        ShowUnreachable(sub);
+                        return;
+                    }
+
+                    if (exists)
+                    {
+                        path = sub; // 既に在る。空でない・目印があるなどは、同じ判定に通す
+                        continue;
+                    }
+
+                    var created = await CreateDestinationAsync(() => DestinationSetup.CreateSubfolder(parent, machine, version), sub);
+                    if (created is not null)
+                    {
+                        await SaveDestinationAsync(created,
+                            string.Format(CultureInfo.CurrentCulture, Strings.Get("Destination_Created"), created.Path));
+                    }
+
+                    return;
+                }
+
+                case DestinationAction.RefuseUnreachable:
+                    ShowUnreachable(path);
+                    return;
+
+                case DestinationAction.RefuseNotAFolder:
+                    DestinationMessage.Show(InfoBarSeverity.Warning,
+                        string.Format(CultureInfo.CurrentCulture, Strings.Get("Destination_NotAFolder"), path));
+                    return;
+
+                case DestinationAction.RefuseMarkerCorrupt:
+                    DestinationMessage.Show(InfoBarSeverity.Warning, Strings.Get("Destination_MarkerCorrupt"));
+                    return;
+            }
+
+            return;
+        }
+    }
+
+    private void ShowUnreachable(string path)
+        => DestinationMessage.Show(InfoBarSeverity.Warning,
+            string.Format(CultureInfo.CurrentCulture, Strings.Get("Destination_Unreachable"), path));
+
+    /// <summary>
+    /// path が在るか。「無い」と言われた (FileNotFound / DirectoryNotFound) ときだけ false。
+    /// それ以外 (権限・切断など) は例外のまま上に出す (見に行けなかったものを「無い」と読まない)。
+    /// </summary>
+    private static bool FolderEntryExists(string path)
+    {
+        try
+        {
+            File.GetAttributes(path);
+            return true;
+        }
+        catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>目印を作る (バックグラウンド)。失敗したらログと案内を出して null。</summary>
+    private async Task<DestinationSettings?> CreateDestinationAsync(Func<DestinationSettings> create, string target)
+    {
+        try
+        {
+            return await Task.Run(create);
+        }
+        catch (Exception ex)
+        {
+            // 目印が先に作られていた (MarkerExistsException)、書き込めない、切断されたなど。目印は上書きしない。
+            _services.Log.Error(Module, $"保存先を用意できませんでした: {target}", ex);
+            DestinationMessage.Show(InfoBarSeverity.Error,
+                string.Format(CultureInfo.CurrentCulture, Strings.Get("Destination_CreateFailed"), _services.Paths.LogDir));
+            return null;
+        }
+    }
+
+    private async Task SaveDestinationAsync(DestinationSettings destination, string successText)
+    {
+        if (await ApplyAsync(s => s with { Destination = destination }, DestinationMessage))
+        {
+            _services.Log.Info(Module, $"保存先を設定しました: {destination.Path}");
+            DestinationMessage.Show(InfoBarSeverity.Success, successText);
+        }
+    }
+
+    // ---- 対象の追加・削除・変更 ----
+
+    /// <summary>同じフォルダーを指す対象があるか (既知フォルダーのチェックの表示)。</summary>
+    internal bool HasSourceAt(string path) => (Current.Sources ?? []).Any(x => x is not null && SettingsPageRules.SamePath(x.Path, path));
+
+    internal async Task SetKnownFolderAsync(KnownFolderItemViewModel folder, bool include)
+    {
+        SourcesMessage.Clear();
+        if (include)
+        {
+            await AddSourcePathAsync(folder.Path);
+        }
+        else
+        {
+            // 外す = その対象を削除 (保存先の複製は残り、状態画面に「対象から外れた複製」として出る)。
+            await ApplyAsync(s =>
+            {
+                var list = (s.Sources ?? []).ToList();
+                return list.RemoveAll(x => x is not null && SettingsPageRules.SamePath(x.Path, folder.Path)) == 0
+                    ? null
+                    : s with { Sources = list };
+            }, SourcesMessage);
+        }
+    }
+
+    /// <summary>「フォルダーを追加」。</summary>
+    public async Task AddSourceAsync()
+    {
+        SourcesMessage.Clear();
+        var path = await PickFolderAsync(SourcesMessage);
+        if (path is not null)
+        {
+            await AddSourcePathAsync(path);
+        }
+    }
+
+    private async Task AddSourcePathAsync(string path)
+    {
+        if (!SettingsEditor.CanAddPath(Current, path, out var reason))
+        {
+            SourcesMessage.Show(InfoBarSeverity.Warning,
+                Strings.Get(SettingsPageRules.AddRefusalKey(reason ?? SettingsProblemKind.InvalidSourcePath)));
+            await ApplyAsync(_ => null, SourcesMessage); // チェックを正の値に戻す
+            return;
+        }
+
+        if (await ApplyAsync(s => SettingsEditor.CanAddPath(s, path, out _)
+                ? s with { Sources = [.. s.Sources ?? [], SettingsEditor.NewSource(path, s)] }
+                : null, SourcesMessage))
+        {
+            _services.Log.Info(Module, $"対象を加えました: {path}");
+        }
+    }
+
+    internal async Task RemoveSourceAsync(SourceItemViewModel item)
+    {
+        SourcesMessage.Clear();
+        var path = item.Path;
+        if (await ApplyAsync(s =>
+            {
+                var list = (s.Sources ?? []).ToList();
+                var i = IndexOf(list, item);
+                if (i < 0)
+                {
+                    return null;
+                }
+
+                list.RemoveAt(i);
+                return s with { Sources = list };
+            }, SourcesMessage))
+        {
+            _services.Log.Info(Module, $"対象から外しました (保存先の複製は残します): {path}");
+        }
+    }
+
+    internal Task SetSourceEnabledAsync(SourceItemViewModel item, bool enabled)
+        => UpdateSourceAsync(item, x => x.Enabled == enabled ? null : x with { Enabled = enabled });
+
+    internal async Task SetExcludeNamesAsync(SourceItemViewModel item, string? text)
+    {
+        var names = SettingsPageRules.ParseExcludeNames(text, out var invalid);
+        if (invalid.Count > 0)
+        {
+            SourcesMessage.Show(InfoBarSeverity.Warning,
+                string.Format(CultureInfo.CurrentCulture, Strings.Get("Sources_ExcludeNamesInvalid"), string.Join(", ", invalid)));
+        }
+
+        await UpdateSourceAsync(item, x => (x.ExcludeDirNames ?? []).SequenceEqual(names, StringComparer.Ordinal)
+            ? null
+            : x with { ExcludeDirNames = names });
+    }
+
+    internal async Task AddExcludePathAsync(SourceItemViewModel item)
+    {
+        SourcesMessage.Clear();
+        var path = await PickFolderAsync(SourcesMessage);
+        if (path is null)
+        {
+            return;
+        }
+
+        if (!SettingsPageRules.IsStrictlyInside(item.Path, path))
+        {
+            SourcesMessage.Show(InfoBarSeverity.Warning,
+                string.Format(CultureInfo.CurrentCulture, Strings.Get("Sources_ExcludeOutside"), item.Path));
+            return;
+        }
+
+        if ((item.Source.ExcludePaths ?? []).Any(p => SettingsPageRules.SamePath(p, path)))
+        {
+            SourcesMessage.Show(InfoBarSeverity.Informational, Strings.Get("Sources_ExcludeDuplicate"));
+            return;
+        }
+
+        await UpdateSourceAsync(item, x => (x.ExcludePaths ?? []).Any(p => SettingsPageRules.SamePath(p, path))
+            ? null
+            : x with { ExcludePaths = [.. x.ExcludePaths ?? [], path] });
+    }
+
+    internal Task RemoveExcludePathAsync(SourceItemViewModel item, string path)
+        => UpdateSourceAsync(item, x =>
+        {
+            var list = (x.ExcludePaths ?? []).ToList();
+            return list.Remove(path) ? x with { ExcludePaths = list } : null;
+        });
+
+    private Task<bool> UpdateSourceAsync(SourceItemViewModel item, Func<SourceSettings, SourceSettings?> change)
+        => ApplyAsync(s =>
+        {
+            var list = (s.Sources ?? []).ToList();
+            var i = IndexOf(list, item);
+            if (i < 0 || change(list[i]) is not { } updated)
+            {
+                return null;
+            }
+
+            list[i] = updated;
+            return s with { Sources = list };
+        }, SourcesMessage);
+
+    /// <summary>行が写している対象の位置。同じ参照を優先し、無ければ同じ id (先に別の変更が保存されて参照が変わった場合)。</summary>
+    private static int IndexOf(IReadOnlyList<SourceSettings> sources, SourceItemViewModel item)
+    {
+        for (var i = 0; i < sources.Count; i++)
+        {
+            if (ReferenceEquals(sources[i], item.Source))
+            {
+                return i;
+            }
+        }
+
+        for (var i = 0; i < sources.Count; i++)
+        {
+            if (sources[i] is not null && sources[i].Id == item.Id)
+            {
+                return i;
+            }
+        }
+
+        return -1;
+    }
+
+    private async Task LoadKnownFoldersAsync()
+    {
+        IReadOnlyList<KnownFolder> folders;
+        try
+        {
+            folders = await Task.Run(() => TNDBackup.Core.Sources.KnownFolders.Resolve());
+        }
+        catch (Exception ex)
+        {
+            _services.Log.Warn(Module, $"既知のフォルダーを読めませんでした: {ex.GetType().Name}: {ex.Message}");
+            return;
+        }
+
+        foreach (var folder in folders)
+        {
+            KnownFolders.Add(new KnownFolderItemViewModel(this, folder, LabelFor(folder.Kind)));
+        }
+    }
+
+    private static string LabelFor(KnownFolderKind kind) => kind switch
+    {
+        KnownFolderKind.Documents => Strings.Get("KnownFolder_Documents"),
+        KnownFolderKind.Desktop => Strings.Get("KnownFolder_Desktop"),
+        KnownFolderKind.Pictures => Strings.Get("KnownFolder_Pictures"),
+        KnownFolderKind.Videos => Strings.Get("KnownFolder_Videos"),
+        KnownFolderKind.Music => Strings.Get("KnownFolder_Music"),
+        KnownFolderKind.Downloads => Strings.Get("KnownFolder_Downloads"),
+        KnownFolderKind.Contacts => Strings.Get("KnownFolder_Contacts"),
+        KnownFolderKind.Favorites => Strings.Get("KnownFolder_Favorites"),
+    };
+
+    // ---- 保持・通知・配色 ----
+
+    private void RequestInt(double value, int min, int max, Func<BackupSettings, int> read, Func<BackupSettings, int, BackupSettings> write)
+    {
+        if (double.IsNaN(value))
+        {
+            _ = ApplyAsync(_ => null, GeneralMessage); // 空欄にはできない。正の値に戻す
+            return;
+        }
+
+        if (value == read(Current))
+        {
+            return; // バインディングが同じ値を書き戻しただけ
+        }
+
+        var v = (int)Math.Clamp(Math.Round(value), min, max);
+        _ = ApplyAsync(s => read(s) == v ? null : write(s, v), GeneralMessage);
+    }
+
+    private async Task SetThemeAsync(string theme)
+    {
+        if (await ApplyAsync(s => s.Theme == theme ? null : s with { Theme = theme }, GeneralMessage))
+        {
+            _services.Theme.Apply(Current.Theme);
+        }
+    }
+
+    private static NotificationSettings NotificationsOf(BackupSettings s) => s.Notifications ?? BackupSettings.Default.Notifications;
+
+    private static ScheduleSettings ScheduleOf(BackupSettings s) => s.Schedule ?? BackupSettings.Default.Schedule;
+
+    // ---- 予約 ----
+
+    /// <summary>予約に登録する内容 (今の設定の時刻とログオン時。時刻は Clamp と同じ規則で読む)。</summary>
+    private TaskDefinition ExpectedDefinition()
+        => SettingsPageRules.BuildTaskDefinition(Environment.ProcessPath ?? string.Empty, SettingsStore.Clamp(Current).Schedule);
+
+    /// <summary>予約の状態を読み直す (SchedulePanel の Loaded と、操作の失敗のあと)。</summary>
+    public async Task<ScheduledTaskStatus?> RefreshScheduleAsync()
+    {
+        var status = await RunSchedulerAsync(Strings.Get("Schedule_Checking"), _scheduler.Query);
+        if (status.Kind == TaskStatusKind.Unavailable)
+        {
+            // 生の理由は画面に出さず、ログにだけ書く (Core の Query もログに書く)。
+            _services.Log.Warn(Module, "予約の状態を確かめられませんでした: " + status.Error);
+        }
+
+        return status;
+    }
+
+    /// <summary>「毎日の予約を登録する」。読み戻しが一致したとき (Register が返ったとき) だけ「登録しました」と出す。</summary>
+    public Task RegisterAsync() => RegisterCoreAsync(automatic: false);
+
+    private async Task RegisterCoreAsync(bool automatic)
+    {
+        ScheduleMessage.Clear();
+        if (!automatic && !CanRun)
+        {
+            return;
+        }
+
+        if (Environment.ProcessPath is not { Length: > 0 } exePath)
+        {
+            _services.Log.Error(Module, "実行ファイルのパスが分からないため、予約を登録できません。");
+            ScheduleMessage.Show(InfoBarSeverity.Error,
+                string.Format(CultureInfo.CurrentCulture, Strings.Get("Schedule_OperationFailedGeneric"), _services.Paths.LogDir));
+            return;
+        }
+
+        var definition = SettingsPageRules.BuildTaskDefinition(exePath, SettingsStore.Clamp(Current).Schedule);
+        try
+        {
+            await RunSchedulerAsync(Strings.Get("Schedule_Registering"), () => _scheduler.Register(definition));
+            var time = Formatters.TimeOfDay(definition.DailyAt);
+            ScheduleMessage.Show(InfoBarSeverity.Success, automatic
+                ? string.Format(CultureInfo.CurrentCulture, Strings.Get("Schedule_ReRegistered"), time)
+                : string.Format(CultureInfo.CurrentCulture, Strings.Get("Schedule_Registered"), time));
+        }
+        catch (TaskSchedulerException ex)
+        {
+            // 文は Core が決めた利用者向けの 1 行 (登録できなかった / 読み戻しが一致しない)。詳細はログ。
+            ScheduleMessage.Show(InfoBarSeverity.Error,
+                string.Format(CultureInfo.CurrentCulture, Strings.Get("Schedule_OperationFailed"), ex.Message, _services.Paths.LogDir));
+            await RefreshScheduleAsync();
+        }
+        catch (Exception ex)
+        {
+            _services.Log.Error(Module, "予約を登録できませんでした。", ex);
+            ScheduleMessage.Show(InfoBarSeverity.Error,
+                string.Format(CultureInfo.CurrentCulture, Strings.Get("Schedule_OperationFailedGeneric"), _services.Paths.LogDir));
+            await RefreshScheduleAsync();
+        }
+    }
+
+    /// <summary>「予約を解除」。読み戻して無いと分かったときだけ「解除しました」と出す。</summary>
+    public async Task UnregisterAsync()
+    {
+        ScheduleMessage.Clear();
+        try
+        {
+            var status = await RunSchedulerAsync(Strings.Get("Schedule_Unregistering"), _scheduler.Unregister);
+            if (status.Kind == TaskStatusKind.NotRegistered)
+            {
+                ScheduleMessage.Show(InfoBarSeverity.Success, Strings.Get("Schedule_Unregistered"));
+            }
+            else
+            {
+                ScheduleMessage.Show(InfoBarSeverity.Warning,
+                    string.Format(CultureInfo.CurrentCulture, Strings.Get("Schedule_UnregisterUnconfirmed"), _services.Paths.LogDir));
+            }
+        }
+        catch (TaskSchedulerException ex)
+        {
+            ScheduleMessage.Show(InfoBarSeverity.Error,
+                string.Format(CultureInfo.CurrentCulture, Strings.Get("Schedule_OperationFailed"), ex.Message, _services.Paths.LogDir));
+            await RefreshScheduleAsync();
+        }
+        catch (Exception ex)
+        {
+            _services.Log.Error(Module, "予約を解除できませんでした。", ex);
+            ScheduleMessage.Show(InfoBarSeverity.Error,
+                string.Format(CultureInfo.CurrentCulture, Strings.Get("Schedule_OperationFailedGeneric"), _services.Paths.LogDir));
+            await RefreshScheduleAsync();
+        }
+    }
+
+    /// <summary>実行時刻・ログオン時を変えたとき: 保存できて、予約が登録済みで内容が今の設定と違えば登録し直す。</summary>
+    private async Task SetScheduleAsync(Func<ScheduleSettings, ScheduleSettings?> change)
+    {
+        var before = ScheduleOf(Current);
+        if (!await ApplyAsync(s => change(ScheduleOf(s)) is { } next ? s with { Schedule = next } : null, ScheduleMessage))
+        {
+            return;
+        }
+
+        if (Equals(ScheduleOf(Current), before))
+        {
+            return; // 変わっていない
+        }
+
+        var status = await RefreshScheduleAsync();
+        switch (status?.Kind)
+        {
+            case TaskStatusKind.Registered when SettingsPageRules.DescribeSchedule(status, ExpectedDefinition()) != ScheduleDisplay.Registered:
+                await RegisterCoreAsync(automatic: true);
+                break;
+            case TaskStatusKind.Unavailable:
+                ScheduleMessage.Show(InfoBarSeverity.Warning,
+                    string.Format(CultureInfo.CurrentCulture, Strings.Get("Schedule_ReRegisterSkipped"), _services.Paths.LogDir));
+                break;
+        }
+    }
+
+    /// <summary>予約の操作を 1 つずつ、バックグラウンドで行う (COM の呼び出しは同期で時間がかかることがある)。</summary>
+    private async Task<ScheduledTaskStatus> RunSchedulerAsync(string busyText, Func<ScheduledTaskStatus> operation)
+    {
+        await _scheduleGate.WaitAsync();
+        try
+        {
+            SetScheduleBusy(true, busyText);
+            var status = await Task.Run(operation);
+            _scheduleStatus = status;
+            return status;
+        }
+        finally
+        {
+            SetScheduleBusy(false, string.Empty);
+            _scheduleGate.Release();
+        }
+    }
+
+    private void SetScheduleBusy(bool busy, string text)
+    {
+        _isScheduleBusy = busy;
+        _scheduleBusyText = text;
+        OnPropertyChanged(nameof(IsScheduleBusy));
+        OnPropertyChanged(nameof(ScheduleStatusText));
+        OnPropertyChanged(nameof(CanRegister));
+        OnPropertyChanged(nameof(CanUnregister));
+    }
+
+    // ---- 選択と保存の共通部分 ----
+
+    /// <summary>フォルダーを選ばせる。やめた・選べないフォルダー・ダイアログを開けないときは null (後の 2 つは案内を出す)。</summary>
+    private async Task<string?> PickFolderAsync(InfoMessage area)
+    {
+        string? path;
+        try
+        {
+            path = await _ui.PickFolderAsync();
+        }
+        catch (Exception ex)
+        {
+            _services.Log.Error(Module, "フォルダーの選択ダイアログを開けませんでした。", ex);
+            area.Show(InfoBarSeverity.Error, string.Format(CultureInfo.CurrentCulture, Strings.Get("Picker_Failed"), _services.Paths.LogDir));
+            return null;
+        }
+
+        if (path is null)
+        {
+            return null;
+        }
+
+        if (path.Length == 0)
+        {
+            area.Show(InfoBarSeverity.Warning, Strings.Get("Picker_NoPath"));
+            return null;
+        }
+
+        return path;
+    }
+
+    /// <summary>
+    /// 変更 1 回分。change が null を返したら変更なし (保存しない)。<c>Clamp(next)</c> を保存し、保存できたときだけ
+    /// <see cref="Current"/> を next にする。成功・変更なしで true、保存できなければ area に案内を出して false。
+    /// どの場合も最後に画面を <see cref="Current"/> の値に合わせ直す (失敗したトグルや入力はここで元に戻る)。
+    /// </summary>
+    private async Task<bool> ApplyAsync(Func<BackupSettings, BackupSettings?> change, InfoMessage area)
+    {
+        // 呼び出し元のバインディング (TwoWay の書き込み) が終わってから画面を合わせ直すため、いったん戻る。
+        await Task.Yield();
+        await _saveGate.WaitAsync();
+        try
+        {
+            var previous = Current;
+            var next = change(previous);
+            if (next is null || next.Equals(previous))
+            {
+                return true;
+            }
+
+            var settingsPath = _services.Paths.SettingsPath;
+            var preserve = _preserveBrokenFile;
+            string? preservedTo;
+            try
+            {
+                preservedTo = await Task.Run(() =>
+                {
+                    var copy = preserve ? PreserveBrokenSettings(settingsPath) : null;
+                    SettingsStore.Save(settingsPath, SettingsStore.Clamp(next));
+                    return copy;
+                });
+            }
+            catch (BrokenSettingsNotPreservedException ex)
+            {
+                _services.Log.Error(Module, "読み込めなかった設定ファイルを残せないため、変更を保存しませんでした。", ex.InnerException);
+                area.Show(InfoBarSeverity.Error,
+                    string.Format(CultureInfo.CurrentCulture, Strings.Get("Settings_BrokenCopyFailed"), _services.Paths.LogDir));
+                return false;
+            }
+            catch (Exception ex)
+            {
+                _services.Log.Error(Module, "設定を保存できませんでした。", ex);
+                area.Show(InfoBarSeverity.Error,
+                    string.Format(CultureInfo.CurrentCulture, Strings.Get("Settings_SaveFailed"), _services.Paths.LogDir));
+                return false;
+            }
+
+            Current = next;
+            _services.ReplaceSettings(next);
+            if (preserve)
+            {
+                _preserveBrokenFile = false;
+                if (preservedTo is not null)
+                {
+                    _services.Log.Info(Module, $"読み込めなかった設定ファイルを残しました: {preservedTo}");
+                    NoticeMessage.Show(InfoBarSeverity.Informational,
+                        string.Format(CultureInfo.CurrentCulture, Strings.Get("Settings_BrokenPreserved"), preservedTo));
+                }
+            }
+
+            return true;
+        }
+        finally
+        {
+            _saveGate.Release();
+            Refresh();
+        }
+    }
+
+    /// <summary>
+    /// 読み込めなかった設定ファイルを同じフォルダーに写して残す (バックグラウンド)。元が「無い」と言われたら残すものが無いので null。
+    /// 写せない・写した先を確かめられないときは <see cref="BrokenSettingsNotPreservedException"/> (保存しない)。
+    /// </summary>
+    private static string? PreserveBrokenSettings(string settingsPath)
+    {
+        var copy = SettingsPageRules.BrokenSettingsCopyPath(settingsPath, DateTime.Now);
+        try
+        {
+            File.Copy(settingsPath, copy, overwrite: false);
+        }
+        catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return null;
+        }
+        catch (Exception e)
+        {
+            throw new BrokenSettingsNotPreservedException(e);
+        }
+
+        try
+        {
+            File.GetAttributes(copy); // 写した先が在ることを確かめてから「残しました」と言う
+        }
+        catch (Exception e)
+        {
+            throw new BrokenSettingsNotPreservedException(e);
+        }
+
+        return copy;
+    }
+
+    /// <summary>画面を <see cref="Current"/> に合わせ直す (検証、行、チェック、ページの項目)。</summary>
+    private void Refresh()
+    {
+        _problems = SettingsEditor.Validate(Current, _services.Paths.DataRoot);
+        SyncSources();
+        foreach (var folder in KnownFolders)
+        {
+            folder.Refresh();
+        }
+
+        // ページに直接置く項目はすべて知らせ直す (値が同じなら画面は変わらない。打っている途中の文を持つ入力欄はここに無い)。
+        OnPropertyChanged(string.Empty);
+    }
+
+    /// <summary>対象の行を Current に合わせる。同じ id の行は使い回す (概算サイズと開いている欄を保つ)。</summary>
+    private void SyncSources()
+    {
+        var pool = Sources.ToList();
+        var target = new List<SourceItemViewModel>();
+        foreach (var source in (Current.Sources ?? []).Where(x => x is not null))
+        {
+            var i = pool.FindIndex(x => x.Id == source.Id);
+            SourceItemViewModel item;
+            if (i >= 0)
+            {
+                item = pool[i];
+                pool.RemoveAt(i);
+            }
+            else
+            {
+                item = new SourceItemViewModel(this, source);
+            }
+
+            item.Update(source, _problems.Where(p => p.SourceId == source.Id).ToList());
+            target.Add(item);
+        }
+
+        foreach (var gone in pool)
+        {
+            gone.CancelEstimate();
+            Sources.Remove(gone);
+        }
+
+        for (var i = 0; i < target.Count; i++)
+        {
+            if (i < Sources.Count && ReferenceEquals(Sources[i], target[i]))
+            {
+                continue;
+            }
+
+            var j = Sources.IndexOf(target[i]);
+            if (j >= 0)
+            {
+                Sources.Move(j, i);
+            }
+            else
+            {
+                Sources.Insert(i, target[i]);
+            }
+        }
+
+        while (Sources.Count > target.Count)
+        {
+            Sources.RemoveAt(Sources.Count - 1);
+        }
+
+        if (_sourcesActivations > 0)
+        {
+            foreach (var item in Sources)
+            {
+                item.StartEstimate(_estimateSlots, _services.Log);
+            }
+        }
+    }
+
+    /// <summary>壊れていた設定ファイルを残せなかった (保存を止める)。</summary>
+    private sealed class BrokenSettingsNotPreservedException(Exception inner)
+        : Exception("読み込めなかった設定ファイルを残せませんでした。", inner);
+}

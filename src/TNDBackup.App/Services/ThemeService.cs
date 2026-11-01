@@ -11,7 +11,7 @@ namespace TNDBackup.App.Services;
 /// ContentDialog や Flyout はルート要素の子ではなく <see cref="XamlRoot"/> のポップアップ層に乗るため、
 /// ルートの設定が届かない。ポップアップを作る側は <see cref="Theme"/> を自分で設定すること。
 /// </para>
-/// <para>この Task では読むだけで、保存はしない (設定画面の Task で切り替えと保存を足す)。</para>
+/// <para>切り替えは設定画面から <see cref="Apply"/> で行う (保存は SettingsViewModel)。</para>
 /// </summary>
 public sealed class ThemeService
 {
@@ -42,6 +42,19 @@ public sealed class ThemeService
     {
         _root = root ?? throw new ArgumentNullException(nameof(root));
         _root.RequestedTheme = Theme;
+    }
+
+    /// <summary>
+    /// 設定画面で選ばれた配色に切り替える (UI スレッドで呼ぶ)。保存は呼び出し側 (SettingsViewModel) が先に済ませる。
+    /// 未知の値は "system"。
+    /// </summary>
+    public void Apply(string? value)
+    {
+        Value = Normalize(value);
+        if (_root is not null)
+        {
+            _root.RequestedTheme = Theme;
+        }
     }
 
     private static string Normalize(string? raw) => raw switch

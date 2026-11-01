@@ -1,0 +1,52 @@
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using TNDBackup.Core.Logging;
+using WinRT.Interop;
+
+namespace TNDBackup.App.Services;
+
+/// <summary>
+/// 画面の部品 (ViewModel) が使う、ウインドウに結び付いた操作 (フォルダーの選択と確認のダイアログ)。
+/// ViewModel が XamlRoot や hwnd を直接持たないための口。
+/// </summary>
+public interface IUiHost
+{
+    /// <summary>フォルダーを選ばせる。やめたら null、パスの無い仮想フォルダーなら空文字。開けなければ例外。</summary>
+    Task<string?> PickFolderAsync();
+
+    /// <summary>確認のダイアログ。主ボタンが押されたときだけ true。出せなかったときも false (ログに残す)。</summary>
+    Task<bool> ConfirmAsync(string title, string message, string primaryText, string closeText);
+}
+
+/// <summary><see cref="IUiHost"/> のメインウインドウ版。UI スレッドから呼ぶ。</summary>
+internal sealed class UiHost(Window window, ThemeService theme, ILogger log) : IUiHost
+{
+    private const string Module = "settings";
+
+    public Task<string?> PickFolderAsync() => FolderPickers.PickFolderAsync(WindowNative.GetWindowHandle(window));
+
+    public async Task<bool> ConfirmAsync(string title, string message, string primaryText, string closeText)
+    {
+        try
+        {
+            var dialog = new ContentDialog
+            {
+                XamlRoot = window.Content.XamlRoot,
+                // ダイアログはルート要素の外 (ポップアップ層) に乗るので、配色を自分で合わせる。
+                RequestedTheme = theme.Theme,
+                Title = title,
+                Content = new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap },
+                PrimaryButtonText = primaryText,
+                CloseButtonText = closeText,
+                DefaultButton = ContentDialogButton.Primary,
+            };
+            return await dialog.ShowAsync() == ContentDialogResult.Primary;
+        }
+        catch (Exception ex)
+        {
+            // 別のダイアログが開いているなど。確かめられなかったので「やめる」と同じ扱いにする (何も書き込まない)。
+            log.Warn(Module, $"確認のダイアログを出せませんでした: {ex.GetType().Name}: {ex.Message}");
+            return false;
+        }
+    }
+}

@@ -56,6 +56,15 @@ public sealed class AppServices : IDisposable
 
     public SettingsLoadOutcome SettingsOutcome { get; private set; }
 
+    /// <summary>
+    /// 設定画面が保存に成功した設定で置き換える (UI スレッドから。保存そのものは SettingsViewModel が行う)。
+    /// 以後の画面がこの値を読む。
+    /// </summary>
+    public void ReplaceSettings(BackupSettings settings)
+    {
+        Settings = settings ?? throw new ArgumentNullException(nameof(settings));
+    }
+
     public RunState State { get; private set; } = RunState.Empty;
 
     public ThemeService Theme { get; private set; } = new(null);
