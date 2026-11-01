@@ -29,18 +29,17 @@
     <Content Include="Assets\app.ico">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
-
-    <!-- Windows App SDK 2.5.1 の既知バグ (microsoft/WindowsAppSDK #6071 / #6774) の回避: self-contained では
-         この版情報リソース DLL が出力に入らず AppNotificationManager.Register が失敗する。SDK の版を上げるときは
-         Vendor の DLL も同じ版に差し替える。修正版が出たら外す (Vendor\WindowsAppRuntime\README.md)。 -->
-    <None Include="Vendor\WindowsAppRuntime\Microsoft.WindowsAppRuntime.Insights.Resource.dll"
-          Link="Microsoft.WindowsAppRuntime.Insights.Resource.dll" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
+
+  <!-- Windows App SDK は 2.6.4 以上にすること。2.5.1 以前の self-contained では Microsoft.WindowsAppRuntime.Insights.Resource.dll が
+       出力に入らず AppNotificationManager.Register が 0x8007007E で失敗した (microsoft/WindowsAppSDK #6071 / #6774)。
+       2.6.4 では同じ条件で登録が成功する (2026-11-02 に 2.5.1 と並べて実機で確認。DLL は依然として出力に入らないが、要らなくなった)。
+       版を下げるときは、ランタイムから抜き出した DLL を同梱する回避 (git 履歴 44e0815 以前の Vendor\WindowsAppRuntime) が再び要る。 -->
 
   <ItemGroup>
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
     <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.28000.2705" />
-    <PackageReference Include="Microsoft.WindowsAppSDK" Version="2.5.1" />
+    <PackageReference Include="Microsoft.WindowsAppSDK" Version="2.6.4" />
   </ItemGroup>
 
 </Project>

@@ -13,7 +13,7 @@
 
 | # | 手順 | 期待 | 確認日 | 結果 |
 |---|---|---|---|---|
-| 1-1 | `powershell -File installer\build.ps1` | `dist\TNDBackup-Setup-<版>.exe` ができる。`dist\publish` に `TNDBackup.exe`、`TNDBackup.pri`、`Microsoft.WindowsAppRuntime.Insights.Resource.dll`、`Assets\app.ico` があり、`TNDBackup.Cli.exe` が無い (build.ps1 が確かめる)。ISCC の警告 0 | 2026-11-01 | OK (62.6 MB、publish 525 ファイル、ISCC 警告 0) |
+| 1-1 | `powershell -File installer\build.ps1` | `dist\TNDBackup-Setup-<版>.exe` ができる。`dist\publish` に `TNDBackup.exe`、`TNDBackup.pri`、`Assets\app.ico` があり、`TNDBackup.Cli.exe` が無い (build.ps1 が確かめる)。ISCC の警告 0 | 2026-11-02 | OK (Windows App SDK 2.6.4、Insights DLL なし。63.5 MB、publish 524 ファイル、ISCC 警告 0。2.5.1 時点の 2026-11-01 の確認も OK だった) |
 | 1-2 | インストーラーを利用者権限で実行する | 管理者の確認が出ずに `%LOCALAPPDATA%\Programs\TND Backup` に入る。「アプリ」の一覧に「TND Backup 1.0.0」(発行元 HIROKI TANODA (TND)) | 2026-11-01 | OK (`/VERYSILENT` で実施。ウィザードの各ページの見た目は未確認) |
 | 1-3 | 設定が無い状態でインストール先の exe を起動する | 「はじめに」の案内 (保存先 → 対象 → お試し実行 → 毎日の予約) が出る。文字列がキー名でなく日本語で出る (`TNDBackup.pri` が効いている) | 2026-11-01 | OK (UI オートメーションで文言を読んだ。見た目は未確認) |
 | 1-4 | 画面の「毎日の予約を登録する」で登録し、`schtasks /Query /TN "TND Backup" /XML` | `Command` がインストール先の `TNDBackup.exe` のフルパス、`Arguments` が `--run`、`LogonType` が `InteractiveToken` | 2026-11-01 | 一部 OK: 画面のボタンからは未確認 (保存先が必要なため)。画面と同じ Core の関数 (`SettingsPageRules.BuildTaskDefinition` + `ComTaskScheduler.Register`) をインストール先の exe で呼んで登録し、XML の Command / Arguments / LogonType を確かめた |

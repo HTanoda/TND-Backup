@@ -35,17 +35,13 @@ License: MIT License (text in section A below)
 Source: https://github.com/CommunityToolkit/dotnet
 
 ======================================================================
-4. Windows App SDK 2.5.1 (WinUI 3 and the Windows App SDK runtime, self-contained)
+4. Windows App SDK 2.6.4 (WinUI 3 and the Windows App SDK runtime, self-contained)
 ======================================================================
 Files: Microsoft.WindowsAppRuntime.*.dll, Microsoft.UI.Xaml.dll, Microsoft.WinUI.dll,
        Microsoft.InteractiveExperiences.Projection.dll, the language resource folders
        (*.mui), the SDK's *.pri files (other than TNDBackup.pri), and the other files placed next to the
-       application by the Microsoft.WindowsAppSDK NuGet packages.
-       Also: Microsoft.WindowsAppRuntime.Insights.Resource.dll (FileVersion 2.5.1.0).
-       This file is part of the Windows App SDK 2.5.1 runtime. It is shipped next to
-       TNDBackup.exe as a workaround for a known issue of the self-contained deployment
-       (microsoft/WindowsAppSDK #6071 / #6774), in which the file is not copied to the
-       output and toast notification registration fails.
+       application by the Microsoft.WindowsAppSDK NuGet packages. No file is added by hand;
+       the installed folder contains exactly what the NuGet packages place next to the application.
 Copyright (c) Microsoft Corporation
 License: The Windows App SDK binaries are distributed by Microsoft under the
          "MICROSOFT SOFTWARE LICENSE TERMS - MICROSOFT WINDOWS APP SDK"

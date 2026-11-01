@@ -65,7 +65,7 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 
 [Files]
 ; dotnet publish (Release, win-x64, self-contained) の出力一式をそのまま同梱する
-; (TNDBackup.exe、TNDBackup.pri、Windows App SDK と .NET のランタイム、通知用の Insights DLL、Assets\app.ico)。
+; (TNDBackup.exe、TNDBackup.pri、Windows App SDK と .NET のランタイム、Assets\app.ico)。
 ; 開発用の TNDBackup.Cli.exe は publish 出力に入らない (build.ps1 で確かめる)。
 Source: "..\dist\publish\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion
 ; ライセンスの表示 (MIT の本体と、同梱した第三者のソフトウェアのライセンス)。バイナリの再配布にはこの表示が要る。

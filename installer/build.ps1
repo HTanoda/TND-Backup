@@ -71,13 +71,12 @@ if ($LASTEXITCODE -ne 0) {
 # 配布に要るファイル。どれかが無ければインストーラーを作らない。
 #   TNDBackup.exe  : 配布する唯一の実行ファイル (画面と予約の --run を兼ねる)
 #   TNDBackup.pri  : 画面の文字列リソース。無いと画面に文字列の代わりにキー名が出る
-#   Microsoft.WindowsAppRuntime.Insights.Resource.dll : Windows App SDK 2.5.1 の同梱漏れの回避。
-#                    無いとトースト通知の登録 (AppNotificationManager.Register) が失敗する
 #   Assets\app.ico : ウインドウとショートカットのアイコン (setup.iss の [Icons] が参照する)
+# (Microsoft.WindowsAppRuntime.Insights.Resource.dll は Windows App SDK 2.5.1 以前の同梱漏れの回避として
+#  要求していたが、2.6.4 では無くてもトースト通知の登録が成功することを確かめたので外した。TNDBackup.App.csproj のコメント参照)
 $RequiredFiles = @(
     "TNDBackup.exe",
     "TNDBackup.pri",
-    "Microsoft.WindowsAppRuntime.Insights.Resource.dll",
     "Assets\app.ico"
 )
 foreach ($relative in $RequiredFiles) {

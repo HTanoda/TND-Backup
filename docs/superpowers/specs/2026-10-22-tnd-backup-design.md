@@ -59,10 +59,10 @@ Windows 標準の「ファイル履歴」を個人の開発 PC で使ってい�
 
 - **(利用者)** C# / .NET、WinUI 3 (Windows App SDK)、self-contained の exe、Inno Setup 7 のインストーラー、GitHub で公開、MIT。
 - **(設計者)** 既存の TND Shuttle の作りに揃える:
-  - .NET 10、`net10.0-windows10.0.19041.0`、TargetPlatformMinVersion 10.0.17763.0、Windows App SDK 2.5.1、unpackaged (`WindowsPackageType=None`)、`WindowsAppSDKSelfContained=true`、`SelfContained=true`、win-x64、フォルダー形式の publish を [Files] で丸ごと同梱。
+  - .NET 10、`net10.0-windows10.0.19041.0`、TargetPlatformMinVersion 10.0.17763.0、Windows App SDK 2.6.4 (当初 2.5.1。2026-11-02 に更新)、unpackaged (`WindowsPackageType=None`)、`WindowsAppSDKSelfContained=true`、`SelfContained=true`、win-x64、フォルダー形式の publish を [Files] で丸ごと同梱。
   - 構成: `Directory.Build.props` (版数・製作者の唯一の正) / `src/TNDBackup.Core` (ロジック。UI 非依存) / `src/TNDBackup.App` (WinUI 3) / `tests/TNDBackup.Core.Tests` (xUnit) / `installer/{setup.iss,build.ps1}` / `docs/`。
   - MVVM は CommunityToolkit.Mvvm 8.4.2。外部 UI ライブラリは使わない。アイコンは Segoe Fluent Icons。
-  - テーマ (system / light / dark)、動きを減らす設定、単一起動 Mutex、通知 (AppNotificationManager と、Windows App SDK 2.5.1 の既知バグ回避の Insights DLL 同梱)、`--unregister-notifications` の作法は Shuttle から持ち込む。
+  - テーマ (system / light / dark)、動きを減らす設定、単一起動 Mutex、通知 (AppNotificationManager)、`--unregister-notifications` の作法は Shuttle から持ち込む。Shuttle の Insights DLL 同梱 (Windows App SDK 2.5.1 の既知バグ回避) は、2.6.4 では不要と確かめたので持ち込まない (2026-11-02)。
   - データは `%LOCALAPPDATA%\TND\TNDBackup\`: `settings.json`、`state.json`、`logs\app-YYYYMMDD.log`、`logs\robocopy\`。
   - 設定は JSON (System.Text.Json、インデント付き、enum は文字列、`settings.tmp` 経由の原子的書き込み、読み込み時の値の丸め)。スキーマ版番号 `schemaVersion` を持ち、将来の移行に備える。
   - ログは Shuttle の DailyFileLogger と同じ書式 `yyyy-MM-dd HH:mm:ss [LEVEL] module: message`、UTF-8 BOM なし、日次、30 日で削除。個人情報 (ファイル名は可、内容は不可) とパスワードは出さない。
