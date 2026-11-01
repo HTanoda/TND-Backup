@@ -53,16 +53,19 @@ public class StringsReswParityTests
         var ja = ReadReswKeys(ReswPath("ja"));
 
         var missing = new List<string>();
+        var getCount = 0;
         foreach (var file in SourceFiles("*.cs"))
         {
             foreach (Match m in StringsGet.Matches(File.ReadAllText(file)))
             {
+                getCount++;
                 var key = m.Groups[1].Value;
                 if (!ja.Contains(key))
                     missing.Add($"{Path.GetRelativePath(AppDir(), file)}: Strings.Get(\"{key}\")");
             }
         }
 
+        Assert.True(getCount > 0, "Strings.Get(\"…\") が 1 つも見つかりません (走査の対象を確かめてください)");
         Assert.True(missing.Count == 0, "ja に無いキー: " + string.Join(", ", missing));
     }
 
@@ -139,7 +142,7 @@ public class StringsReswParityTests
     internal static HashSet<string> JaKeys() => ReadReswKeys(ReswPath("ja"));
 
     /// <summary>resw のパス (StatusPageRulesTests が文の中身を確かめるのにも使う)。</summary>
-    internal static string ReswPath(string language) =>Path.Combine(AppDir(), "Strings", language, "Resources.resw");
+    internal static string ReswPath(string language) => Path.Combine(AppDir(), "Strings", language, "Resources.resw");
 
     static string AppDir() => Path.Combine(FindRepoRoot(), "src", "TNDBackup.App");
 

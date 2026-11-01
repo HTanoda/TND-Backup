@@ -39,9 +39,6 @@ public sealed class AppServices : IDisposable
         _log = log;
     }
 
-    /// <summary>組み立て済みの部品。<see cref="Create"/> の前は null。</summary>
-    public static AppServices? Current { get; private set; }
-
     public AppPaths Paths { get; }
 
     public ILogger Log => _log;
@@ -53,7 +50,8 @@ public sealed class AppServices : IDisposable
     public DailyFileLogger FileLog => _log;
 
     /// <summary>
-    /// settings.json が「無い」と言われた (FileNotFound / DirectoryNotFound) とき true。
+    /// settings.json が「無い」と言われた (FileNotFound / DirectoryNotFound) とき true。DirectoryNotFound も「無い」と扱うのは
+    /// JsonFile.Read (SettingsStore.Load) と同じ規則 (どちらかだけが初回と言わないように)。
     /// 見に行けなかったとき (権限など) は false (無いとは言えない。状態画面で案内する)。
     /// </summary>
     public bool IsFirstRun { get; private set; }
@@ -100,13 +98,14 @@ public sealed class AppServices : IDisposable
         {
             services.Load();
         }
-        catch
+        catch (Exception e)
         {
+            // 想定外の失敗。呼び出し側は 1 行の案内しか出さないので、原因はここでログに残してから投げ直す。
+            log.Error(Module, "起動の準備 (設定と状態の読み込み) に失敗しました。", e);
             log.Dispose();
             throw;
         }
 
-        Current = services;
         return services;
     }
 
@@ -149,7 +148,7 @@ public sealed class AppServices : IDisposable
 
     /// <summary>
     /// 初回起動か。存在確認の false を「無い」と読まないため、例外の種類で判定する:
-    /// FileNotFound と DirectoryNotFound (まっさらな PC ではデータの置き場もまだ無い) だけが「無い」。
+    /// FileNotFound と DirectoryNotFound だけが「無い」(JsonFile.Read と同じく DirectoryNotFound も無いと扱う)。
     /// それ以外 (権限・使用中・届かない) は「見に行けなかった」なので初回とは扱わない。
     /// </summary>
     private bool ProbeFirstRun(string settingsPath)
