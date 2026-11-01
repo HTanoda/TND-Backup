@@ -401,4 +401,274 @@
   <data name="Schedule_ReRegisterSkipped" xml:space="preserve">
     <value>予約の状態を確かめられなかったため、予約は登録し直していません。詳細はログ ({0}) を確認してください。</value>
   </data>
+
+  <!-- 状態画面 (ページ) -->
+  <data name="Status_OpenSettings.Content" xml:space="preserve">
+    <value>設定を開く</value>
+  </data>
+  <data name="Status_LastSuccessLabel.Text" xml:space="preserve">
+    <value>最後に成功したバックアップ</value>
+  </data>
+  <data name="Status_NextRunLabel.Text" xml:space="preserve">
+    <value>次回の予定</value>
+  </data>
+  <data name="Status_RunNow.Content" xml:space="preserve">
+    <value>今すぐバックアップ</value>
+  </data>
+  <data name="Status_DryRun.Content" xml:space="preserve">
+    <value>お試し実行</value>
+  </data>
+  <data name="Status_NoResult.Text" xml:space="preserve">
+    <value>まだ実行の結果がありません。</value>
+  </data>
+  <data name="Status_DestinationHeading.Text" xml:space="preserve">
+    <value>保存先</value>
+  </data>
+  <data name="Status_OpenDestination.Content" xml:space="preserve">
+    <value>保存先を開く</value>
+  </data>
+  <data name="Status_OpenLogs.Content" xml:space="preserve">
+    <value>ログを開く</value>
+  </data>
+  <data name="Status_SourcesHeading.Text" xml:space="preserve">
+    <value>対象ごとの前回の結果</value>
+  </data>
+  <data name="Status_SourcesEmpty.Text" xml:space="preserve">
+    <value>まだ実行の記録がありません。</value>
+  </data>
+  <data name="Status_CleanupHeading.Text" xml:space="preserve">
+    <value>保存先の整理</value>
+  </data>
+  <data name="Status_OrphansHint.Text" xml:space="preserve">
+    <value>設定から外した対象の複製は、保存先に残っています。要らなければここで削除できます。</value>
+  </data>
+  <data name="Status_DeleteOrphans.Content" xml:space="preserve">
+    <value>対象から外れた複製を削除…</value>
+  </data>
+  <data name="Status_RemnantsHint.Text" xml:space="preserve">
+    <value>後から除外に加えたフォルダーは、保存先の複製に残ったままです。調べてから削除できます。</value>
+  </data>
+  <data name="Status_ScanRemnants.Content" xml:space="preserve">
+    <value>除外の残りを調べる</value>
+  </data>
+  <data name="Status_DeleteRemnants.Content" xml:space="preserve">
+    <value>除外の残りを削除…</value>
+  </data>
+
+  <!-- 状態画面 (コードから) -->
+  <data name="Status_Running" xml:space="preserve">
+    <value>バックアップしています…</value>
+  </data>
+  <data name="Status_DryRunning" xml:space="preserve">
+    <value>お試し実行をしています (保存先には何も書きません)…</value>
+  </data>
+  <data name="Status_Cancelling" xml:space="preserve">
+    <value>中止しています…</value>
+  </data>
+  <data name="Status_RunBlocked" xml:space="preserve">
+    <value>実行できません: {0}</value>
+  </data>
+  <data name="Status_DestinationNotSet" xml:space="preserve">
+    <value>保存先が設定されていません</value>
+  </data>
+  <data name="Status_DestinationInvalid" xml:space="preserve">
+    <value>保存先の設定が正しくありません</value>
+  </data>
+  <data name="Status_Checking" xml:space="preserve">
+    <value>確かめています…</value>
+  </data>
+  <data name="Status_Unknown" xml:space="preserve">
+    <value>不明</value>
+  </data>
+  <data name="Status_LastSuccess_Never" xml:space="preserve">
+    <value>まだ成功していません</value>
+  </data>
+  <data name="Status_SourceLastSuccess_Never" xml:space="preserve">
+    <value>まだ成功していません</value>
+  </data>
+  <data name="Status_Ago_Minutes" xml:space="preserve">
+    <value>{0} 分前</value>
+  </data>
+  <data name="Status_Ago_Hours" xml:space="preserve">
+    <value>{0} 時間前</value>
+  </data>
+  <data name="Status_Ago_Days" xml:space="preserve">
+    <value>{0} 日前</value>
+  </data>
+  <data name="Status_SourceLastSuccess" xml:space="preserve">
+    <value>最終成功: {0}</value>
+  </data>
+  <data name="Status_SourceStreak" xml:space="preserve">
+    <value>{0} は {1} 回続けてバックアップされていません</value>
+  </data>
+  <data name="Status_NextRun" xml:space="preserve">
+    <value>{0}</value>
+  </data>
+  <data name="Status_NextRun_None" xml:space="preserve">
+    <value>予約は登録されていますが、次回の予定はありません</value>
+  </data>
+  <data name="Status_NextRun_NotRegistered" xml:space="preserve">
+    <value>予約が登録されていません</value>
+  </data>
+  <data name="Status_NextRun_Unavailable" xml:space="preserve">
+    <value>確かめられませんでした</value>
+  </data>
+  <data name="Status_Dest_Connected" xml:space="preserve">
+    <value>接続中</value>
+  </data>
+  <data name="Status_Dest_Missing" xml:space="preserve">
+    <value>見つかりません ({0} 日)</value>
+  </data>
+  <data name="Status_Dest_MarkerMissing" xml:space="preserve">
+    <value>保存先に目印がありません</value>
+  </data>
+  <data name="Status_Dest_MarkerMismatch" xml:space="preserve">
+    <value>保存先の目印が違います</value>
+  </data>
+  <data name="Status_FreeSpace" xml:space="preserve">
+    <value>空き容量: {0}</value>
+  </data>
+  <data name="Status_DeletedDays" xml:space="preserve">
+    <value>{0} 日分</value>
+  </data>
+  <data name="Status_Deleted" xml:space="preserve">
+    <value>退避した旧版: {0}、{1}</value>
+  </data>
+  <data name="Status_ResultTitle" xml:space="preserve">
+    <value>前回の結果</value>
+  </data>
+  <data name="Status_ResultTitle_DryRun" xml:space="preserve">
+    <value>お試し実行の結果</value>
+  </data>
+  <data name="Status_GuardHint" xml:space="preserve">
+    <value>「このまま実行」を押してください</value>
+  </data>
+  <data name="Status_SeeLog" xml:space="preserve">
+    <value>詳細はログ ({0}) を確認してください。</value>
+  </data>
+  <data name="Status_LogNotWritten" xml:space="preserve">
+    <value>ログにも記録できませんでした (ログの置き場: {0})。</value>
+  </data>
+  <data name="Status_Run_Cancelled" xml:space="preserve">
+    <value>中断しました。</value>
+  </data>
+  <data name="Status_Run_StopFailed" xml:space="preserve">
+    <value>robocopy を停止できませんでした。タスク マネージャーで robocopy.exe を確認してください。{0}</value>
+  </data>
+  <data name="Status_Run_SettingsUnreadable" xml:space="preserve">
+    <value>設定ファイルを読めませんでした。{0}</value>
+  </data>
+  <data name="Status_Run_Failed" xml:space="preserve">
+    <value>処理に失敗しました。{0}</value>
+  </data>
+  <data name="Status_Run_SaveFailed" xml:space="preserve">
+    <value>実行の結果を記録できませんでした。{0}</value>
+  </data>
+  <data name="Status_OpenFailed" xml:space="preserve">
+    <value>エクスプローラーで開けませんでした。詳細はログ ({0}) を確認してください。</value>
+  </data>
+  <data name="Status_Orphans_NeedDestination" xml:space="preserve">
+    <value>保存先に接続して目印を確かめられたときに調べます。</value>
+  </data>
+  <data name="Status_Orphans_Unknown" xml:space="preserve">
+    <value>対象から外れた複製を確かめられませんでした。詳細はログ ({0}) を確認してください。</value>
+  </data>
+  <data name="Status_Orphans_None" xml:space="preserve">
+    <value>対象から外れた複製はありません。</value>
+  </data>
+  <data name="Status_Orphans_Count" xml:space="preserve">
+    <value>対象から外れた複製: {0} 個</value>
+  </data>
+  <data name="Status_Remnants_None" xml:space="preserve">
+    <value>除外の残りは見つかりませんでした。</value>
+  </data>
+  <data name="Status_Remnants_Count" xml:space="preserve">
+    <value>除外の残り: {0} 個</value>
+  </data>
+  <data name="Status_Remnants_ScanFailed" xml:space="preserve">
+    <value>除外の残りを調べられませんでした。詳細はログ ({0}) を確認してください。</value>
+  </data>
+  <data name="Status_DeleteOrphans_Title" xml:space="preserve">
+    <value>対象から外れた複製を削除しますか?</value>
+  </data>
+  <data name="Status_DeleteOrphans_Message" xml:space="preserve">
+    <value>設定から外した対象の複製 {0} 個を、保存先 ({1}) から削除します。削除したものは退避されず、元に戻せません。
+
+{2}</value>
+  </data>
+  <data name="Status_DeleteRemnants_Title" xml:space="preserve">
+    <value>除外の残りを削除しますか?</value>
+  </data>
+  <data name="Status_DeleteRemnants_Message" xml:space="preserve">
+    <value>除外に当たるのに複製に残っているフォルダー {0} 個を、保存先 ({1}) から削除します。削除したものは退避されず、元に戻せません。元のフォルダーには触れません。
+
+{2}</value>
+  </data>
+  <data name="Status_Delete_Primary" xml:space="preserve">
+    <value>削除</value>
+  </data>
+  <data name="Status_Cleanup_Deleted" xml:space="preserve">
+    <value>{0} 個を削除しました。</value>
+  </data>
+  <data name="Status_Cleanup_Failures" xml:space="preserve">
+    <value>{0} 個は削除できなかったか、消えたことを確認できませんでした。詳細はログ ({1}) を確認してください。</value>
+  </data>
+  <data name="Status_Cleanup_Skipped" xml:space="preserve">
+    <value>{0} 個は保存先の管理用のフォルダー (_deleted または .tndbackup) を含むため、削除しません。</value>
+  </data>
+  <data name="Status_Cleanup_MarkerMismatch" xml:space="preserve">
+    <value>保存先の目印が一致しないため、何も削除しませんでした。保存先を確かめてください。</value>
+  </data>
+  <data name="Status_Cleanup_Refused" xml:space="preserve">
+    <value>削除できないフォルダーが含まれていたため、何も削除しませんでした。詳細はログ ({0}) を確認してください。</value>
+  </data>
+  <data name="Status_Cleanup_Unreachable" xml:space="preserve">
+    <value>保存先を確かめられなかったため、何も削除しませんでした。詳細はログ ({0}) を確認してください。</value>
+  </data>
+  <data name="Status_Cleanup_Failed" xml:space="preserve">
+    <value>整理できませんでした。詳細はログ ({0}) を確認してください。</value>
+  </data>
+
+  <!-- 実行の進捗と結果 (状態画面と初回の案内で共有) -->
+  <data name="RunOutput_Cancel.Content" xml:space="preserve">
+    <value>中止</value>
+  </data>
+  <data name="RunOutput_Progress.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>進捗</value>
+  </data>
+  <data name="RunOutput_GuardOverride.Content" xml:space="preserve">
+    <value>このまま実行</value>
+  </data>
+
+  <!-- 初回の案内 -->
+  <data name="FirstRun_Title.Text" xml:space="preserve">
+    <value>はじめに</value>
+  </data>
+  <data name="FirstRun_Intro.Text" xml:space="preserve">
+    <value>4 つの段で、毎日のバックアップを用意します。どの段も変更はその場で保存され、あとから設定の画面で変えられます。</value>
+  </data>
+  <data name="FirstRun_Later.Content" xml:space="preserve">
+    <value>あとで</value>
+  </data>
+  <data name="FirstRun_Step1.Text" xml:space="preserve">
+    <value>保存先を選ぶ</value>
+  </data>
+  <data name="FirstRun_Step2.Text" xml:space="preserve">
+    <value>対象を選ぶ</value>
+  </data>
+  <data name="FirstRun_Step3.Text" xml:space="preserve">
+    <value>お試し実行</value>
+  </data>
+  <data name="FirstRun_Step3Hint.Text" xml:space="preserve">
+    <value>お試し実行で、何が複製されるかを確かめる。保存先には何も書きません。</value>
+  </data>
+  <data name="FirstRun_DryRun.Content" xml:space="preserve">
+    <value>お試し実行</value>
+  </data>
+  <data name="FirstRun_Step4.Text" xml:space="preserve">
+    <value>毎日の予約を登録する</value>
+  </data>
+  <data name="FirstRun_Done.Content" xml:space="preserve">
+    <value>状態の画面へ</value>
+  </data>
 </root>

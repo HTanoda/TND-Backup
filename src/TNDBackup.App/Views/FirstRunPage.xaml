@@ -1,0 +1,144 @@
+<Page
+    x:Class="TNDBackup.App.Views.FirstRunPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:TNDBackup.App.Controls">
+
+    <!--
+        初回の案内 (settings.json が無い起動だけ)。4 段 (保存先 → 対象 → お試し実行 → 予約登録) を縦に並べ、
+        各段は設定画面の部品 (DestinationPicker / SourceList / SchedulePanel) と状態画面の結果の表示 (RunOutput) を使い回す。
+        どの段も変更はその場で保存する。「あとで」でいつでも状態の画面へ抜けられる。
+    -->
+    <Page.Resources>
+        <!-- 段の番号。アクセント色の丸 (Windows の設定のアクセント色に従う)。 -->
+        <Style x:Key="StepBadgeStyle" TargetType="Border">
+            <Setter Property="Width" Value="28" />
+            <Setter Property="Height" Value="28" />
+            <Setter Property="CornerRadius" Value="14" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="Background" Value="{ThemeResource AccentFillColorDefaultBrush}" />
+        </Style>
+        <Style
+            x:Key="StepBadgeTextStyle"
+            BasedOn="{StaticResource BodyStrongTextBlockStyle}"
+            TargetType="TextBlock">
+            <Setter Property="HorizontalAlignment" Value="Center" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="Foreground" Value="{ThemeResource TextOnAccentFillColorPrimaryBrush}" />
+        </Style>
+    </Page.Resources>
+
+    <ScrollViewer>
+        <StackPanel
+            MaxWidth="880"
+            Padding="40,28,40,48"
+            HorizontalAlignment="Stretch"
+            Spacing="36">
+
+            <Grid ColumnSpacing="16">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <StackPanel Spacing="6">
+                    <TextBlock
+                        x:Uid="FirstRun_Title"
+                        AutomationProperties.HeadingLevel="Level1"
+                        Style="{StaticResource TitleTextBlockStyle}" />
+                    <TextBlock x:Uid="FirstRun_Intro" Style="{StaticResource SettingsHintStyle}" />
+                </StackPanel>
+                <Button
+                    x:Uid="FirstRun_Later"
+                    Grid.Column="1"
+                    VerticalAlignment="Top"
+                    Click="OnLaterClick" />
+            </Grid>
+
+            <!-- 1. 保存先 -->
+            <StackPanel Spacing="12">
+                <StackPanel Orientation="Horizontal" Spacing="12">
+                    <Border Style="{StaticResource StepBadgeStyle}">
+                        <TextBlock Style="{StaticResource StepBadgeTextStyle}" Text="1" />
+                    </Border>
+                    <TextBlock
+                        x:Uid="FirstRun_Step1"
+                        VerticalAlignment="Center"
+                        AutomationProperties.HeadingLevel="Level2"
+                        Style="{StaticResource SettingsSectionHeadingStyle}" />
+                </StackPanel>
+                <controls:DestinationPicker ViewModel="{x:Bind Settings}" />
+            </StackPanel>
+
+            <!-- 2. 対象 -->
+            <StackPanel Spacing="12">
+                <StackPanel Orientation="Horizontal" Spacing="12">
+                    <Border Style="{StaticResource StepBadgeStyle}">
+                        <TextBlock Style="{StaticResource StepBadgeTextStyle}" Text="2" />
+                    </Border>
+                    <TextBlock
+                        x:Uid="FirstRun_Step2"
+                        VerticalAlignment="Center"
+                        AutomationProperties.HeadingLevel="Level2"
+                        Style="{StaticResource SettingsSectionHeadingStyle}" />
+                </StackPanel>
+                <controls:SourceList ViewModel="{x:Bind Settings}" />
+            </StackPanel>
+
+            <!-- 3. お試し実行。何も書かずに、何が複製・退避されるかを数える。 -->
+            <StackPanel Spacing="12">
+                <StackPanel Orientation="Horizontal" Spacing="12">
+                    <Border Style="{StaticResource StepBadgeStyle}">
+                        <TextBlock Style="{StaticResource StepBadgeTextStyle}" Text="3" />
+                    </Border>
+                    <TextBlock
+                        x:Uid="FirstRun_Step3"
+                        VerticalAlignment="Center"
+                        AutomationProperties.HeadingLevel="Level2"
+                        Style="{StaticResource SettingsSectionHeadingStyle}" />
+                </StackPanel>
+                <TextBlock x:Uid="FirstRun_Step3Hint" Style="{StaticResource SettingsHintStyle}" />
+                <Grid ColumnSpacing="12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <Button
+                        x:Uid="FirstRun_DryRun"
+                        Click="OnDryRunClick"
+                        IsEnabled="{x:Bind ViewModel.CanStart, Mode=OneWay}"
+                        Style="{StaticResource AccentButtonStyle}" />
+                    <TextBlock
+                        Grid.Column="1"
+                        VerticalAlignment="Center"
+                        Foreground="{ThemeResource SystemFillColorCautionBrush}"
+                        Style="{StaticResource CaptionTextBlockStyle}"
+                        Text="{x:Bind ViewModel.RunBlockedText, Mode=OneWay}"
+                        TextWrapping="Wrap"
+                        Visibility="{x:Bind Settings.IsRunBlocked, Mode=OneWay}" />
+                </Grid>
+                <controls:RunOutput ViewModel="{x:Bind ViewModel}" />
+            </StackPanel>
+
+            <!-- 4. 毎日の予約 -->
+            <StackPanel Spacing="12">
+                <StackPanel Orientation="Horizontal" Spacing="12">
+                    <Border Style="{StaticResource StepBadgeStyle}">
+                        <TextBlock Style="{StaticResource StepBadgeTextStyle}" Text="4" />
+                    </Border>
+                    <TextBlock
+                        x:Uid="FirstRun_Step4"
+                        VerticalAlignment="Center"
+                        AutomationProperties.HeadingLevel="Level2"
+                        Style="{StaticResource SettingsSectionHeadingStyle}" />
+                </StackPanel>
+                <controls:SchedulePanel ViewModel="{x:Bind Settings}" />
+            </StackPanel>
+
+            <Button
+                x:Uid="FirstRun_Done"
+                HorizontalAlignment="Right"
+                Click="OnLaterClick"
+                Style="{StaticResource AccentButtonStyle}" />
+        </StackPanel>
+    </ScrollViewer>
+</Page>

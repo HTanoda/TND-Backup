@@ -47,6 +47,12 @@ public sealed class AppServices : IDisposable
     public ILogger Log => _log;
 
     /// <summary>
+    /// 同じ日次ログ。書けたファイルを返す TryError が要るところ (画面からの実行で「詳細はログ (…)」に実際に書けたファイルを示す) で使う。
+    /// 状態画面の実行は BackupRunner にもこれを渡す (別プロセスと共有して書ける)。
+    /// </summary>
+    public DailyFileLogger FileLog => _log;
+
+    /// <summary>
     /// settings.json が「無い」と言われた (FileNotFound / DirectoryNotFound) とき true。
     /// 見に行けなかったとき (権限など) は false (無いとは言えない。状態画面で案内する)。
     /// </summary>

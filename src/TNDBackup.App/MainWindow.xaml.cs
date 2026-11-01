@@ -38,8 +38,14 @@ public sealed partial class MainWindow : Window
         InitializeComponent();
 
         // 設定画面と初回の案内が共有する中身 (ページを行き来しても概算サイズや予約の状態を保つ)。
-        SettingsViewModel = new SettingsViewModel(
-            services, new UiHost(this, services.Theme, services.Log), new ComTaskScheduler(services.Log));
+        var ui = new UiHost(this, services.Theme, services.Log);
+        var scheduler = new ComTaskScheduler(services.Log);
+        SettingsViewModel = new SettingsViewModel(services, ui, scheduler);
+
+        // 状態画面と初回の案内のお試し実行が共有する中身 (ページを行き来しても実行と結果を保つ)。
+        StatusViewModel = new StatusViewModel(services, SettingsViewModel, ui, scheduler,
+            openSettings: () => Navigate(typeof(SettingsPage)),
+            openStatus: ShowStatusPage);
 
         Title = Strings.Get("Main_WindowTitle");
         SystemBackdrop = new MicaBackdrop();
@@ -70,13 +76,19 @@ public sealed partial class MainWindow : Window
         RootGrid.Loaded += (_, _) => ApplyCaptionButtonColors();
         ApplyCaptionButtonColors();
         Closed += OnClosed;
+        Activated += OnActivated;
+        AppWindow.Closing += OnAppWindowClosing;
 
-        // 最初のページ。Task 13 で services.IsFirstRun なら FirstRunPage を先に出す。
-        ContentFrame.Navigate(typeof(StatusPage), null, new SuppressNavigationTransitionInfo());
+        // 最初のページ。settings.json が「無い」と言われた起動 (初回) だけ案内を出す。settings.json ができたら次の起動からは状態画面。
+        var first = services.IsFirstRun ? typeof(FirstRunPage) : typeof(StatusPage);
+        ContentFrame.Navigate(first, ParameterFor(first), new SuppressNavigationTransitionInfo());
     }
 
     /// <summary>設定画面と初回の案内が共有する中身。</summary>
     internal SettingsViewModel SettingsViewModel { get; }
+
+    /// <summary>状態画面と初回の案内が共有する中身。</summary>
+    internal StatusViewModel StatusViewModel { get; }
 
     /// <summary>ウインドウの内容が描かれてから 1 回だけ action を呼ぶ (ダイアログは内容が描かれてから出せる)。</summary>
     internal void WhenContentLoaded(Action action)
@@ -97,11 +109,37 @@ public sealed partial class MainWindow : Window
     }
 
     /// <summary>状態画面に移る (すでに状態画面なら何もしない)。左のナビの選択は OnFrameNavigated が合わせる。</summary>
-    internal void ShowStatusPage()
+    internal void ShowStatusPage() => Navigate(typeof(StatusPage));
+
+    /// <summary>page に移る (すでにそのページなら何もしない)。</summary>
+    private void Navigate(Type page)
     {
-        if (ContentFrame.CurrentSourcePageType != typeof(StatusPage))
+        if (_closed || ContentFrame.CurrentSourcePageType == page)
         {
-            ContentFrame.Navigate(typeof(StatusPage), null, PageTransition());
+            return;
+        }
+
+        ContentFrame.Navigate(page, ParameterFor(page), PageTransition());
+    }
+
+    /// <summary>ウインドウが前面に来たら、状態ファイルを読み直す (予約の実行が終わっていれば画面が変わる)。</summary>
+    private void OnActivated(object sender, WindowActivatedEventArgs args)
+    {
+        if (!_closed && args.WindowActivationState != WindowActivationState.Deactivated)
+        {
+            StatusViewModel.OnWindowActivated();
+        }
+    }
+
+    /// <summary>
+    /// 閉じるボタン。実行中なら閉じずに取り消しを出し、robocopy が止まって実行が終わってから閉じる
+    /// (robocopy を残したままアプリを終わらせない)。
+    /// </summary>
+    private void OnAppWindowClosing(AppWindow sender, AppWindowClosingEventArgs args)
+    {
+        if (!_closed && StatusViewModel.DeferCloseWhileRunning(Close))
+        {
+            args.Cancel = true;
         }
     }
 
@@ -122,6 +160,11 @@ public sealed partial class MainWindow : Window
     {
         _closed = true;
         RootGrid.ActualThemeChanged -= OnRootActualThemeChanged;
+        Activated -= OnActivated;
+        AppWindow.Closing -= OnAppWindowClosing;
+
+        // 状態ファイルの見張り・時計・保存先の確認を止める (ログを閉じる前に。App の Closed がこの後でログを閉じる)。
+        StatusViewModel.Dispose();
     }
 
     private void CenterOnScreen()
@@ -151,8 +194,11 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    /// <summary>ページに渡す中身 (設定画面だけが共有の ViewModel を受け取る)。</summary>
-    private object? ParameterFor(Type page) => page == typeof(SettingsPage) ? SettingsViewModel : null;
+    /// <summary>ページに渡す中身 (設定画面は設定の、状態画面と初回の案内は状態の、共有の ViewModel を受け取る)。</summary>
+    private object? ParameterFor(Type page)
+        => page == typeof(SettingsPage) ? SettingsViewModel
+            : page == typeof(StatusPage) || page == typeof(FirstRunPage) ? StatusViewModel
+            : null;
 
     /// <summary>
     /// ページの切り替えの動き。Windows の「アニメーション効果」が切ってあれば動かさずに切り替える

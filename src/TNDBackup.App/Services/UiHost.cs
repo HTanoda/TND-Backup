@@ -14,8 +14,11 @@ public interface IUiHost
     /// <summary>フォルダーを選ばせる。やめたら null、パスの無い仮想フォルダーなら空文字。開けなければ例外。</summary>
     Task<string?> PickFolderAsync();
 
-    /// <summary>確認のダイアログ。主ボタンが押されたときだけ true。出せなかったときも false (ログに残す)。</summary>
-    Task<bool> ConfirmAsync(string title, string message, string primaryText, string closeText);
+    /// <summary>
+    /// 確認のダイアログ。主ボタンが押されたときだけ true。出せなかったときも false (ログに残す)。
+    /// destructive のときは既定のボタン (Enter) を「やめる」側にする (削除の確認)。
+    /// </summary>
+    Task<bool> ConfirmAsync(string title, string message, string primaryText, string closeText, bool destructive = false);
 }
 
 /// <summary><see cref="IUiHost"/> のメインウインドウ版。UI スレッドから呼ぶ。</summary>
@@ -25,7 +28,7 @@ internal sealed class UiHost(Window window, ThemeService theme, ILogger log) : I
 
     public Task<string?> PickFolderAsync() => FolderPickers.PickFolderAsync(WindowNative.GetWindowHandle(window));
 
-    public async Task<bool> ConfirmAsync(string title, string message, string primaryText, string closeText)
+    public async Task<bool> ConfirmAsync(string title, string message, string primaryText, string closeText, bool destructive = false)
     {
         try
         {
@@ -38,7 +41,7 @@ internal sealed class UiHost(Window window, ThemeService theme, ILogger log) : I
                 Content = new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap },
                 PrimaryButtonText = primaryText,
                 CloseButtonText = closeText,
-                DefaultButton = ContentDialogButton.Primary,
+                DefaultButton = destructive ? ContentDialogButton.Close : ContentDialogButton.Primary,
             };
             return await dialog.ShowAsync() == ContentDialogResult.Primary;
         }

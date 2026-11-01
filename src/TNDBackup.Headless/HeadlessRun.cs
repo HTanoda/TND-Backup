@@ -154,7 +154,7 @@ public static class HeadlessRun
         // お試し実行は何も記録しない (state.json に触れない)。別の実行が進行中で実行しなかったときも記録しない:
         // こちらが state.json を読んでから保存するまでの間に先の実行が保存を終えると、先の実行の記録を古い状態で上書きしてしまう。
         // 観測者に「保存した状態」を渡すのは保存できたときだけ。保存しなかった・できなかったときは読み込んだ状態を渡す。
-        var record = !report.DryRun && report.NotRun != NotRunReason.AnotherRunInProgress;
+        var record = ShouldRecord(report);
         var recorded = false;
         var stateAfter = state;
         string? saveFailureLine = null;
@@ -207,7 +207,15 @@ public static class HeadlessRun
         }
     }
 
-    static string FailureSummary(RunReport report)
+    /// <summary>
+    /// 実行の結果を state.json に記録するか。お試し実行は何も記録しない。別の実行が進行中で実行しなかったときも記録しない
+    /// (先の実行の記録を、読んだ時点の古い状態で上書きしないため)。画面からの実行 (状態画面) も同じ規則を使う。
+    /// </summary>
+    public static bool ShouldRecord(RunReport report)
+        => !report.DryRun && report.NotRun != NotRunReason.AnotherRunInProgress;
+
+    /// <summary>失敗した対象の 1 行 (ログに書く。画面からの実行も同じ文を使う)。</summary>
+    public static string FailureSummary(RunReport report)
     {
         var failed = report.Sources
             .Where(s => !RobocopyExitCode.IsSuccess(s.RobocopyExitCode))
@@ -233,8 +241,8 @@ public static class HeadlessRun
     static string ExeName()
         => Path.GetFileName(Environment.ProcessPath) is { Length: > 0 } name ? name : "TNDBackup.exe";
 
-    /// <summary>Core の製品バージョン (x.y.z)。ビルドが付ける "+コミット" は除く。</summary>
-    static string AppVersion()
+    /// <summary>Core の製品バージョン (x.y.z)。ビルドが付ける "+コミット" は除く。画面からの実行も同じ値を使う。</summary>
+    public static string AppVersion()
     {
         var assembly = typeof(BackupRunner).Assembly;
         var informational = assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;

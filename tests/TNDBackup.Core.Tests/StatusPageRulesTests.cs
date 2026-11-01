@@ -1,0 +1,407 @@
+using System.Globalization;
+using TNDBackup.Core.Destination;
+using TNDBackup.Core.Logging;
+using TNDBackup.Core.Notifications;
+using TNDBackup.Core.Run;
+using TNDBackup.Core.Settings;
+using TNDBackup.Core.State;
+using TNDBackup.Core.Tests.Fakes;
+using TNDBackup.Headless;
+
+namespace TNDBackup.Core.Tests;
+
+/// <summary>状態画面の判断のうち画面に依存しないもの (StatusPageRules と HeadlessRun.ShouldRecord)。</summary>
+public class StatusPageRulesTests
+{
+    const string Machine = "PC-A";
+    static readonly DateTimeOffset Now = new(2026, 11, 1, 12, 0, 0, TimeSpan.FromHours(9));
+
+    static SourceReport Src(string name, SkipReason skip = SkipReason.None, int exitCode = 1, Guid? id = null)
+        => new(id ?? Guid.NewGuid(), name, skip, exitCode, null, 0, 0, null);
+
+    static RunReport Report(RunOutcome outcome, params SourceReport[] sources)
+        => new(outcome, NotRunReason.None, Now, Now, sources, 100, false);
+
+    static RunReport NotRun(NotRunReason reason)
+        => new(RunOutcome.NotRun, reason, Now, Now, Array.Empty<SourceReport>(), -1, false);
+
+    // ---- 保存先の設定 ----
+
+    [Fact]
+    public void ClassifyDestination_tells_not_set_from_invalid_like_the_runner()
+    {
+        var s = BackupSettings.Default;
+        Assert.Equal(DestinationConfig.NotSet, StatusPageRules.ClassifyDestination(s, Machine));
+        Assert.Equal(DestinationConfig.Invalid,
+            StatusPageRules.ClassifyDestination(s with { Destination = new DestinationSettings("", Guid.NewGuid()) }, Machine));
+        Assert.Equal(DestinationConfig.Invalid,
+            StatusPageRules.ClassifyDestination(s with { Destination = new DestinationSettings("Backup", Guid.NewGuid()) }, Machine));
+        Assert.Equal(DestinationConfig.Invalid,
+            StatusPageRules.ClassifyDestination(s with { Destination = new DestinationSettings(@"E:\Backup", Guid.NewGuid()) }, @"a\b"));
+        Assert.Equal(DestinationConfig.Ok,
+            StatusPageRules.ClassifyDestination(s with { Destination = new DestinationSettings(@"E:\Backup", Guid.NewGuid()) }, Machine));
+    }
+
+    [Fact]
+    public void DestinationConfigKey_is_distinct_and_in_ja_resw_for_unusable_settings()
+    {
+        var ja = StringsReswParityTests.JaKeys();
+        var notSet = StatusPageRules.DestinationConfigKey(DestinationConfig.NotSet);
+        var invalid = StatusPageRules.DestinationConfigKey(DestinationConfig.Invalid);
+        Assert.NotNull(notSet);
+        Assert.NotNull(invalid);
+        Assert.NotEqual(notSet, invalid);
+        Assert.Contains(notSet!, ja);
+        Assert.Contains(invalid!, ja);
+        Assert.Null(StatusPageRules.DestinationConfigKey(DestinationConfig.Ok));
+    }
+
+    // ---- 最終成功 ----
+
+    [Theory]
+    [InlineData(0, "Status_Ago_Minutes", 0, false)]
+    [InlineData(59, "Status_Ago_Minutes", 59, false)]
+    [InlineData(60, "Status_Ago_Hours", 1, false)]
+    [InlineData(24 * 60 - 1, "Status_Ago_Hours", 23, false)]
+    [InlineData(24 * 60, "Status_Ago_Days", 1, false)]
+    [InlineData(48 * 60, "Status_Ago_Days", 2, false)]
+    [InlineData(48 * 60 + 1, "Status_Ago_Days", 2, true)]
+    [InlineData(10 * 24 * 60, "Status_Ago_Days", 10, true)]
+    [InlineData(-30, "Status_Ago_Minutes", 0, false)]
+    public void DescribeLastSuccess_uses_minutes_hours_days_and_turns_stale_after_48_hours(
+        int minutesAgo, string key, long value, bool stale)
+    {
+        var t = StatusPageRules.DescribeLastSuccess(Now.AddMinutes(-minutesAgo), Now);
+        Assert.Equal(new RelativeTime(key, value, stale), t);
+    }
+
+    [Fact]
+    public void DescribeLastSuccess_never_is_not_stale()
+    {
+        Assert.Equal(new RelativeTime("Status_LastSuccess_Never", 0, false), StatusPageRules.DescribeLastSuccess(null, Now));
+        Assert.Equal("Status_SourceLastSuccess_Never", StatusPageRules.DescribeSourceLastSuccess(null, Now).Key);
+    }
+
+    [Fact]
+    public void Every_key_the_rules_return_exists_in_ja_resw()
+    {
+        var ja = StringsReswParityTests.JaKeys();
+        var keys = new List<string>
+        {
+            StatusPageRules.DescribeLastSuccess(null, Now).Key,
+            StatusPageRules.DescribeSourceLastSuccess(null, Now).Key,
+        };
+        foreach (var minutes in new[] { 1, 90, 3000 })
+            keys.Add(StatusPageRules.DescribeLastSuccess(Now.AddMinutes(-minutes), Now).Key);
+        foreach (var status in Enum.GetValues<DestinationStatus>())
+            keys.Add(StatusPageRules.DescribeDestination(status, null, Now).Key);
+        keys.AddRange(StatusPageRules.DescribeCleanup(1, 1, 1).Select(l => l.Key));
+
+        var missing = keys.Where(k => !ja.Contains(k)).ToList();
+        Assert.True(missing.Count == 0, "ja に無いキー: " + string.Join(", ", missing));
+    }
+
+    // ---- 保存先の状態 ----
+
+    [Fact]
+    public void DescribeDestination_maps_each_status_to_a_level()
+    {
+        Assert.Equal(StatusLevel.Normal, StatusPageRules.DescribeDestination(DestinationStatus.Ok, null, Now).Level);
+        Assert.Equal(StatusLevel.Warning, StatusPageRules.DescribeDestination(DestinationStatus.Unreachable, null, Now).Level);
+        Assert.Equal(StatusLevel.Error, StatusPageRules.DescribeDestination(DestinationStatus.MarkerMissing, null, Now).Level);
+        Assert.Equal(StatusLevel.Error, StatusPageRules.DescribeDestination(DestinationStatus.MarkerMismatch, null, Now).Level);
+        var keys = Enum.GetValues<DestinationStatus>().Select(s => StatusPageRules.DescribeDestination(s, null, Now).Key).ToList();
+        Assert.Equal(keys.Count, keys.Distinct().Count());
+    }
+
+    // 日付の切り出しは LocalDateTime を使うので、テストの時刻もこの PC の現地時刻で作る。
+    static DateTimeOffset LocalNoon(int month, int day)
+    {
+        var local = new DateTime(2026, month, day, 12, 0, 0, DateTimeKind.Unspecified);
+        return new DateTimeOffset(local, TimeZoneInfo.Local.GetUtcOffset(local));
+    }
+
+    [Fact]
+    public void MissingDays_counts_calendar_days_including_today()
+    {
+        var now = LocalNoon(11, 1);
+        Assert.Equal(1, StatusPageRules.MissingDays(null, now));
+        Assert.Equal(1, StatusPageRules.MissingDays(LocalNoon(11, 1).AddHours(-11), now));
+        Assert.Equal(2, StatusPageRules.MissingDays(LocalNoon(10, 31), now));
+        Assert.Equal(8, StatusPageRules.MissingDays(LocalNoon(10, 25), now));
+        Assert.Equal(1, StatusPageRules.MissingDays(LocalNoon(11, 3), now)); // 時計が戻った
+        Assert.Equal(5, StatusPageRules.DescribeDestination(DestinationStatus.Unreachable, LocalNoon(10, 28), now).Days);
+    }
+
+    [Theory]
+    [InlineData(10, 31)]
+    [InlineData(10, 25)]
+    [InlineData(9, 30)]
+    public void MissingDays_agrees_with_the_notification_rule(int month, int day)
+    {
+        // 画面の「見つかりません (N 日)」と通知の日数が食い違わないこと (同じ数え方を 2 か所に持っているため固定する)。
+        var now = LocalNoon(11, 1);
+        var since = LocalNoon(month, day);
+        var settings = BackupSettings.Default with { Notifications = new NotificationSettings(true, 1) };
+        var state = new RunState(null, now, RunOutcome.NotRun, since, 1, [], null);
+        var alerts = NotificationPolicy.Decide(settings, NotRun(NotRunReason.DestinationUnreachable), state,
+            DateOnly.FromDateTime(now.LocalDateTime));
+        var alert = Assert.Single(alerts, a => a.Kind == AlertKind.DestinationMissing);
+
+        Assert.Equal(alert.Days, StatusPageRules.MissingDays(since, now));
+    }
+
+    [Fact]
+    public void FreeSpaceText_reads_negative_as_unknown_not_zero()
+    {
+        Assert.Equal("不明", StatusPageRules.FreeSpaceText(DestinationCheck.UnknownFreeBytes, "不明"));
+        Assert.Equal("0.0 MB", StatusPageRules.FreeSpaceText(0, "不明"));
+        Assert.Equal("2.0 GB", StatusPageRules.FreeSpaceText(2L * 1024 * 1024 * 1024, "不明"));
+    }
+
+    // ---- 退避の日数 ----
+
+    [Theory]
+    [InlineData("20261101", true)]
+    [InlineData("20260229", false)]
+    [InlineData("20261301", false)]
+    [InlineData("2026110", false)]
+    [InlineData("202611011", false)]
+    [InlineData("notes", false)]
+    [InlineData(null, false)]
+    public void IsDayFolderName_accepts_only_real_yyyyMMdd_dates(string? name, bool expected)
+        => Assert.Equal(expected, StatusPageRules.IsDayFolderName(name));
+
+    [Fact]
+    public void IsDayFolderName_reads_the_western_calendar_on_a_japanese_era_culture()
+    {
+        var before = CultureInfo.CurrentCulture;
+        try
+        {
+            var ja = new CultureInfo("ja-JP");
+            ja.DateTimeFormat.Calendar = new JapaneseCalendar();
+            CultureInfo.CurrentCulture = ja;
+            Assert.True(StatusPageRules.IsDayFolderName("20261101"));
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = before;
+        }
+    }
+
+    [Fact]
+    public void CountDayFolders_counts_only_day_folders_directly_under_deleted()
+    {
+        var deleted = Path.Combine(TestDir.New(), "_deleted");
+        for (var d = 1; d <= 12; d++)
+            Directory.CreateDirectory(Path.Combine(deleted, $"202610{d:00}"));
+        Directory.CreateDirectory(Path.Combine(deleted, "notes"));
+        Directory.CreateDirectory(Path.Combine(deleted, "20261001", "20261002")); // 入れ子は数えない
+        File.WriteAllText(Path.Combine(deleted, "20261031"), "file");           // ファイルは数えない
+
+        Assert.Equal(12, StatusPageRules.CountDayFolders(deleted));
+    }
+
+    [Fact]
+    public void CountDayFolders_missing_deleted_is_zero()
+        => Assert.Equal(0, StatusPageRules.CountDayFolders(Path.Combine(TestDir.New(), "nothing", "_deleted")));
+
+    [Fact]
+    public void CountDayFolders_unreachable_is_unknown_not_zero()
+    {
+        Assert.Null(StatusPageRules.CountDayFolders(@"X:\d\_deleted", _ => throw new UnauthorizedAccessException()));
+        Assert.Null(StatusPageRules.CountDayFolders(@"X:\d\_deleted", _ => throw new IOException("network")));
+        Assert.Equal(0, StatusPageRules.CountDayFolders(@"X:\d\_deleted", _ => throw new DirectoryNotFoundException()));
+        Assert.Null(StatusPageRules.CountDayFolders(@"X:\d\_deleted", _ => Throwing()));
+    }
+
+    static IEnumerable<string?> Throwing()
+    {
+        yield return "20261101";
+        throw new IOException("切断"); // 列挙の途中で切れた
+    }
+
+    // ---- 削除の前の振り分け ----
+
+    const string Root = @"C:\Dest\PC-A";
+
+    [Theory]
+    [InlineData(@"C:\Dest\PC-A\Old", true)]
+    [InlineData(@"c:\dest\pc-a\Docs\a\node_modules", true)]
+    [InlineData(@"C:\Dest\PC-A\Docs\_deleted", false)]
+    [InlineData(@"C:\Dest\PC-A\Docs\_DELETED.", false)]
+    [InlineData(@"C:\Dest\PC-A\Docs\x\_deleted \y", false)]
+    [InlineData(@"C:\Dest\PC-A\.tndbackup", false)]
+    [InlineData(@"C:\Dest\PC-A\_deleted\20261101", false)]
+    [InlineData(@"C:\Dest\PC-A", false)]
+    [InlineData(@"C:\Dest\PC-A\", false)]
+    [InlineData(@"C:\Dest\PC-AB\Old", false)]
+    [InlineData(@"C:\Dest\Other\Old", false)]
+    [InlineData(@"C:\Dest\PC-A\Docs\\x", false)]
+    public void PartitionForDelete_keeps_out_what_Delete_refuses(string path, bool deletable)
+    {
+        var (ok, refused) = StatusPageRules.PartitionForDelete(Root, [path]);
+        Assert.Equal(deletable ? [path] : Array.Empty<string>(), ok);
+        Assert.Equal(deletable ? Array.Empty<string>() : [path], refused);
+    }
+
+    [Fact]
+    public void PartitionForDelete_agrees_with_MirrorCleanup_Delete_validation()
+    {
+        // Deletable はすべて Delete のパスの検証を通り (目印の照合まで進む)、Protected はすべて検証で断られる (ArgumentException)。
+        // 目印を作らない保存先なので、どちらの場合も何も消えない。
+        var dest = Path.Combine(TestDir.New(), "dest");
+        var layout = new DestinationLayout(dest, Machine);
+        var root = layout.MachineRoot;
+        var candidates = new[]
+        {
+            Path.Combine(root, "Old"),
+            Path.Combine(root, "Docs", "node_modules"),
+            Path.Combine(root, "Docs", "_deleted"),
+            Path.Combine(root, "Docs", "_deleted."),
+            Path.Combine(root, ".tndbackup"),
+            Path.Combine(root, "_deleted", "20261101"),
+            root,
+            Path.Combine(dest, "PC-B", "Old"),
+        };
+        var (ok, refused) = StatusPageRules.PartitionForDelete(root, candidates);
+        Assert.Equal(2, ok.Count);
+        var cleanup = new MirrorCleanup(new NullLogger());
+        var settings = new DestinationSettings(dest, Guid.NewGuid());
+
+        foreach (var path in ok)
+            Assert.Throws<MarkerVerificationException>(() => cleanup.Delete(settings, Machine, [path]));
+        foreach (var path in refused)
+            Assert.Throws<ArgumentException>(() => cleanup.Delete(settings, Machine, [path]));
+    }
+
+    // ---- 整理の結果 ----
+
+    [Fact]
+    public void DescribeCleanup_always_says_how_many_were_deleted_and_adds_failures_and_skips()
+    {
+        Assert.Equal([new CleanupLine("Status_Cleanup_Deleted", 3)], StatusPageRules.DescribeCleanup(3, 0, 0));
+        Assert.Equal([new CleanupLine("Status_Cleanup_Deleted", 1), new CleanupLine("Status_Cleanup_Failures", 2)],
+            StatusPageRules.DescribeCleanup(1, 2, 0));
+        Assert.Equal([new CleanupLine("Status_Cleanup_Deleted", 0), new CleanupLine("Status_Cleanup_Skipped", 1)],
+            StatusPageRules.DescribeCleanup(0, 0, 1));
+        Assert.Equal(3, StatusPageRules.DescribeCleanup(1, 1, 1).Count);
+    }
+
+    [Fact]
+    public void Cleanup_failure_text_does_not_claim_only_could_not_delete()
+    {
+        // Failures には「消えたことを確認できなかった」も入るので、文はその両方を言う。
+        var ja = System.Xml.Linq.XDocument.Load(StringsReswParityTests.ReswPath("ja"));
+        var text = ja.Root!.Elements("data").Single(e => e.Attribute("name")!.Value == "Status_Cleanup_Failures").Element("value")!.Value;
+        Assert.Contains("確認できませんでした", text);
+        Assert.Contains("{1}", text);
+    }
+
+    [Theory]
+    [InlineData(0, 0, StatusLevel.Success)]
+    [InlineData(1, 0, StatusLevel.Warning)]
+    [InlineData(0, 1, StatusLevel.Warning)]
+    public void CleanupLevel_warns_on_failures_or_skips(int failures, int skipped, StatusLevel expected)
+        => Assert.Equal(expected, StatusPageRules.CleanupLevel(failures, skipped));
+
+    // ---- 実行の結果 ----
+
+    [Fact]
+    public void ShouldRecord_skips_dry_runs_and_another_run_in_progress()
+    {
+        Assert.True(HeadlessRun.ShouldRecord(Report(RunOutcome.Success)));
+        Assert.True(HeadlessRun.ShouldRecord(Report(RunOutcome.Failed)));
+        Assert.True(HeadlessRun.ShouldRecord(NotRun(NotRunReason.DestinationUnreachable)));
+        Assert.False(HeadlessRun.ShouldRecord(Report(RunOutcome.Success) with { DryRun = true }));
+        Assert.False(HeadlessRun.ShouldRecord(NotRun(NotRunReason.AnotherRunInProgress)));
+    }
+
+    [Fact]
+    public void OffersGuardOverride_only_when_a_source_was_guard_blocked()
+    {
+        Assert.False(StatusPageRules.OffersGuardOverride(null));
+        Assert.False(StatusPageRules.OffersGuardOverride(Report(RunOutcome.SuccessWithWarnings, Src("Docs", SkipReason.SourceMissing))));
+        Assert.True(StatusPageRules.OffersGuardOverride(Report(RunOutcome.SuccessWithWarnings,
+            Src("Docs", exitCode: 0), Src("Pictures", SkipReason.GuardBlocked))));
+    }
+
+    [Theory]
+    [InlineData(RunOutcome.Success, StatusLevel.Success)]
+    [InlineData(RunOutcome.SuccessWithWarnings, StatusLevel.Warning)]
+    [InlineData(RunOutcome.Failed, StatusLevel.Error)]
+    [InlineData(RunOutcome.NotRun, StatusLevel.Warning)]
+    public void ResultLevel_maps_each_outcome(RunOutcome outcome, StatusLevel expected)
+        => Assert.Equal(expected, StatusPageRules.ResultLevel(Report(outcome)));
+
+    // ---- 対象ごとの前回集計 ----
+
+    [Fact]
+    public void SourceSummaries_take_names_from_the_report_and_counts_from_state()
+    {
+        var docsId = Guid.NewGuid();
+        var picsId = Guid.NewGuid();
+        var report = Report(RunOutcome.SuccessWithWarnings,
+            Src("Documents", SkipReason.SourceUnreachable, id: docsId), Src("Pictures", exitCode: 0, id: picsId));
+        var lastPics = Now.AddHours(-1);
+        var states = new[]
+        {
+            new SourceState(picsId, lastPics, 0, SkipReason.None),
+            new SourceState(docsId, null, 3, SkipReason.SourceUnreachable),
+            new SourceState(Guid.NewGuid(), null, 9, SkipReason.SourceMissing), // 報告に無い (無効にした) 対象は出さない
+        };
+
+        // 設定の表示名が報告と違っても (改名の後など)、報告に行があれば報告の名前と並びを使う。
+        var settingsSources = new[] { new SourceSettings(docsId, @"C:\d", "Renamed"), new SourceSettings(picsId, @"C:\p", "Pictures") };
+
+        var rows = StatusPageRules.SourceSummaries(report, states, settingsSources);
+
+        Assert.Equal(["Documents", "Pictures"], rows.Select(r => r.DisplayName));
+        Assert.Equal(3, rows[0].ConsecutiveSkips);
+        Assert.True(rows[0].ShowStreak);
+        Assert.Equal(lastPics, rows[1].LastSuccess);
+        Assert.False(rows[1].ShowStreak);
+    }
+
+    [Fact]
+    public void SourceSummaries_fall_back_to_enabled_settings_sources_when_the_report_has_no_rows()
+    {
+        // 間引き・保存先が見つからないなどで実行しなかった回の報告には対象の行が無い。それまでの記録を隠さない。
+        var docsId = Guid.NewGuid();
+        var picsId = Guid.NewGuid();
+        var lastDocs = Now.AddDays(-3);
+        var states = new[] { new SourceState(docsId, lastDocs, 2, SkipReason.SourceMissing) };
+        var settingsSources = new[]
+        {
+            new SourceSettings(docsId, @"C:\d", "Documents"),
+            new SourceSettings(Guid.NewGuid(), @"C:\off", "Off", Enabled: false),
+            new SourceSettings(picsId, @"C:\p", "Pictures"),
+        };
+
+        foreach (var report in new RunReport?[] { NotRun(NotRunReason.Throttled), null })
+        {
+            var rows = StatusPageRules.SourceSummaries(report, states, settingsSources);
+
+            Assert.Equal(["Documents", "Pictures"], rows.Select(r => r.DisplayName));
+            Assert.Equal(lastDocs, rows[0].LastSuccess);
+            Assert.True(rows[0].ShowStreak);
+            Assert.Null(rows[1].LastSuccess);
+        }
+    }
+
+    [Fact]
+    public void SourceSummaries_without_state_or_report()
+    {
+        Assert.Empty(StatusPageRules.SourceSummaries(null, [], null));
+        Assert.Empty(StatusPageRules.SourceSummaries(NotRun(NotRunReason.Throttled), [], []));
+        var row = Assert.Single(StatusPageRules.SourceSummaries(Report(RunOutcome.Success, Src("Docs", exitCode: 0)), [], null));
+        Assert.Null(row.LastSuccess);
+        Assert.Equal(0, row.ConsecutiveSkips);
+    }
+
+    [Theory]
+    [InlineData(1, false)]
+    [InlineData(2, true)]
+    public void SourceSummary_streak_starts_at_two(int skips, bool shown)
+        => Assert.Equal(shown, new SourceSummary(Guid.NewGuid(), "Docs", null, skips).ShowStreak);
+}
