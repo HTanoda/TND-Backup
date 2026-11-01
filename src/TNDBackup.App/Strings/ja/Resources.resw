@@ -674,4 +674,183 @@
   <data name="FirstRun_Done.Content" xml:space="preserve">
     <value>状態の画面へ</value>
   </data>
+
+  <!-- 復元の画面 -->
+  <data name="Restore_Rescan.Content" xml:space="preserve">
+    <value>読み直す</value>
+  </data>
+  <data name="Restore_OpenOther.Content" xml:space="preserve">
+    <value>別の保存先を開く</value>
+  </data>
+  <data name="Restore_UseSettings.Content" xml:space="preserve">
+    <value>設定の保存先に戻す</value>
+  </data>
+  <data name="Restore_Machine.Header" xml:space="preserve">
+    <value>PC 名</value>
+  </data>
+  <data name="Restore_Search.Header" xml:space="preserve">
+    <value>検索</value>
+  </data>
+  <data name="Restore_Search.PlaceholderText" xml:space="preserve">
+    <value>ファイル名か相対パスの一部</value>
+  </data>
+  <data name="Restore_VersionFilter.Header" xml:space="preserve">
+    <value>版</value>
+  </data>
+  <data name="Restore_TargetFilter.Header" xml:space="preserve">
+    <value>対象</value>
+  </data>
+  <data name="Restore_ScanCancel.Content" xml:space="preserve">
+    <value>中止</value>
+  </data>
+  <data name="Restore_ColVersion.Text" xml:space="preserve">
+    <value>版</value>
+  </data>
+  <data name="Restore_ColTarget.Text" xml:space="preserve">
+    <value>対象</value>
+  </data>
+  <data name="Restore_ColName.Text" xml:space="preserve">
+    <value>ファイル名</value>
+  </data>
+  <data name="Restore_ColPath.Text" xml:space="preserve">
+    <value>相対パス</value>
+  </data>
+  <data name="Restore_ColSize.Text" xml:space="preserve">
+    <value>サイズ</value>
+  </data>
+  <data name="Restore_ColModified.Text" xml:space="preserve">
+    <value>更新日時</value>
+  </data>
+  <data name="Restore_List.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>保存先の複製と退避した旧版</value>
+  </data>
+  <data name="Restore_RestoreCancel.Content" xml:space="preserve">
+    <value>中止</value>
+  </data>
+  <data name="Restore_Extract.Content" xml:space="preserve">
+    <value>取り出す</value>
+  </data>
+  <data name="Restore_ToOriginal.Content" xml:space="preserve">
+    <value>元の場所に戻す</value>
+  </data>
+  <data name="Restore_ToOriginalDisabled.Text" xml:space="preserve">
+    <value>元の場所に戻す: 設定なしで開いた保存先は元のパスが分からないため使えません (取り出すことはできます)。</value>
+  </data>
+  <data name="Restore_ActionsHint.Text" xml:space="preserve">
+    <value>取り出す: デスクトップの「復元」フォルダーにコピーします。元の場所に戻す: 対象の元フォルダーの同じ場所にコピーします。</value>
+  </data>
+  <data name="Restore_Source_Settings" xml:space="preserve">
+    <value>設定の保存先</value>
+  </data>
+  <data name="Restore_Source_Other" xml:space="preserve">
+    <value>別の保存先 (設定なし)</value>
+  </data>
+  <data name="Restore_Source_NotSet" xml:space="preserve">
+    <value>保存先が設定されていません</value>
+  </data>
+  <data name="Restore_MachineText" xml:space="preserve">
+    <value>PC 名: {0}</value>
+  </data>
+  <data name="Restore_DestinationNotSet" xml:space="preserve">
+    <value>保存先が設定されていません。「別の保存先を開く」で、複製のある保存先のフォルダーを選べます。</value>
+  </data>
+  <data name="Restore_DestinationInvalid" xml:space="preserve">
+    <value>保存先の設定が正しくありません。設定の画面で保存先を選び直すか、「別の保存先を開く」でフォルダーを選んでください。</value>
+  </data>
+  <data name="Restore_Unreachable" xml:space="preserve">
+    <value>保存先に届きません。ドライブやネットワークの接続を確かめてから「読み直す」を押してください。</value>
+  </data>
+  <data name="Restore_MarkerMismatch" xml:space="preserve">
+    <value>保存先に届きません (目印が設定と一致しません)。別のドライブがつながっていないか確かめてから「読み直す」を押してください。</value>
+  </data>
+  <data name="Restore_Other_Unreachable" xml:space="preserve">
+    <value>選んだフォルダーに届きません。接続を確かめてから選び直してください。</value>
+  </data>
+  <data name="Restore_Other_MarkerCorrupt" xml:space="preserve">
+    <value>選んだフォルダーの目印 (.tndbackup) を読めないため開けません。</value>
+  </data>
+  <data name="Restore_Other_NoMarker" xml:space="preserve">
+    <value>選んだフォルダーには TND Backup の目印 (.tndbackup) がないため開けません。複製のある保存先のフォルダーを選んでください。</value>
+  </data>
+  <data name="Restore_Other_Invalid" xml:space="preserve">
+    <value>このフォルダーは保存先として開けません。別のフォルダーを選んでください。</value>
+  </data>
+  <data name="Restore_Other_NoMachines" xml:space="preserve">
+    <value>選んだ保存先には PC 名のフォルダーがありません。</value>
+  </data>
+  <data name="Restore_Scanning" xml:space="preserve">
+    <value>一覧を作っています… {0} 件</value>
+  </data>
+  <data name="Restore_ScanCancelled" xml:space="preserve">
+    <value>一覧の作成を中止しました。</value>
+  </data>
+  <data name="Restore_ScanFailed" xml:space="preserve">
+    <value>一覧を作れませんでした。{0}</value>
+  </data>
+  <data name="Restore_Empty_NoCopies" xml:space="preserve">
+    <value>保存先に複製がありません</value>
+  </data>
+  <data name="Restore_Empty_NoMatch" xml:space="preserve">
+    <value>検索に一致するものがありません</value>
+  </data>
+  <data name="Restore_Count" xml:space="preserve">
+    <value>{0} 件を表示 (全 {1} 件)</value>
+  </data>
+  <data name="Restore_Selected" xml:space="preserve">
+    <value>{0} 件を選択</value>
+  </data>
+  <data name="Restore_Version_All" xml:space="preserve">
+    <value>すべて</value>
+  </data>
+  <data name="Restore_Version_Current" xml:space="preserve">
+    <value>現在</value>
+  </data>
+  <data name="Restore_Target_All" xml:space="preserve">
+    <value>すべての対象</value>
+  </data>
+  <data name="Restore_Duplicates" xml:space="preserve">
+    <value>同じファイルは 1 つの版だけ選んでください (複数の版を選んでいるファイル: {0} 件。例: {1})。</value>
+  </data>
+  <data name="Restore_Conflict_Title" xml:space="preserve">
+    <value>同名のファイルが {0} 件あります</value>
+  </data>
+  <data name="Restore_Conflict_Message" xml:space="preserve">
+    <value>元の場所に、同じ名前のファイルが {0} 件あります。上書きすると、今あるファイルは保存先の版で置き換わり、元に戻せません。</value>
+  </data>
+  <data name="Restore_Conflict_Overwrite" xml:space="preserve">
+    <value>上書き</value>
+  </data>
+  <data name="Restore_Conflict_Skip" xml:space="preserve">
+    <value>既にあるものは飛ばす</value>
+  </data>
+  <data name="Restore_Conflict_Cancel" xml:space="preserve">
+    <value>やめる</value>
+  </data>
+  <data name="Restore_Counting" xml:space="preserve">
+    <value>元の場所に同名のファイルがあるかを確かめています…</value>
+  </data>
+  <data name="Restore_Restoring" xml:space="preserve">
+    <value>復元しています… {0} / {1} 件</value>
+  </data>
+  <data name="Restore_Cancelling" xml:space="preserve">
+    <value>中止しています (今のファイルが終わったら止まります)…</value>
+  </data>
+  <data name="Restore_Result_Extract" xml:space="preserve">
+    <value>取り出し: 復元 {0} / 飛ばした {1} / 失敗 {2}</value>
+  </data>
+  <data name="Restore_Result_ToOriginal" xml:space="preserve">
+    <value>元の場所に戻す: 復元 {0} / 飛ばした {1} / 失敗 {2}</value>
+  </data>
+  <data name="Restore_Result_Folder" xml:space="preserve">
+    <value>取り出し先: {0}</value>
+  </data>
+  <data name="Restore_OpenFailed" xml:space="preserve">
+    <value>取り出し先をエクスプローラーで開けませんでした。詳細はログ ({0}) を確認してください。</value>
+  </data>
+  <data name="Restore_Cancelled" xml:space="preserve">
+    <value>復元を中止しました。中止までに復元したファイルはそのまま残っています。件数はログ ({0}) を確認してください。</value>
+  </data>
+  <data name="Restore_Failed" xml:space="preserve">
+    <value>復元できませんでした。{0}</value>
+  </data>
 </root>

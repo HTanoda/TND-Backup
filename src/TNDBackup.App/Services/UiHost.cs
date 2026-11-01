@@ -19,6 +19,20 @@ public interface IUiHost
     /// destructive のときは既定のボタン (Enter) を「やめる」側にする (削除の確認)。
     /// </summary>
     Task<bool> ConfirmAsync(string title, string message, string primaryText, string closeText, bool destructive = false);
+
+    /// <summary>
+    /// 3 択のダイアログ (主 / 副 / 閉じる)。既定のボタン (Enter) は「閉じる」(やめる側)。
+    /// 出せなかったときは Close (やめる) を返す (ログに残す)。
+    /// </summary>
+    Task<DialogChoice> ChooseAsync(string title, string message, string primaryText, string secondaryText, string closeText);
+}
+
+/// <summary><see cref="IUiHost.ChooseAsync"/> で押されたボタン。</summary>
+public enum DialogChoice
+{
+    Primary,
+    Secondary,
+    Close,
 }
 
 /// <summary><see cref="IUiHost"/> のメインウインドウ版。UI スレッドから呼ぶ。</summary>
@@ -50,6 +64,36 @@ internal sealed class UiHost(Window window, ThemeService theme, ILogger log) : I
             // 別のダイアログが開いているなど。確かめられなかったので「やめる」と同じ扱いにする (何も書き込まない)。
             log.Warn(Module, $"確認のダイアログを出せませんでした: {ex.GetType().Name}: {ex.Message}");
             return false;
+        }
+    }
+
+    public async Task<DialogChoice> ChooseAsync(string title, string message, string primaryText, string secondaryText, string closeText)
+    {
+        try
+        {
+            var dialog = new ContentDialog
+            {
+                XamlRoot = window.Content.XamlRoot,
+                RequestedTheme = theme.Theme,
+                Title = title,
+                Content = new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap },
+                PrimaryButtonText = primaryText,
+                SecondaryButtonText = secondaryText,
+                CloseButtonText = closeText,
+                DefaultButton = ContentDialogButton.Close,
+            };
+            return await dialog.ShowAsync() switch
+            {
+                ContentDialogResult.Primary => DialogChoice.Primary,
+                ContentDialogResult.Secondary => DialogChoice.Secondary,
+                ContentDialogResult.None => DialogChoice.Close,
+            };
+        }
+        catch (Exception ex)
+        {
+            // 確かめられなかったので「やめる」と同じ扱いにする (何も書き込まない)。
+            log.Warn(Module, $"確認のダイアログを出せませんでした: {ex.GetType().Name}: {ex.Message}");
+            return DialogChoice.Close;
         }
     }
 }

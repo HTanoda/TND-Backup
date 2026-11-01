@@ -47,6 +47,9 @@ public sealed partial class MainWindow : Window
             openSettings: () => Navigate(typeof(SettingsPage)),
             openStatus: ShowStatusPage);
 
+        // 復元の画面の中身 (ページを行き来しても一覧と実行中の復元を保つ)。
+        RestoreViewModel = new RestoreViewModel(services, SettingsViewModel, ui);
+
         Title = Strings.Get("Main_WindowTitle");
         SystemBackdrop = new MicaBackdrop();
 
@@ -90,6 +93,9 @@ public sealed partial class MainWindow : Window
     /// <summary>状態画面と初回の案内が共有する中身。</summary>
     internal StatusViewModel StatusViewModel { get; }
 
+    /// <summary>復元の画面の中身。</summary>
+    internal RestoreViewModel RestoreViewModel { get; }
+
     /// <summary>ウインドウの内容が描かれてから 1 回だけ action を呼ぶ (ダイアログは内容が描かれてから出せる)。</summary>
     internal void WhenContentLoaded(Action action)
     {
@@ -132,14 +138,30 @@ public sealed partial class MainWindow : Window
     }
 
     /// <summary>
-    /// 閉じるボタン。実行中なら閉じずに取り消しを出し、robocopy が止まって実行が終わってから閉じる
-    /// (robocopy を残したままアプリを終わらせない)。
+    /// 閉じるボタン。実行中・復元中なら閉じずに取り消しを出し、robocopy が止まって実行が終わってから
+    /// (復元は項目の境目で止まってから) 閉じる (robocopy やコピーの途中でアプリを終わらせない)。
     /// </summary>
     private void OnAppWindowClosing(AppWindow sender, AppWindowClosingEventArgs args)
     {
-        if (!_closed && StatusViewModel.DeferCloseWhileRunning(Close))
+        if (!_closed && DeferCloseWhileBusy())
         {
             args.Cancel = true;
+        }
+    }
+
+    /// <summary>
+    /// 実行と復元のどちらかが進んでいれば取り消しを出し、終わったら <see cref="CloseWhenIdle"/> を呼ばせる (待たせたら true)。
+    /// 両方に頼む (| で短絡させない): 待っている間に始まったもう一方も、終わってから閉じる。
+    /// </summary>
+    private bool DeferCloseWhileBusy()
+        => StatusViewModel.DeferCloseWhileRunning(CloseWhenIdle) | RestoreViewModel.DeferCloseWhileBusy(CloseWhenIdle);
+
+    /// <summary>取り消しが終わったあと。もう一方がまだ進んでいれば、それが終わるのを待つ。</summary>
+    private void CloseWhenIdle()
+    {
+        if (!_closed && !DeferCloseWhileBusy())
+        {
+            Close();
         }
     }
 
@@ -165,6 +187,7 @@ public sealed partial class MainWindow : Window
 
         // 状態ファイルの見張り・時計・保存先の確認を止める (ログを閉じる前に。App の Closed がこの後でログを閉じる)。
         StatusViewModel.Dispose();
+        RestoreViewModel.Dispose();
     }
 
     private void CenterOnScreen()
@@ -194,10 +217,11 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    /// <summary>ページに渡す中身 (設定画面は設定の、状態画面と初回の案内は状態の、共有の ViewModel を受け取る)。</summary>
+    /// <summary>ページに渡す中身 (設定画面は設定の、状態画面と初回の案内は状態の、復元の画面は復元の、共有の ViewModel を受け取る)。</summary>
     private object? ParameterFor(Type page)
         => page == typeof(SettingsPage) ? SettingsViewModel
             : page == typeof(StatusPage) || page == typeof(FirstRunPage) ? StatusViewModel
+            : page == typeof(RestorePage) ? RestoreViewModel
             : null;
 
     /// <summary>
