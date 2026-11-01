@@ -543,6 +543,9 @@
   <data name="Status_GuardHint" xml:space="preserve">
     <value>「このまま実行」を押してください</value>
   </data>
+  <data name="Status_GuardHint_DryRun" xml:space="preserve">
+    <value>元フォルダーを確かめてから「今すぐバックアップ」を実行してください (お試し実行の結果です。本番でも変更が大きすぎるため止まります)</value>
+  </data>
   <data name="Status_SeeLog" xml:space="preserve">
     <value>詳細はログ ({0}) を確認してください。</value>
   </data>

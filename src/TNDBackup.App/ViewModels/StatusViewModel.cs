@@ -643,7 +643,13 @@ public sealed class StatusViewModel : ObservableObject, IDisposable
             return;
         }
 
-        foreach (var line in ReportText.SourceLines(report, Strings.Get("Status_GuardHint")))
+        // 歯止めの行の案内: 本番の報告は「このまま実行」、お試しの報告は「今すぐバックアップ」(お試しでは「このまま実行」を出さない)。
+        var guardHint = StatusPageRules.GuardHintKey(report) switch
+        {
+            "Status_GuardHint_DryRun" => Strings.Get("Status_GuardHint_DryRun"),
+            _ => Strings.Get("Status_GuardHint"),
+        };
+        foreach (var line in ReportText.SourceLines(report, guardHint))
         {
             ResultLines.Add(line);
         }

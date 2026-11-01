@@ -326,6 +326,32 @@ public class StatusPageRulesTests
             Src("Docs", exitCode: 0), Src("Pictures", SkipReason.GuardBlocked))));
     }
 
+    [Fact]
+    public void OffersGuardOverride_never_for_a_dry_run_report()
+    {
+        // お試しの結果から「このまま実行」(歯止めを外した本番) を出さない (設計書 §6.3: 前回の本番の報告に歯止めがあるときだけ)。
+        var guarded = Report(RunOutcome.SuccessWithWarnings, Src("Docs", exitCode: 0), Src("Pictures", SkipReason.GuardBlocked));
+
+        Assert.False(StatusPageRules.OffersGuardOverride(guarded with { DryRun = true }));
+        Assert.True(StatusPageRules.OffersGuardOverride(guarded));
+        Assert.False(StatusPageRules.OffersGuardOverride(Report(RunOutcome.Success, Src("Docs", exitCode: 0))));
+    }
+
+    [Fact]
+    public void GuardHintKey_does_not_point_a_dry_run_at_the_override_button()
+    {
+        var guarded = Report(RunOutcome.SuccessWithWarnings, Src("Pictures", SkipReason.GuardBlocked));
+
+        Assert.Equal("Status_GuardHint", StatusPageRules.GuardHintKey(guarded));
+        Assert.Equal("Status_GuardHint_DryRun", StatusPageRules.GuardHintKey(guarded with { DryRun = true }));
+
+        var ja = System.Xml.Linq.XDocument.Load(StringsReswParityTests.ReswPath("ja"));
+        string Value(string key) => ja.Root!.Elements("data").Single(e => e.Attribute("name")!.Value == key).Element("value")!.Value;
+        Assert.Contains("このまま実行", Value("Status_GuardHint"));
+        Assert.DoesNotContain("このまま実行", Value("Status_GuardHint_DryRun"));
+        Assert.Contains("今すぐバックアップ", Value("Status_GuardHint_DryRun"));
+    }
+
     [Theory]
     [InlineData(RunOutcome.Success, StatusLevel.Success)]
     [InlineData(RunOutcome.SuccessWithWarnings, StatusLevel.Warning)]

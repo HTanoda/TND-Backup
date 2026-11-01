@@ -222,9 +222,19 @@ public static class StatusPageRules
     public static StatusLevel CleanupLevel(int failures, int skipped)
         => failures > 0 || skipped > 0 ? StatusLevel.Warning : StatusLevel.Success;
 
-    /// <summary>「このまま実行」(歯止めを外して実行し直す) を出すか: 報告に歯止めで止めた対象があるときだけ。</summary>
+    /// <summary>
+    /// 「このまま実行」(歯止めを外して本番を実行し直す) を出すか: 本番の報告に歯止めで止めた対象があるときだけ (設計書 §6.3)。
+    /// お試し実行の報告では出さない (お試しの結果を見ただけで、歯止めを外した本番が保存先に書き込む操作を出さない)。
+    /// </summary>
     public static bool OffersGuardOverride(RunReport? report)
-        => report is not null && report.Sources.Any(s => s.Skip == SkipReason.GuardBlocked);
+        => report is { DryRun: false } && report.Sources.Any(s => s.Skip == SkipReason.GuardBlocked);
+
+    /// <summary>
+    /// 歯止めで止めた対象の行に添える案内のキー (画面なしの実行のコマンドの代わり)。本番の報告は「このまま実行」を案内し、
+    /// お試し実行の報告は「今すぐバックアップ」で本番を実行するよう案内する (お試しでは「このまま実行」を出さないため)。
+    /// </summary>
+    public static string GuardHintKey(RunReport report)
+        => report.DryRun ? "Status_GuardHint_DryRun" : "Status_GuardHint";
 
     /// <summary>今回の結果の締めの 1 行の重さ。</summary>
     public static StatusLevel ResultLevel(RunReport report) => report.Outcome switch
