@@ -27,7 +27,8 @@
                         Grid.Column="1"
                         VerticalAlignment="Center"
                         Style="{StaticResource BodyStrongTextBlockStyle}"
-                        Text="{x:Bind ViewModel.RunningText, Mode=OneWay}" />
+                        Text="{x:Bind ViewModel.RunningText, Mode=OneWay}"
+                        TextWrapping="Wrap" />
                     <Button
                         x:Uid="RunOutput_Cancel"
                         Grid.Column="2"
@@ -63,16 +64,25 @@
         <!-- 今回の結果。行は画面なしの実行と同じ文言 (ReportText)。 -->
         <Border Style="{StaticResource SettingsCardStyle}" Visibility="{x:Bind ViewModel.HasResult, Mode=OneWay}">
             <StackPanel Spacing="12">
-                <StackPanel Orientation="Horizontal" Spacing="12">
+                <!-- 横に並べる文字列は Grid に置く (横向きの StackPanel は子に無限の幅を渡し、折り返さずにはみ出す)。 -->
+                <Grid ColumnSpacing="12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
                     <TextBlock
                         AutomationProperties.HeadingLevel="Level3"
                         Style="{StaticResource BodyStrongTextBlockStyle}"
-                        Text="{x:Bind ViewModel.ResultTitle, Mode=OneWay}" />
+                        Text="{x:Bind ViewModel.ResultTitle, Mode=OneWay}"
+                        TextWrapping="Wrap" />
                     <TextBlock
+                        Grid.Column="1"
+                        MinWidth="0"
                         VerticalAlignment="Bottom"
                         Style="{StaticResource SettingsDetailStyle}"
-                        Text="{x:Bind ViewModel.ResultTimeText, Mode=OneWay}" />
-                </StackPanel>
+                        Text="{x:Bind ViewModel.ResultTimeText, Mode=OneWay}"
+                        TextWrapping="Wrap" />
+                </Grid>
                 <ItemsControl ItemsSource="{x:Bind ViewModel.ResultLines, Mode=OneWay}">
                     <ItemsControl.ItemTemplate>
                         <DataTemplate x:DataType="x:String">

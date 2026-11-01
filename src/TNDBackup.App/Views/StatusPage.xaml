@@ -9,8 +9,13 @@
         状態の画面 (アプリの最初の画面)。上から: 最終成功と次回の予定と実行のボタン、進捗と今回の結果、保存先、
         対象ごとの前回の結果、保存先の整理 (対象から外れた複製と除外の残り)。
         色は Windows の配色の資源だけを使う (赤 = 48 時間を超えた最終成功と目印の違い、黄 = 見つからない保存先と飛ばしの積み重ね)。
+        配置: 横には巻かず (幅は窓に合わせる)、内容は最大 880 で中央に置く (Stretch と MaxWidth の組で中央に寄る)。
+        長い文字列は折り返す。
     -->
-    <ScrollViewer>
+    <ScrollViewer
+        HorizontalContentAlignment="Stretch"
+        HorizontalScrollBarVisibility="Disabled"
+        HorizontalScrollMode="Disabled">
         <StackPanel
             MaxWidth="880"
             Padding="40,28,40,48"
@@ -46,11 +51,13 @@
                             <TextBlock
                                 Style="{StaticResource SubtitleTextBlockStyle}"
                                 Text="{x:Bind ViewModel.LastSuccessText, Mode=OneWay}"
+                                TextWrapping="Wrap"
                                 Visibility="{x:Bind ViewModel.IsLastSuccessNotStale, Mode=OneWay}" />
                             <TextBlock
                                 Foreground="{ThemeResource SystemFillColorCriticalBrush}"
                                 Style="{StaticResource SubtitleTextBlockStyle}"
                                 Text="{x:Bind ViewModel.LastSuccessText, Mode=OneWay}"
+                                TextWrapping="Wrap"
                                 Visibility="{x:Bind ViewModel.IsLastSuccessStale, Mode=OneWay}" />
                         </StackPanel>
                         <StackPanel Grid.Column="1" Spacing="2">
@@ -136,8 +143,14 @@
                                 Text="{x:Bind ViewModel.DestinationStateText, Mode=OneWay}"
                                 TextWrapping="Wrap"
                                 Visibility="{x:Bind ViewModel.IsDestinationStateError, Mode=OneWay}" />
-                            <TextBlock Style="{StaticResource SettingsDetailStyle}" Text="{x:Bind ViewModel.FreeSpaceText, Mode=OneWay}" />
-                            <TextBlock Style="{StaticResource SettingsDetailStyle}" Text="{x:Bind ViewModel.DeletedText, Mode=OneWay}" />
+                            <TextBlock
+                                Style="{StaticResource SettingsDetailStyle}"
+                                Text="{x:Bind ViewModel.FreeSpaceText, Mode=OneWay}"
+                                TextWrapping="Wrap" />
+                            <TextBlock
+                                Style="{StaticResource SettingsDetailStyle}"
+                                Text="{x:Bind ViewModel.DeletedText, Mode=OneWay}"
+                                TextWrapping="Wrap" />
                         </StackPanel>
                     </Grid>
                 </Border>
@@ -174,10 +187,14 @@
                         <ItemsControl.ItemTemplate>
                             <DataTemplate x:DataType="vm:SourceRowItem">
                                 <StackPanel Spacing="2">
-                                    <TextBlock Style="{StaticResource BodyStrongTextBlockStyle}" Text="{x:Bind Name}" />
+                                    <TextBlock
+                                        Style="{StaticResource BodyStrongTextBlockStyle}"
+                                        Text="{x:Bind Name}"
+                                        TextWrapping="Wrap" />
                                     <TextBlock
                                         Style="{StaticResource SettingsDetailStyle}"
                                         Text="{x:Bind LastSuccessText}"
+                                        TextWrapping="Wrap"
                                         Visibility="{x:Bind IsNotStale}" />
                                     <TextBlock
                                         Foreground="{ThemeResource SystemFillColorCriticalBrush}"
@@ -212,14 +229,18 @@
                                 Style="{StaticResource BodyStrongTextBlockStyle}"
                                 Text="{x:Bind ViewModel.OrphanSummaryText, Mode=OneWay}"
                                 TextWrapping="Wrap" />
-                            <ScrollViewer MaxHeight="160">
+                            <ScrollViewer
+                                MaxHeight="160"
+                                HorizontalScrollBarVisibility="Disabled"
+                                HorizontalScrollMode="Disabled">
                                 <ItemsControl ItemsSource="{x:Bind ViewModel.OrphanNames, Mode=OneWay}">
                                     <ItemsControl.ItemTemplate>
                                         <DataTemplate x:DataType="x:String">
                                             <TextBlock
                                                 IsTextSelectionEnabled="True"
                                                 Style="{StaticResource SettingsDetailStyle}"
-                                                Text="{x:Bind}" />
+                                                Text="{x:Bind}"
+                                                TextWrapping="Wrap" />
                                         </DataTemplate>
                                     </ItemsControl.ItemTemplate>
                                 </ItemsControl>
@@ -248,14 +269,18 @@
                                 Style="{StaticResource BodyStrongTextBlockStyle}"
                                 Text="{x:Bind ViewModel.RemnantSummaryText, Mode=OneWay}"
                                 TextWrapping="Wrap" />
-                            <ScrollViewer MaxHeight="160">
+                            <ScrollViewer
+                                MaxHeight="160"
+                                HorizontalScrollBarVisibility="Disabled"
+                                HorizontalScrollMode="Disabled">
                                 <ItemsControl ItemsSource="{x:Bind ViewModel.RemnantNames, Mode=OneWay}">
                                     <ItemsControl.ItemTemplate>
                                         <DataTemplate x:DataType="x:String">
                                             <TextBlock
                                                 IsTextSelectionEnabled="True"
                                                 Style="{StaticResource SettingsDetailStyle}"
-                                                Text="{x:Bind}" />
+                                                Text="{x:Bind}"
+                                                TextWrapping="Wrap" />
                                         </DataTemplate>
                                     </ItemsControl.ItemTemplate>
                                 </ItemsControl>

@@ -29,7 +29,8 @@
                     <TextBlock
                         IsTextSelectionEnabled="True"
                         Style="{StaticResource SettingsDetailStyle}"
-                        Text="{x:Bind ViewModel.DestinationText, Mode=OneWay}" />
+                        Text="{x:Bind ViewModel.DestinationText, Mode=OneWay}"
+                        TextWrapping="Wrap" />
                 </StackPanel>
 
                 <StackPanel

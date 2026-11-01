@@ -95,7 +95,8 @@
                                     <TextBlock
                                         IsTextSelectionEnabled="True"
                                         Style="{StaticResource SettingsDetailStyle}"
-                                        Text="{x:Bind Path, Mode=OneWay}" />
+                                        Text="{x:Bind Path, Mode=OneWay}"
+                                        TextWrapping="Wrap" />
                                     <TextBlock
                                         Foreground="{ThemeResource SystemFillColorCriticalBrush}"
                                         Style="{StaticResource CaptionTextBlockStyle}"
@@ -154,7 +155,8 @@
                                                             VerticalAlignment="Center"
                                                             IsTextSelectionEnabled="True"
                                                             Style="{StaticResource SettingsDetailStyle}"
-                                                            Text="{x:Bind Path}" />
+                                                            Text="{x:Bind Path}"
+                                                            TextWrapping="Wrap" />
                                                         <Button
                                                             x:Uid="Sources_RemoveExcludePath"
                                                             Grid.Column="1"

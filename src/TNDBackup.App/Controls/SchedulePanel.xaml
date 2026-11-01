@@ -28,16 +28,21 @@
 
                 <StackPanel Spacing="4">
                     <TextBlock x:Uid="Schedule_StatusLabel" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                    <StackPanel Orientation="Horizontal" Spacing="8">
+                    <Grid ColumnSpacing="8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
                         <ProgressRing
                             Width="16"
                             Height="16"
                             IsActive="{x:Bind ViewModel.IsScheduleBusy, Mode=OneWay}" />
                         <TextBlock
+                            Grid.Column="1"
                             VerticalAlignment="Center"
                             Text="{x:Bind ViewModel.ScheduleStatusText, Mode=OneWay}"
                             TextWrapping="Wrap" />
-                    </StackPanel>
+                    </Grid>
                 </StackPanel>
 
                 <!-- 押せないときは理由をボタンの横に出す (実行を止める設定の問題)。 -->

@@ -5,7 +5,11 @@
     xmlns:controls="using:TNDBackup.App.Controls">
 
     <!-- 設定の画面。変更はその場で保存する (保存ボタンなし)。節は 保存先 → 対象 → 予約 → 残す日数と通知 → 表示 の順。 -->
-    <ScrollViewer>
+    <!-- 配置は状態の画面と同じ (横には巻かず、内容は最大 880 で中央、長い文字列は折り返す)。 -->
+    <ScrollViewer
+        HorizontalContentAlignment="Stretch"
+        HorizontalScrollBarVisibility="Disabled"
+        HorizontalScrollMode="Disabled">
         <StackPanel
             MaxWidth="880"
             Padding="40,28,40,48"
