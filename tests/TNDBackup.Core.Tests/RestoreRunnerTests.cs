@@ -306,15 +306,17 @@ public class RestoreRunnerTests
             File.Copy(from, to, overwrite);
         }
 
-        var r = await new RestoreRunner(new NullLogger(), Copy, TargetAttributes)
+        var log = new RecordingLogger();
+
+        var r = await new RestoreRunner(log, Copy, TargetAttributes)
             .RestoreAsync([unreadable, exists, missing], RestoreMode.ToOriginal, null, sources, ConflictPolicy.SkipExisting, null, CancellationToken.None);
 
         Assert.Equal(1, r.Skipped);                         // there.txt だけ (差し込みでも普通の経路は壊れない)
         Assert.Equal(1, r.Restored);
         var f = Assert.Single(r.Failures);
         Assert.Same(unreadable, f.Entry);
-        Assert.StartsWith("復元先を見に行けません: ", f.Error);
-        Assert.Contains("差し込み", f.Error);
+        Assert.Equal("復元先を見に行けません", f.Error);   // 利用者向けは固定文だけ。生の例外文はログへ
+        Assert.Contains(log.Entries, e => e.Level == "WARN" && e.Message.Contains("cut.txt") && e.Message.Contains("差し込み"));
         Assert.Equal(new[] { "new.txt" }, copied);
         Assert.Equal(new[] { "cut.txt", "there.txt", "new.txt" }, probed.Select(Path.GetFileName));
         AssertAbsent(Path.Combine(src, "cut.txt"));
@@ -389,6 +391,68 @@ public class RestoreRunnerTests
         Assert.Equal(new[] { "link.txt", "plain.txt" }, judged);
         Assert.Equal(new[] { "plain.txt" }, copied);
         AssertAbsent(Path.Combine(root, "Documents", "link.txt"));
+    }
+
+    /// <summary>利用者に見せる失敗の理由は、例外の種類で分けた固定文だけ (生の例外文は画面に出さない)。</summary>
+    [Theory]
+    [InlineData("unauthorized", "読み取り専用か、書き込みの権限がありません")]
+    [InlineData("sharing", "ほかのプログラムが使用中です")]
+    [InlineData("lock", "ほかのプログラムが使用中です")]
+    [InlineData("dirNotFound", "保存先または復元先に届きません")]
+    [InlineData("badNetPath", "保存先または復元先に届きません")]
+    [InlineData("devNotExist", "保存先または復元先に届きません")]
+    [InlineData("netNameDeleted", "保存先または復元先に届きません")]
+    [InlineData("badNetName", "保存先または復元先に届きません")]
+    [InlineData("driveNotFound", "保存先または復元先に届きません")]
+    [InlineData("pathTooLong", "パスが長すぎます")]
+    [InlineData("otherIo", "復元に失敗しました")]
+    [InlineData("other", "復元に失敗しました")]
+    public void DescribeFailure_ClassifiesByExceptionType(string kind, string expected)
+    {
+        Exception e = kind switch
+        {
+            "unauthorized" => new UnauthorizedAccessException("Access to the path 'C:\\x' is denied."),
+            "sharing" => new IOException("used by another process", unchecked((int)0x80070020)),
+            "lock" => new IOException("locked", unchecked((int)0x80070021)),
+            "dirNotFound" => new DirectoryNotFoundException("Could not find a part of the path."),
+            "badNetPath" => new IOException("The network path was not found.", unchecked((int)0x80070035)),
+            "devNotExist" => new IOException("The specified network resource or device is no longer available.", unchecked((int)0x80070037)),
+            "netNameDeleted" => new IOException("The specified network name is no longer available.", unchecked((int)0x80070040)),
+            "badNetName" => new IOException("The network name cannot be found.", unchecked((int)0x80070043)),
+            "driveNotFound" => new DriveNotFoundException("Could not find the drive."),
+            "pathTooLong" => new PathTooLongException("too long"),
+            "otherIo" => new IOException("disk full", unchecked((int)0x80070070)),
+            _ => new InvalidOperationException("something"),
+        };
+
+        Assert.Equal(expected, RestoreRunner.DescribeFailure(e));
+    }
+
+    /// <summary>
+    /// Overwrite で先が在った項目がコピーの途中で失敗した: 元の場所のファイルは壊れているかもしれないことを添える。
+    /// 生の例外文は相対パスと一緒にログにだけ書く。
+    /// </summary>
+    [Fact]
+    public async Task Overwrite_ExistingTarget_CopyFails_AddsPartialOverwriteNote()
+    {
+        var dest = TestDir.New();
+        var src = TestDir.New();
+        Write(Path.Combine(src, "a.txt"), "old");
+        var a = Backup(dest, "Documents", "a.txt", "new content");
+        var b = Backup(dest, "Documents", "b.txt", "bb");                 // 先が無い項目は上書きの注記を付けない
+        var sources = new Dictionary<string, string> { ["Documents"] = src };
+        var log = new RecordingLogger();
+        static void Fail(string from, string to, bool overwrite)
+            => throw new IOException("The process cannot access the file (差し込み)", unchecked((int)0x80070020));
+
+        var r = await new RestoreRunner(log, Fail)
+            .RestoreAsync([a, b], RestoreMode.ToOriginal, null, sources, ConflictPolicy.Overwrite, null, CancellationToken.None);
+
+        Assert.Equal(0, r.Restored);
+        Assert.Equal(
+            new[] { "ほかのプログラムが使用中です (元の場所のファイルは上書き途中の可能性があります)", "ほかのプログラムが使用中です" },
+            r.Failures.Select(f => f.Error));
+        Assert.Contains(log.Entries, e => e.Level == "WARN" && e.Message.Contains(@"Documents\a.txt") && e.Message.Contains("差し込み"));
     }
 
     /// <summary>上の判定の前提: 既定のコピー (File.Copy、上書き禁止、\\?\ 付き) は先が在ると HResult 0x80070050 の IOException を投げる。</summary>

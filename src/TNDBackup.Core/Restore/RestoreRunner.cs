@@ -29,6 +29,7 @@ public sealed record RestoreResult(int Restored, int Skipped, IReadOnlyList<(Res
 /// - SkipExisting は上書き禁止でコピーする。確かめた後に先へ現れたファイルは「既に在る」で失敗し、Skipped に数える。
 /// - 存在の判定は例外の種類で行う: FileNotFound / DirectoryNotFound だけを「無い」と読む。
 /// - コピーが成功を返しても、先の大きさがコピー直前の元の大きさと一致すると確かめるまで復元したと数えない (§7-5)。
+/// - Failures の Error は利用者向けの固定文だけ (DescribeFailure ほか)。生の例外文は相対パスと一緒にログ (Warn) にだけ書く。
 /// 全ファイル操作は \\?\ 付きのパスで行う (260 文字超と、末尾の空白・ピリオドを持つ名前)。
 /// </summary>
 public sealed class RestoreRunner
@@ -47,6 +48,14 @@ public sealed class RestoreRunner
     internal const string DuplicateTarget = "同じ復元先を指す項目がほかにも選ばれています";
     internal const string TargetUnreadable = "復元先を見に行けません";
     internal const string SourceReparsePoint = "復元元が再解析ポイントです";
+    internal const string SourceUnreadable = "保存先のファイルを読めません";
+    internal const string VerifyFailed = "コピー後の確認ができません";
+    internal const string NoPermission = "読み取り専用か、書き込みの権限がありません";
+    internal const string InUse = "ほかのプログラムが使用中です";
+    internal const string Unreachable = "保存先または復元先に届きません";
+    internal const string PathTooLong = "パスが長すぎます";
+    internal const string GenericFailure = "復元に失敗しました";
+    internal const string PartialOverwriteNote = " (元の場所のファイルは上書き途中の可能性があります)";
 
     private readonly ILogger _log;
     private readonly Action<string, string, bool> _copy;
@@ -143,11 +152,11 @@ public sealed class RestoreRunner
         // Extract: extractRoot の上位 (<desktop> と <desktop>\復元) のうち既に在るものに実リンクがあれば、その実行の全項目を書かない。
         // extractRoot 自身がまだ無いと項目ごとの鎖はそこで止まるので、上位はここで見る。
         string? upperError = null;
-        if (mode == RestoreMode.Extract)
+        if (mode == RestoreMode.Extract && CheckChain(UpperFolders(extractRoot!), plainFolders) is { } upper)
         {
-            upperError = CheckChain(UpperFolders(extractRoot!), plainFolders);
-            if (upperError is not null)
-                _log.Warn(Module, $"取り出し先の上の階層を確かめられないため、何も書きません: {extractRoot} ({upperError})");
+            upperError = upper.Error;
+            var detail = upper.Detail is null ? "" : $": {upper.Detail}";
+            _log.Warn(Module, $"取り出し先の上の階層を確かめられないため、何も書きません: {extractRoot} ({upperError}{detail})");
         }
 
         var restored = 0;
@@ -192,7 +201,9 @@ public sealed class RestoreRunner
                     break;
                 case OutcomeKind.Failed:
                     failures.Add((entry, outcome.Error!));
-                    _log.Warn(Module, $"復元できませんでした: {entry.DisplayName}\\{entry.RelativePath} ({outcome.Error})");
+                    // 利用者に見せるのは固定文だけ。生の例外文は相対パスと一緒にログにだけ書く。
+                    var detail = outcome.Detail is null ? "" : $": {outcome.Detail}";
+                    _log.Warn(Module, $"復元できませんでした: {entry.DisplayName}\\{entry.RelativePath} ({outcome.Error}{detail})");
                     break;
             }
             progress?.Report(i + 1);
@@ -206,9 +217,9 @@ public sealed class RestoreRunner
     /// <summary>1 件をコピーして確かめる。先の親フォルダーの鎖と先のファイル本体を見てから書く。</summary>
     private Outcome RestoreOne(RestoreEntry entry, Target target, ConflictPolicy conflicts, HashSet<string> plainFolders)
     {
-        var chainError = CheckChain(target.Chain, plainFolders);
-        if (chainError is not null)
-            return Outcome.Failed(chainError);
+        var chainFailure = CheckChain(target.Chain, plainFolders);
+        if (chainFailure is not null)
+            return chainFailure.Value;
 
         var file = target.FilePath!;
         var dst = LongPath.Extend(file);
@@ -219,7 +230,7 @@ public sealed class RestoreRunner
                 break;
             case EntryState.Unreadable:
                 // 見に行けなかった先は、方針によらず失敗にして書かない。「飛ばした」(在ると確かめた) に数えない。
-                return Outcome.Failed($"{TargetUnreadable}: {existing.Error}");
+                return Outcome.Failed(TargetUnreadable, existing.Error);
             case EntryState.Plain:
             case EntryState.Link:
                 switch (conflicts)
@@ -248,7 +259,7 @@ public sealed class RestoreRunner
         }
         catch (Exception e)
         {
-            return Outcome.Failed($"保存先のファイルを読めません: {e.Message}");
+            return Outcome.Failed(SourceUnreadable, e.Message);
         }
 
         try
@@ -257,7 +268,7 @@ public sealed class RestoreRunner
         }
         catch (Exception e)
         {
-            return Outcome.Failed(e.Message);
+            return Outcome.Failed(DescribeFailure(e), e.Message);
         }
 
         // SkipExisting は上書き禁止でコピーする: 確かめた後に先へ現れたファイルを上書きしない。
@@ -266,6 +277,9 @@ public sealed class RestoreRunner
             ConflictPolicy.Overwrite => true,
             ConflictPolicy.SkipExisting => false,
         };
+        // 在ったファイルへ上書きを始めたあとに失敗したら、元の場所のファイルが壊れているかもしれないと添える。
+        var replacing = overwrite && existing.State == EntryState.Plain;
+        string AfterCopyStarted(string error) => replacing ? error + PartialOverwriteNote : error;
         try
         {
             _copy(src, dst, overwrite);
@@ -277,7 +291,7 @@ public sealed class RestoreRunner
         }
         catch (Exception e)
         {
-            return Outcome.Failed(e.Message);
+            return Outcome.Failed(AfterCopyStarted(DescribeFailure(e)), e.Message);
         }
 
         long actual;
@@ -287,16 +301,16 @@ public sealed class RestoreRunner
         }
         catch (Exception e)
         {
-            return Outcome.Failed($"コピー後の確認ができません: {e.Message}");
+            return Outcome.Failed(AfterCopyStarted(VerifyFailed), e.Message);
         }
-        return actual == expected ? Outcome.Done : Outcome.Failed(SizeMismatch);
+        return actual == expected ? Outcome.Done : Outcome.Failed(AfterCopyStarted(SizeMismatch));
     }
 
     /// <summary>
     /// ToOriginal の元の根を見る。在るフォルダーなら null。無い・フォルダーでない → 元フォルダーが見つかりません。
-    /// それ以外の失敗 (アクセス拒否、切断) → 元フォルダーを見に行けません。どちらでもその表示名の項目は書かない。
+    /// それ以外の失敗 (アクセス拒否、切断) → 元フォルダーを見に行けません (生の例外文はログへ)。どちらでもその表示名の項目は書かない。
     /// </summary>
-    private static string? CheckSourceRoot(string root)
+    private string? CheckSourceRoot(string root)
     {
         try
         {
@@ -309,16 +323,18 @@ public sealed class RestoreRunner
         }
         catch (Exception e)
         {
-            return $"{SourceRootUnreadable}: {e.Message}";
+            _log.Warn(Module, $"{SourceRootUnreadable}: {root} ({e.Message})");
+            return SourceRootUnreadable;
         }
     }
 
     /// <summary>
     /// 先の親フォルダーの鎖を浅い順に見る。最初に無かったところで止める (その下は作る)。
-    /// 実リンク → 再解析ポイント、見に行けない → 理由。フォルダーでないもの (ファイル) は CreateDirectory の例外に任せる。
+    /// 実リンク → 再解析ポイント、見に行けない → 復元先を見に行けません (生の例外文は Detail)。
+    /// フォルダーでないもの (ファイル) は CreateDirectory の例外に任せる。
     /// 在る普通のフォルダーだと確かめたものは 1 回の実行の中で使い回す。
     /// </summary>
-    private static string? CheckChain(IReadOnlyList<string> chain, HashSet<string> plainFolders)
+    private static Outcome? CheckChain(IReadOnlyList<string> chain, HashSet<string> plainFolders)
     {
         foreach (var folder in chain)
         {
@@ -330,9 +346,9 @@ public sealed class RestoreRunner
                 case EntryState.Missing:
                     return null;
                 case EntryState.Link:
-                    return ReparsePoint;
+                    return Outcome.Failed(ReparsePoint);
                 case EntryState.Unreadable:
-                    return check.Error;
+                    return Outcome.Failed(TargetUnreadable, $"{folder}: {check.Error}");
                 case EntryState.Plain:
                     plainFolders.Add(folder);
                     break;
@@ -340,6 +356,27 @@ public sealed class RestoreRunner
         }
         return null;
     }
+
+    private const int ErrorSharingViolation = unchecked((int)0x80070020);
+    private const int ErrorLockViolation = unchecked((int)0x80070021);
+    private const int ErrorBadNetPath = unchecked((int)0x80070035);
+    private const int ErrorDevNotExist = unchecked((int)0x80070037);
+    private const int ErrorNetNameDeleted = unchecked((int)0x80070040);
+    private const int ErrorBadNetName = unchecked((int)0x80070043);
+
+    /// <summary>
+    /// 書き込み (フォルダーの作成・コピー) の失敗を、利用者に見せる固定文に分ける。生の例外文は画面に出さない (ログへ)。
+    /// 権限 → 読み取り専用か…、共有違反 → 使用中、切断・パス不在 → 届きません、長いパス → 長すぎます、それ以外 → 復元に失敗しました。
+    /// </summary>
+    internal static string DescribeFailure(Exception e) => e switch
+    {
+        UnauthorizedAccessException => NoPermission,
+        PathTooLongException => PathTooLong,
+        DirectoryNotFoundException or DriveNotFoundException => Unreachable,
+        IOException { HResult: ErrorSharingViolation or ErrorLockViolation } => InUse,
+        IOException { HResult: ErrorBadNetPath or ErrorDevNotExist or ErrorNetNameDeleted or ErrorBadNetName } => Unreachable,
+        _ => GenericFailure,
+    };
 
     private const int ErrorFileExists = unchecked((int)0x80070050);
     private const int ErrorAlreadyExists = unchecked((int)0x800700B7);
@@ -496,12 +533,14 @@ public sealed class RestoreRunner
 
     private enum OutcomeKind { Restored, Skipped, Failed }
 
-    private readonly record struct Outcome(OutcomeKind Kind, string? Error = null)
+    /// <param name="Error">利用者に見せる固定文。</param>
+    /// <param name="Detail">ログにだけ書く生の理由 (例外のメッセージ)。</param>
+    private readonly record struct Outcome(OutcomeKind Kind, string? Error = null, string? Detail = null)
     {
         public static Outcome Done => new(OutcomeKind.Restored);
 
         public static Outcome Skip => new(OutcomeKind.Skipped);
 
-        public static Outcome Failed(string error) => new(OutcomeKind.Failed, error);
+        public static Outcome Failed(string error, string? detail = null) => new(OutcomeKind.Failed, error, detail);
     }
 }
