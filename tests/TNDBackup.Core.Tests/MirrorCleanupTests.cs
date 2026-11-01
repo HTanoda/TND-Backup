@@ -1,0 +1,247 @@
+using TNDBackup.Core.Destination;
+using TNDBackup.Core.Logging;
+using TNDBackup.Core.Tests.Fakes;
+
+namespace TNDBackup.Core.Tests;
+
+public class MirrorCleanupTests
+{
+    static DestinationLayout NewLayout(out string baseDir)
+    {
+        baseDir = TestDir.New();
+        var layout = new DestinationLayout(Path.Combine(baseDir, "dest"), "PC-A");
+        Directory.CreateDirectory(layout.MachineRoot);
+        return layout;
+    }
+
+    static List<string> Sorted(IEnumerable<string> paths)
+        => paths.Order(StringComparer.OrdinalIgnoreCase).ToList();
+
+    [Fact]
+    public void FindOrphans_ReturnsFullPaths_ExcludingDeletedAndKnown()
+    {
+        var layout = NewLayout(out _);
+        foreach (var d in new[] { "Docs", "Old", "Pictures", "_deleted" })
+            Directory.CreateDirectory(Path.Combine(layout.MachineRoot, d));
+
+        var orphans = new MirrorCleanup(new NullLogger()).FindOrphans(layout, ["docs", "Pictures"]);
+
+        Assert.Equal(new[] { Path.Combine(layout.MachineRoot, "Old") }, orphans);
+    }
+
+    [Fact]
+    public void FindExcludedRemnants_MapsExcludePaths_AndFindsNamesAtAnyDepth_WithoutDescending()
+    {
+        var layout = NewLayout(out var baseDir);
+        var src = Path.Combine(baseDir, "src");
+        var mirror = layout.MirrorPath("Docs");
+        Directory.CreateDirectory(Path.Combine(mirror, "node_modules", "pkg"));                      // 1 階層目の名前一致
+        Directory.CreateDirectory(Path.Combine(mirror, "a", "b", "NODE_MODULES", "node_modules"));   // 深い名前一致 (中には入らない)
+        var hidden = Path.Combine(mirror, ".hidden");
+        Directory.CreateDirectory(Path.Combine(hidden, "node_modules"));                             // 隠しフォルダーの中も見る
+        File.SetAttributes(hidden, FileAttributes.Directory | FileAttributes.Hidden);
+        Directory.CreateDirectory(Path.Combine(mirror, "keep"));
+        File.WriteAllText(Path.Combine(mirror, "keep", "file.txt"), "v");
+        Directory.CreateDirectory(Path.Combine(mirror, "excluded", "sub"));                          // 除外パス src\excluded の写し
+        Directory.CreateDirectory(Path.Combine(mirror, "Old Stuff"));                                // 非正規形の除外パスの写し
+        Directory.CreateDirectory(Path.Combine(mirror, "x", "keep"));                                // src\ ではなく srcx\ の写し先 (前方一致の罠)
+        var outside = Path.Combine(baseDir, "outside");
+        Directory.CreateDirectory(Path.Combine(outside, "node_modules"));
+        var link = Path.Combine(mirror, "link");
+        Junction.Create(link, outside);                                                              // ジャンクションの先には入らない
+        try
+        {
+            var excludePaths = new[]
+            {
+                Path.Combine(src, "excluded"),
+                Path.Combine(src, "y") + @"\..\Old Stuff",
+                Path.Combine(src, "missing"),
+                Path.Combine(baseDir, "srcx", "keep"),
+                Path.Combine(baseDir, "elsewhere"),
+                src,                                                                                 // 元の根そのもの (ミラー全体) は返さない
+            };
+
+            var found = new MirrorCleanup(new NullLogger()).FindExcludedRemnants(src, mirror, ["node_modules"], excludePaths);
+
+            var expected = new[]
+            {
+                Path.Combine(hidden, "node_modules"),
+                Path.Combine(mirror, "a", "b", "NODE_MODULES"),
+                Path.Combine(mirror, "excluded"),
+                Path.Combine(mirror, "node_modules"),
+                Path.Combine(mirror, "Old Stuff"),
+            };
+            Assert.Equal(Sorted(expected), Sorted(found));
+            Assert.All(found, p => Assert.False(p.StartsWith(@"\\?\", StringComparison.Ordinal)));
+        }
+        finally
+        {
+            Junction.Remove(link);
+        }
+    }
+
+    [Fact]
+    public void FindExcludedRemnants_NestedMatches_ReturnOnlyOutermost()
+    {
+        // 外側を消せば内側も消える。内側も返すと、外側を消した後の内側が「消せなかった / 既に無い」に数えられる
+        var layout = NewLayout(out var baseDir);
+        var src = Path.Combine(baseDir, "src");
+        var mirror = layout.MirrorPath("Docs");
+        Directory.CreateDirectory(Path.Combine(mirror, "a", "node_modules"));
+
+        var found = new MirrorCleanup(new NullLogger()).FindExcludedRemnants(src, mirror, ["node_modules"], [Path.Combine(src, "a")]);
+
+        Assert.Equal(new[] { Path.Combine(mirror, "a") }, found);
+    }
+
+    [Fact]
+    public void FindExcludedRemnants_MissingMirror_ReturnsEmpty()
+    {
+        var layout = NewLayout(out var baseDir);
+        var src = Path.Combine(baseDir, "src");
+
+        var found = new MirrorCleanup(new NullLogger()).FindExcludedRemnants(src, layout.MirrorPath("Docs"), ["node_modules"], [Path.Combine(src, "a")]);
+
+        Assert.Empty(found);
+    }
+
+    [Fact]
+    public void Delete_OutsideMachineRoot_Throws_AndDeletesNothing()
+    {
+        var layout = NewLayout(out var baseDir);
+        var a = Path.Combine(layout.MachineRoot, "Old");
+        var b = Path.Combine(layout.MachineRoot, "Docs", "node_modules");
+        var outside = Path.Combine(baseDir, "dest", "PC-AB", "Docs");   // PC-A の前方一致だが別のフォルダー
+        foreach (var d in new[] { a, b, outside }) Directory.CreateDirectory(d);
+
+        Assert.Throws<ArgumentException>(() => new MirrorCleanup(new NullLogger()).Delete(layout, [a, b, outside]));
+        Assert.Throws<ArgumentException>(() => new MirrorCleanup(new NullLogger()).Delete(layout, [a, layout.MachineRoot]));
+        Assert.Throws<ArgumentException>(() => new MirrorCleanup(new NullLogger()).Delete(layout, [a, Path.Combine(layout.MachineRoot, "Docs", "..", "..", "PC-AB")]));
+
+        Assert.True(Directory.Exists(a));
+        Assert.True(Directory.Exists(b));
+        Assert.True(Directory.Exists(outside));
+    }
+
+    [Fact]
+    public void Delete_DeletedDir_Throws()
+    {
+        var layout = NewLayout(out _);
+        var day = layout.DeletedDayPath(new DateOnly(2026, 10, 1));
+        Directory.CreateDirectory(day);
+        var marker = Path.Combine(layout.MachineRoot, "Docs", ".tndbackup");
+        Directory.CreateDirectory(marker);
+        var cleanup = new MirrorCleanup(new NullLogger());
+
+        Assert.Throws<ArgumentException>(() => cleanup.Delete(layout, [layout.DeletedRoot]));
+        Assert.Throws<ArgumentException>(() => cleanup.Delete(layout, [day]));
+        Assert.Throws<ArgumentException>(() => cleanup.Delete(layout, [Path.Combine(layout.MachineRoot, "_DELETED")]));
+        Assert.Throws<ArgumentException>(() => cleanup.Delete(layout, [marker]));
+
+        Assert.True(Directory.Exists(day));
+        Assert.True(Directory.Exists(marker));
+    }
+
+    [Fact]
+    public void Delete_RemovesReadOnlyFiles_AndLongPaths()
+    {
+        var layout = NewLayout(out _);
+        var mirror = layout.MirrorPath("Docs");
+        var deep = Path.Combine(mirror, new string('a', 120), new string('b', 120));
+        Directory.CreateDirectory(@"\\?\" + deep);
+        var longFile = Path.Combine(deep, "report.txt ");
+        Assert.True(longFile.Length > 270);
+        File.WriteAllText(@"\\?\" + longFile, "v");
+        var ro = Path.Combine(mirror, "ro.txt");
+        File.WriteAllText(ro, "v");
+        File.SetAttributes(ro, FileAttributes.ReadOnly);
+        var log = new RecordingLogger();
+
+        var result = new MirrorCleanup(log).Delete(layout, [mirror]);
+
+        Assert.Equal(1, result.Deleted);
+        Assert.Empty(result.Failures);
+        Assert.False(Directory.Exists(mirror));
+        Assert.True(Directory.Exists(layout.MachineRoot));
+        Assert.Contains(log.Entries, e => e.Level == "INFO" && e.Module == "cleanup");
+    }
+
+    [Fact]
+    public void Delete_DoesNotFollowJunction()
+    {
+        var layout = NewLayout(out var baseDir);
+        var outside = Path.Combine(baseDir, "outside");
+        Directory.CreateDirectory(outside);
+        File.WriteAllText(Path.Combine(outside, "plain.txt"), "v");
+        var outsideRo = Path.Combine(outside, "ro.txt");
+        File.WriteAllText(outsideRo, "v");
+        File.SetAttributes(outsideRo, FileAttributes.ReadOnly);
+        var mirror = layout.MirrorPath("Docs");
+        Directory.CreateDirectory(mirror);
+        var ro = Path.Combine(mirror, "ro.txt");
+        File.WriteAllText(ro, "v");
+        File.SetAttributes(ro, FileAttributes.ReadOnly);   // 1 回目の削除を失敗させ、読み取り専用を外す再試行を通す
+        Junction.Create(Path.Combine(mirror, "link"), outside);
+        var outside2 = Path.Combine(baseDir, "outside2");
+        Directory.CreateDirectory(outside2);
+        File.WriteAllText(Path.Combine(outside2, "f.txt"), "v");
+        var orphanLink = Path.Combine(layout.MachineRoot, "Old");
+        Junction.Create(orphanLink, outside2);              // 消す対象そのものがジャンクション: リンクだけを消す
+
+        var result = new MirrorCleanup(new NullLogger()).Delete(layout, [mirror, orphanLink]);
+
+        Assert.Equal(2, result.Deleted);
+        Assert.Empty(result.Failures);
+        Assert.False(Directory.Exists(mirror));
+        Assert.False(Path.Exists(orphanLink));
+        Assert.Equal("v", File.ReadAllText(Path.Combine(outside, "plain.txt")));
+        Assert.Equal("v", File.ReadAllText(outsideRo));
+        Assert.True((File.GetAttributes(outsideRo) & FileAttributes.ReadOnly) != 0);   // リンク先の属性も変えない
+        Assert.Equal("v", File.ReadAllText(Path.Combine(outside2, "f.txt")));
+    }
+
+    [Fact]
+    public void Delete_PathThroughJunction_IsFailure_AndTargetSurvives()
+    {
+        // MachineRoot の下に見えても、途中のジャンクションをたどった先は保存先の外
+        var layout = NewLayout(out var baseDir);
+        var outside = Path.Combine(baseDir, "outside");
+        Directory.CreateDirectory(Path.Combine(outside, "sub"));
+        File.WriteAllText(Path.Combine(outside, "sub", "f.txt"), "v");
+        var mirror = layout.MirrorPath("Docs");
+        Directory.CreateDirectory(mirror);
+        var link = Path.Combine(mirror, "link");
+        Junction.Create(link, outside);
+        try
+        {
+            var result = new MirrorCleanup(new NullLogger()).Delete(layout, [Path.Combine(link, "sub")]);
+
+            Assert.Equal(0, result.Deleted);
+            var failure = Assert.Single(result.Failures);
+            Assert.Equal(Path.Combine(link, "sub"), failure.Path);
+            Assert.Equal("v", File.ReadAllText(Path.Combine(outside, "sub", "f.txt")));
+        }
+        finally
+        {
+            Junction.Remove(link);
+        }
+    }
+
+    [Fact]
+    public void Delete_TrailingDotName_DeletesThatFolder_NotItsTrimmedSibling()
+    {
+        // 正規化 (GetFullPath) は末尾のドットを落とすので、そのまま使うと隣の "Old" を消してしまう
+        var layout = NewLayout(out _);
+        var dotted = Path.Combine(layout.MachineRoot, "Old.");
+        Directory.CreateDirectory(@"\\?\" + dotted);
+        var sibling = Path.Combine(layout.MachineRoot, "Old");
+        Directory.CreateDirectory(sibling);
+        File.WriteAllText(Path.Combine(sibling, "f.txt"), "v");
+
+        var result = new MirrorCleanup(new NullLogger()).Delete(layout, [dotted]);
+
+        Assert.Equal(1, result.Deleted);
+        Assert.False(Path.Exists(@"\\?\" + dotted));
+        Assert.Equal("v", File.ReadAllText(Path.Combine(sibling, "f.txt")));
+    }
+}

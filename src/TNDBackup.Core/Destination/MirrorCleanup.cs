@@ -1,0 +1,350 @@
+using TNDBackup.Core.Logging;
+using TNDBackup.Core.Run;
+
+namespace TNDBackup.Core.Destination;
+
+/// <summary>
+/// Delete の結果。Deleted は消えたことを確かめた件数だけ (削除が返っただけのものは数えない)。
+/// Failures は消せなかった・消えたことを確かめられなかったフォルダーと、その理由 (例外のメッセージ)。
+/// 削除の前から無かったものはどちらにも数えない (ログに残す)。
+/// </summary>
+public sealed record CleanupResult(int Deleted, IReadOnlyList<(string Path, string Error)> Failures);
+
+/// <summary>
+/// 設定から外したバックアップ元の複製 (孤立した複製) と、後から除外したフォルダーの複製の残りを探して消す。
+/// 消してよいのは保存先の PC 名フォルダー (layout.MachineRoot) の配下だけで、_deleted と .tndbackup は対象外。
+/// 呼び出し側は、目印が settings と一致した保存先の layout だけを渡すこと (目印の照合はここではしない)。
+/// 再解析ポイント (ジャンクション・シンボリックリンク) はたどらない: 実体が保存先の外にありうるため。
+/// </summary>
+public sealed class MirrorCleanup(ILogger log)
+{
+    const string Module = "cleanup";
+    const string DirectoriesParam = "directories";   // Delete の引数名 (ArgumentException.ParamName)
+
+    static readonly char[] InvalidNameChars = Path.GetInvalidFileNameChars();
+
+    /// <summary>MachineRoot 直下の、_deleted でも既知の表示名でもないフォルダーの完全パス (layout.OrphanMirrors と同じ判定)。</summary>
+    public IReadOnlyList<string> FindOrphans(DestinationLayout layout, IEnumerable<string> knownDisplayNames)
+        => layout.OrphanMirrors(knownDisplayNames).Select(name => Path.Combine(layout.MachineRoot, name)).ToList();
+
+    /// <summary>
+    /// mirrorRoot (1 つの元の複製) の中で、除外の設定に当たるのに残っているフォルダーの完全パス (\\?\ なし、名前順)。
+    /// excludePaths: sourceRoot の配下のものだけを、sourceRoot の部分を mirrorRoot に置き換えて写し、属性で有ることを確かめたもの
+    /// (途中に再解析ポイントがあるものは返さない)。
+    /// excludeDirNames: mirrorRoot を自前で再帰し (\\?\、見に行けないフォルダーは飛ばす、再解析ポイントには入らない)、
+    /// 名前が一致 (大文字小文字は区別しない) したフォルダーを返して、その下には入らない。
+    /// 返すものが入れ子になったときは外側だけを返す (外側を消せば内側も消える)。mirrorRoot が無ければ空。
+    /// </summary>
+    /// <exception cref="ArgumentException">sourceRoot / mirrorRoot が完全修飾でない。</exception>
+    /// <exception cref="OperationCanceledException">取り消された。</exception>
+    public IReadOnlyList<string> FindExcludedRemnants(
+        string sourceRoot,
+        string mirrorRoot,
+        IReadOnlyList<string> excludeDirNames,
+        IReadOnlyList<string> excludePaths,
+        CancellationToken ct = default)
+    {
+        var source = Normalize(sourceRoot, nameof(sourceRoot));
+        var mirror = Normalize(mirrorRoot, nameof(mirrorRoot));
+
+        try
+        {
+            var attributes = File.GetAttributes(LongPath.Extend(mirror));
+            if ((attributes & FileAttributes.Directory) == 0 || (attributes & FileAttributes.ReparsePoint) != 0)
+            {
+                log.Warn(Module, $"複製のフォルダーがフォルダーではないか再解析ポイントなので、除外の残りを探しません: {mirror}");
+                return [];
+            }
+        }
+        catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return [];   // まだ複製していない: 残りは無い
+        }
+        catch (Exception e)
+        {
+            log.Warn(Module, $"複製のフォルダーを見に行けないので、除外の残りを探しません: {mirror} ({e.Message})");
+            return [];
+        }
+
+        var found = new List<string>();
+
+        // 元のパスの前方一致は末尾に区切りを付けて比べる (C:\a\bc を C:\a\b の配下と読まない)
+        var sourcePrefix = source.EndsWith('\\') ? source : source + "\\";
+        foreach (var excludePath in excludePaths)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (string.IsNullOrEmpty(excludePath) || !Path.IsPathFullyQualified(excludePath))
+            {
+                log.Warn(Module, $"完全修飾でない除外パスは無視します: {excludePath}");
+                continue;
+            }
+            var full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(excludePath));
+            if (!full.StartsWith(sourcePrefix, StringComparison.OrdinalIgnoreCase) || full.Length == sourcePrefix.Length)
+                continue;   // この元の外、または元の根そのもの (複製全体は返さない)
+            var segments = full[sourcePrefix.Length..].Split('\\');
+            if (IsReachableDirectory(mirror, segments))
+                found.Add(Path.Combine(mirror, Path.Combine(segments)));
+        }
+
+        if (excludeDirNames.Count > 0)
+            FindByName(mirror, new HashSet<string>(excludeDirNames, StringComparer.OrdinalIgnoreCase), found, ct);
+
+        return OutermostOnly(found);
+    }
+
+    /// <summary>
+    /// mirror の下の segments をたどって、最後がフォルダーとして有るか。途中に再解析ポイントがあれば false (先に入らない)。
+    /// 無いと言われたら false。見に行けなかったときも false だが、「無い」とは扱わずログに残す。
+    /// </summary>
+    bool IsReachableDirectory(string mirror, string[] segments)
+    {
+        var current = mirror;
+        for (var i = 0; i < segments.Length; i++)
+        {
+            current = Path.Combine(current, segments[i]);
+            FileAttributes attributes;
+            try
+            {
+                attributes = File.GetAttributes(LongPath.Extend(current));
+            }
+            catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException)
+            {
+                return false;
+            }
+            catch (Exception e)
+            {
+                log.Warn(Module, $"除外の残りを確かめられませんでした: {current} ({e.Message})");
+                return false;
+            }
+            if ((attributes & FileAttributes.Directory) == 0)
+                return false;
+            if (i < segments.Length - 1 && (attributes & FileAttributes.ReparsePoint) != 0)
+            {
+                log.Warn(Module, $"途中に再解析ポイントがあるので、除外の残りとして扱いません: {current}");
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /// <summary>名前が一致するフォルダーを深さによらず探す。一致したフォルダーと再解析ポイントの中には入らない。</summary>
+    void FindByName(string mirror, HashSet<string> names, List<string> found, CancellationToken ct)
+    {
+        var options = new EnumerationOptions
+        {
+            RecurseSubdirectories = false,
+            AttributesToSkip = 0,          // 隠し・システム属性のフォルダーの中も見る
+            IgnoreInaccessible = true,
+        };
+        var pending = new Stack<string>();
+        pending.Push(mirror);
+        while (pending.Count > 0)
+        {
+            ct.ThrowIfCancellationRequested();
+            var dir = pending.Pop();
+            List<(string Name, FileAttributes Attributes)> children;
+            try
+            {
+                children = new DirectoryInfo(LongPath.Extend(dir))
+                    .EnumerateDirectories("*", options)
+                    .Select(d => (d.Name, d.Attributes))
+                    .ToList();
+            }
+            catch (Exception e)
+            {
+                log.Warn(Module, $"一覧を取得できませんでした: {dir} ({e.Message})");
+                continue;
+            }
+            foreach (var (name, attributes) in children)
+            {
+                var path = Path.Combine(dir, name);
+                if (names.Contains(name))
+                    found.Add(path);   // 一致したら返して、その下には入らない (再解析ポイントでもリンクだけが消える)
+                else if ((attributes & FileAttributes.ReparsePoint) == 0)
+                    pending.Push(path);
+            }
+        }
+    }
+
+    /// <summary>重複を除き、ほかの結果の配下にあるものを落として名前順に並べる。</summary>
+    static List<string> OutermostOnly(List<string> paths)
+    {
+        var sorted = paths.Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase).ToList();
+        return sorted
+            .Where(p => !sorted.Any(other => p.Length > other.Length
+                                             && p.StartsWith(other + "\\", StringComparison.OrdinalIgnoreCase)))
+            .ToList();
+    }
+
+    /// <summary>
+    /// directories を消す。先にすべてを検証し、1 つでも layout.MachineRoot の配下 (直下以下。MachineRoot 自体は不可) でない、
+    /// _deleted / .tndbackup を含む、. / .. や空の階層を含む、\\?\ 表記であるものがあれば ArgumentException で何も消さない。
+    /// 検証後のパスは正規化 (GetFullPath) を通さず、検証した文字列のまま \\?\ を付けて消す
+    /// (正規化は末尾のドットを落とすので、Old. を消すつもりで隣の Old を消してしまう)。
+    /// 途中 (MachineRoot を含む) に再解析ポイントがあるものは消さずに Failures へ。消す対象そのものが再解析ポイントならリンクだけを消す。
+    /// 削除が返った後に、OS が「無い」と答えたものだけを Deleted に数える。
+    /// </summary>
+    /// <exception cref="ArgumentException">検証に通らないパスが含まれる (何も消していない)。</exception>
+    /// <exception cref="OperationCanceledException">取り消された (それまでに消したものは消えたまま。件数はログに残す)。</exception>
+    public CleanupResult Delete(DestinationLayout layout, IReadOnlyList<string> directories, CancellationToken ct = default)
+    {
+        var rawRoot = Path.TrimEndingDirectorySeparator(layout.MachineRoot);
+        var root = Normalize(rawRoot, nameof(layout));
+        var targets = directories.Select(d => (Given: d, Validated: ValidateTarget(root, rawRoot, d))).ToList();
+
+        var deleted = 0;
+        var failures = new List<(string Path, string Error)>();
+        foreach (var (given, (target, segments)) in targets)
+        {
+            if (ct.IsCancellationRequested)
+                Cancelled(deleted, ct);
+
+            var blocked = CheckPath(root, segments, out var absent);
+            if (absent)
+            {
+                log.Warn(Module, $"削除の前から見つかりません (数えません): {target}");
+                continue;
+            }
+            if (blocked is not null)
+            {
+                log.Warn(Module, $"削除しません: {target} ({blocked})");
+                failures.Add((given, blocked));
+                continue;
+            }
+
+            try
+            {
+                SafeDelete.Directory(target, ct);
+            }
+            catch (OperationCanceledException)
+            {
+                log.Warn(Module, $"削除の途中で取り消しました (一部が残っていることがあります): {target}");
+                Cancelled(deleted, ct);
+                throw;
+            }
+            catch (Exception e)
+            {
+                log.Error(Module, $"削除できませんでした: {target}", e);
+                failures.Add((given, e.Message));
+                continue;
+            }
+
+            // 削除が返っても消えたとは限らない (削除保留など)。OS が「無い」と答えたときだけ数える。
+            try
+            {
+                File.GetAttributes(LongPath.Extend(target));
+                const string message = "削除を要求しましたが残っています";
+                log.Warn(Module, $"{message}: {target}");
+                failures.Add((given, message));
+            }
+            catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException)
+            {
+                deleted++;
+                log.Info(Module, $"削除しました: {target}");
+            }
+            catch (Exception e)
+            {
+                var message = $"削除を要求しましたが、消えたことを確認できません ({e.Message})";
+                log.Warn(Module, $"{message}: {target}");
+                failures.Add((given, message));
+            }
+        }
+
+        log.Info(Module, $"対象から外れた複製の整理: {deleted} 件を削除、{failures.Count} 件を削除できませんでした");
+        return new CleanupResult(deleted, failures);
+    }
+
+    void Cancelled(int deleted, CancellationToken ct)
+    {
+        log.Warn(Module, $"整理を取り消しました: {deleted} 件を削除した時点");
+        ct.ThrowIfCancellationRequested();
+    }
+
+    /// <summary>
+    /// path が root (正規化済みの MachineRoot) または rawRoot (layout のままの MachineRoot) の配下であることを確かめ、
+    /// 正規化済みの root に配下の階層を連ねた削除用のパスと、その階層を返す。
+    /// </summary>
+    static (string Target, string[] Segments) ValidateTarget(string root, string rawRoot, string path)
+    {
+        if (string.IsNullOrEmpty(path))
+            throw new ArgumentException("削除するフォルダーのパスが空です。", DirectoriesParam);
+        if (path.StartsWith(@"\\?\", StringComparison.Ordinal) || path.StartsWith(@"\\.\", StringComparison.Ordinal))
+            throw new ArgumentException($"\\\\?\\ 表記のパスは指定できません: {path}", DirectoriesParam);
+
+        string? relative = null;
+        foreach (var prefix in new[] { root, rawRoot })
+        {
+            if (path.StartsWith(prefix + "\\", StringComparison.OrdinalIgnoreCase))
+            {
+                relative = path[(prefix.Length + 1)..];
+                break;
+            }
+        }
+        if (relative is null)
+            throw new ArgumentException($"保存先の PC 名フォルダーの中ではありません: {path}", DirectoriesParam);
+        relative = relative.TrimEnd('\\');
+        if (relative.Length == 0)
+            throw new ArgumentException($"PC 名フォルダーそのものは削除できません: {path}", DirectoriesParam);
+
+        var segments = relative.Split('\\');
+        foreach (var segment in segments)
+        {
+            // 末尾のドット・空白を落とした名前でも比べる (Win32 の正規化では _deleted. が _deleted を指す)
+            var trimmed = segment.TrimEnd('.', ' ');
+            if (trimmed.Length == 0 || segment.IndexOfAny(InvalidNameChars) >= 0)
+                throw new ArgumentException($"パスに使えない階層が含まれています: {path}", DirectoriesParam);
+            if (string.Equals(trimmed, DestinationLayout.DeletedDirName, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(trimmed, DestinationMarker.DirName, StringComparison.OrdinalIgnoreCase))
+                throw new ArgumentException($"{DestinationLayout.DeletedDirName} と {DestinationMarker.DirName} の中は削除できません: {path}", DirectoriesParam);
+        }
+        return (root + "\\" + string.Join('\\', segments), segments);
+    }
+
+    /// <summary>
+    /// root から対象までの各階層の属性を見る。途中 (root を含む) が再解析ポイントなら消さない理由を返す。
+    /// 無いと言われた (途中がファイルの場合を含む) ときは absent。見に行けなかったときは理由を返す (「無い」と読まない)。
+    /// 対象そのものは再解析ポイントでもよい (SafeDelete がリンクだけを消す)。
+    /// </summary>
+    static string? CheckPath(string root, string[] segments, out bool absent)
+    {
+        absent = false;
+        var current = root;
+        for (var i = -1; i < segments.Length; i++)
+        {
+            if (i >= 0)
+                current = current + "\\" + segments[i];
+            FileAttributes attributes;
+            try
+            {
+                attributes = File.GetAttributes(LongPath.Extend(current));
+            }
+            catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException)
+            {
+                absent = true;
+                return null;
+            }
+            catch (Exception e)
+            {
+                return $"見に行けませんでした ({e.Message})";
+            }
+            var isTarget = i == segments.Length - 1;
+            if ((attributes & FileAttributes.Directory) == 0)
+            {
+                if (isTarget)
+                    return "フォルダーではありません";
+                absent = true;
+                return null;
+            }
+            if (!isTarget && (attributes & FileAttributes.ReparsePoint) != 0)
+                return $"途中に再解析ポイントがあります: {current}";
+        }
+        return null;
+    }
+
+    static string Normalize(string path, string paramName)
+    {
+        if (string.IsNullOrEmpty(path) || !Path.IsPathFullyQualified(path))
+            throw new ArgumentException($"完全修飾のパスではありません: {path}", paramName);
+        return Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
+    }
+}

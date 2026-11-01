@@ -199,16 +199,8 @@ public sealed class Retention(ILogger log)
         var ext = LongPath.Extend(path);
         try
         {
-            try
-            {
-                Directory.Delete(ext, recursive: true);
-            }
-            catch (Exception e) when (e is UnauthorizedAccessException or IOException)
-            {
-                // 読み取り専用の属性が付いたファイルは消せない (退避した旧版は元の属性のまま)。外してからもう 1 回だけ。
-                ClearReadOnly(ext);
-                Directory.Delete(ext, recursive: true);
-            }
+            // 削除の実体 (読み取り専用の解除と再試行、再解析ポイントをたどらないこと) は SafeDelete が持つ
+            SafeDelete.Directory(ext);
         }
         catch (Exception e)
         {
@@ -233,24 +225,8 @@ public sealed class Retention(ILogger log)
         return ConfirmGone(ext, path);
     }
 
-    /// <summary>
-    /// フォルダーと配下の読み取り専用を外す。再解析ポイントは入らず、属性も変えない (リンク先は保存先の外のことがある)。
-    /// </summary>
-    internal static void ClearReadOnly(string extendedDir)
-    {
-        var root = new DirectoryInfo(extendedDir);
-        var options = new EnumerationOptions
-        {
-            RecurseSubdirectories = true,
-            AttributesToSkip = FileAttributes.ReparsePoint,
-            IgnoreInaccessible = true,
-        };
-        foreach (var entry in root.EnumerateFileSystemInfos("*", options).Prepend(root))
-        {
-            if ((entry.Attributes & FileAttributes.ReadOnly) != 0)
-                entry.Attributes &= ~FileAttributes.ReadOnly;
-        }
-    }
+    /// <summary>SafeDelete.ClearReadOnly への委譲 (既存のテストが直接呼ぶ)。</summary>
+    internal static void ClearReadOnly(string extendedDir) => SafeDelete.ClearReadOnly(extendedDir);
 
     /// <summary>削除が返っても消えたとは限らない (削除保留など)。OS が「無い」と答えたときだけ true。</summary>
     bool ConfirmGone(string extendedPath, string path)
