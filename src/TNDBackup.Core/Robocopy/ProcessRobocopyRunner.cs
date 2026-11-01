@@ -16,8 +16,14 @@ public sealed class ProcessRobocopyRunner : IRobocopyRunner
     readonly ILogger _log;
     readonly Func<ProcessStartInfo, Process?> _start;
 
-    /// <param name="log">起動できなかった理由の書き出し先。省略時は何も書かない。</param>
-    public ProcessRobocopyRunner(ILogger? log = null)
+    /// <summary>ログなしで起動する (計画 1 の公開シグネチャ)。</summary>
+    public ProcessRobocopyRunner()
+        : this(log: null)
+    {
+    }
+
+    /// <param name="log">起動できなかった理由の書き出し先。null なら何も書かない。</param>
+    public ProcessRobocopyRunner(ILogger? log)
         : this(p => p.Kill(entireProcessTree: true), DefaultStopWait, log, Process.Start)
     {
     }
