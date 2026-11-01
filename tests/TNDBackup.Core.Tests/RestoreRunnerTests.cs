@@ -354,6 +354,43 @@ public class RestoreRunnerTests
         Assert.Equal("appeared", File.ReadAllText(Path.Combine(src, "a.txt")));
     }
 
+    /// <summary>
+    /// 復元元 (保存先の中のファイル) が実リンクならコピーしない (リンクの先を読んで書くことになる)。
+    /// ファイルのシンボリックリンクは作るのに管理者権限が要るので、元の判定を差し込む。
+    /// </summary>
+    [Fact]
+    public async Task Restore_SourceIsRealLink_IsFailure_AndNotCopied()
+    {
+        var dest = TestDir.New();
+        var desk = TestDir.New();
+        var linked = Backup(dest, "Documents", "link.txt", "1");
+        var plain = Backup(dest, "Documents", "plain.txt", "2");
+        var root = Path.Combine(desk, "out");
+        var copied = new List<string>();
+        var judged = new List<string>();
+        void Copy(string from, string to, bool overwrite)
+        {
+            copied.Add(Path.GetFileName(from));
+            File.Copy(from, to, overwrite);
+        }
+        bool SourceIsRealLink(string path)
+        {
+            judged.Add(Path.GetFileName(path));
+            return Path.GetFileName(path) == "link.txt";
+        }
+
+        var r = await new RestoreRunner(new NullLogger(), Copy, targetAttributes: null, sourceIsRealLink: SourceIsRealLink)
+            .RestoreAsync([linked, plain], RestoreMode.Extract, root, NoSources, ConflictPolicy.Overwrite, null, CancellationToken.None);
+
+        Assert.Equal(1, r.Restored);
+        var f = Assert.Single(r.Failures);
+        Assert.Same(linked, f.Entry);
+        Assert.Equal("復元元が再解析ポイントです", f.Error);
+        Assert.Equal(new[] { "link.txt", "plain.txt" }, judged);
+        Assert.Equal(new[] { "plain.txt" }, copied);
+        AssertAbsent(Path.Combine(root, "Documents", "link.txt"));
+    }
+
     /// <summary>上の判定の前提: 既定のコピー (File.Copy、上書き禁止、\\?\ 付き) は先が在ると HResult 0x80070050 の IOException を投げる。</summary>
     [Fact]
     public void FileCopy_NoOverwrite_ExistingTarget_ThrowsFileExistsHResult()

@@ -14,11 +14,23 @@ public sealed record ScanProgress(int Entries, string CurrentRoot);
 /// MachineRoot 直下: _deleted と . で始まる名前以外のフォルダー = 現在の複製 (表示名 = フォルダー名)。
 /// _deleted\yyyyMMdd\&lt;表示名&gt; = その日に退避された旧版。日付として読めないフォルダーは Warn して飛ばす。
 /// ジャンクション等の実リンク (FolderSizeEstimator.IsRealLink) のフォルダーには入らない (保存先の外を一覧に混ぜない)。
-/// 実リンクのファイルはそのまま挙げる (robocopy が複製したもの)。
+/// 実リンクのファイル (シンボリックリンク) も挙げない (復元するとリンクの先を読む。概算の FolderSizeEstimator と同じ扱い)。
 /// </summary>
-public sealed class RestoreCatalog(ILogger log)
+public sealed class RestoreCatalog
 {
     private const string Module = "restore";
+
+    private readonly ILogger _log;
+    private readonly Func<FileSystemInfo, bool> _isRealLink;
+
+    public RestoreCatalog(ILogger log) : this(log, FolderSizeEstimator.IsRealLink) { }
+
+    /// <param name="isRealLink">テスト用: 実リンクの判定 (既定は FolderSizeEstimator.IsRealLink)。フォルダーとファイルの両方に使う。</param>
+    internal RestoreCatalog(ILogger log, Func<FileSystemInfo, bool> isRealLink)
+    {
+        _log = log;
+        _isRealLink = isRealLink;
+    }
 
     // 進捗の報告と取り消しの確認を、ファイル何件ごとに行うか。
     private const int ReportInterval = 500;
@@ -89,7 +101,7 @@ public sealed class RestoreCatalog(ILogger log)
                 ct.ThrowIfCancellationRequested();
                 if (!DateOnly.TryParseExact(day.Name, "yyyyMMdd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var version))
                 {
-                    log.Warn(Module, $"退避フォルダーの名前が日付 (yyyyMMdd) として読めないので、一覧から外しました: {day.Name}");
+                    _log.Warn(Module, $"退避フォルダーの名前が日付 (yyyyMMdd) として読めないので、一覧から外しました: {day.Name}");
                     continue;
                 }
 
@@ -105,7 +117,7 @@ public sealed class RestoreCatalog(ILogger log)
     }
 
     /// <summary>表示名のフォルダー 1 つの中のファイルを全部挙げる (実リンクのフォルダーには入らない)。</summary>
-    private static void WalkDisplayRoot(string root, DateOnly? version, string displayName, Walk walk)
+    private void WalkDisplayRoot(string root, DateOnly? version, string displayName, Walk walk)
     {
         walk.CurrentRoot = StripPrefix(root);
         var pending = new Stack<string>();
@@ -118,11 +130,14 @@ public sealed class RestoreCatalog(ILogger log)
             {
                 if (info is DirectoryInfo sub)
                 {
-                    if (!FolderSizeEstimator.IsRealLink(sub))
+                    if (!_isRealLink(sub))
                         pending.Push(sub.FullName);
                 }
                 else if (info is FileInfo file)
                 {
+                    if (_isRealLink(file))
+                        continue;   // シンボリックリンクのファイルは挙げない (復元するとリンクの先を読む)
+
                     var relativePath = file.FullName[(root.Length + 1)..];
                     walk.Entries.Add(new RestoreEntry(
                         version, displayName, relativePath, file.Length, new DateTimeOffset(file.LastWriteTimeUtc), StripPrefix(file.FullName)));
@@ -138,8 +153,8 @@ public sealed class RestoreCatalog(ILogger log)
     }
 
     /// <summary>直下のフォルダー (実リンクを除く)。</summary>
-    private static List<DirectoryInfo> SubDirectories(string path, EnumerationOptions options)
-        => new DirectoryInfo(path).EnumerateDirectories("*", options).Where(d => !FolderSizeEstimator.IsRealLink(d)).ToList();
+    private List<DirectoryInfo> SubDirectories(string path, EnumerationOptions options)
+        => new DirectoryInfo(path).EnumerateDirectories("*", options).Where(d => !_isRealLink(d)).ToList();
 
     /// <summary>LongPath.Extend の逆。\\?\UNC\server\share → \\server\share、\\?\C:\ → C:\。</summary>
     private static string StripPrefix(string path)

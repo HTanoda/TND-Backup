@@ -113,6 +113,33 @@ public class RestoreCatalogTests
         Assert.True(File.Exists(Path.Combine(outside, "Documents", "inner.txt")));
     }
 
+    /// <summary>
+    /// 複製の中のファイルの実リンク (シンボリックリンク) も一覧に出さない (復元するとリンクの先を読む)。
+    /// ファイルのシンボリックリンクは作るのに管理者権限が要るので、判定の差し込みで「実リンクと判定されたファイル」を作る。
+    /// </summary>
+    [Fact]
+    public async Task Scan_FileJudgedRealLink_IsNotListed()
+    {
+        var dest = TestDir.New();
+        var layout = new DestinationLayout(dest, "PC-A");
+        var machine = Path.Combine(dest, "PC-A");
+        Write(Path.Combine(machine, "Documents", "keep.txt"));
+        Write(Path.Combine(machine, "Documents", "sub", "link.txt"));
+        Write(Path.Combine(machine, "_deleted", "20261022", "Documents", "link.txt"));
+        var judged = new List<string>();
+        bool IsRealLink(FileSystemInfo info)
+        {
+            if (info is FileInfo)
+                judged.Add(info.Name);
+            return info.Name == "link.txt" || TNDBackup.Core.Sources.FolderSizeEstimator.IsRealLink(info);
+        }
+
+        var list = await new RestoreCatalog(new NullLogger(), IsRealLink).ScanAsync(layout, null, CancellationToken.None);
+
+        Assert.Equal(new[] { @"keep.txt" }, list.Select(e => e.RelativePath));
+        Assert.Equal(new[] { "keep.txt", "link.txt", "link.txt" }, judged.Order(StringComparer.Ordinal));
+    }
+
     [Fact]
     public async Task Scan_MissingMachineRoot_IsEmpty()
     {

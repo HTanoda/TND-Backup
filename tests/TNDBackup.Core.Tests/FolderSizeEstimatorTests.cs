@@ -86,6 +86,7 @@ public class FolderSizeEstimatorTests
     // OneDrive のプレースホルダー (再解析ポイント属性あり・LinkTarget なし) は数える。実物は一時フォルダーに作れないので、判定の核で固定する。
     [Theory]
     [InlineData(FileAttributes.ReparsePoint, null, false)]                                   // ファイルのプレースホルダー
+    [InlineData(FileAttributes.ReparsePoint, @"C:\x", true)]                                  // ファイルのシンボリックリンク (作るには管理者権限が要る)
     [InlineData(FileAttributes.ReparsePoint | FileAttributes.Directory, null, false)]        // フォルダーのプレースホルダー
     [InlineData(FileAttributes.ReparsePoint | FileAttributes.Directory, @"C:\x", true)]      // ジャンクション・シンボリックリンク
     [InlineData(FileAttributes.Normal, null, false)]

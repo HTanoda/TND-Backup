@@ -25,6 +25,7 @@ public sealed record RestoreResult(int Restored, int Skipped, IReadOnlyList<(Res
 ///   設定したフォルダーなので含めない) と、先のファイル本体が実リンク (FolderSizeEstimator.IsRealLink の規則) なら書かない。
 /// - ToOriginal で元の根が無い・フォルダーでない・見に行けないときは、その表示名の項目をすべて失敗にし、何も作らない。
 /// - 先のファイル本体を見に行けないときは、上書きの方針によらずその項目を失敗にして書かない (Skipped には数えない)。
+/// - 復元元 (保存先の中のファイル) が実リンクならコピーしない (リンクの先を読まない)。
 /// - SkipExisting は上書き禁止でコピーする。確かめた後に先へ現れたファイルは「既に在る」で失敗し、Skipped に数える。
 /// - 存在の判定は例外の種類で行う: FileNotFound / DirectoryNotFound だけを「無い」と読む。
 /// - コピーが成功を返しても、先の大きさがコピー直前の元の大きさと一致すると確かめるまで復元したと数えない (§7-5)。
@@ -45,10 +46,12 @@ public sealed class RestoreRunner
     internal const string InvalidPath = "復元先のパスが正しくありません";
     internal const string DuplicateTarget = "同じ復元先を指す項目がほかにも選ばれています";
     internal const string TargetUnreadable = "復元先を見に行けません";
+    internal const string SourceReparsePoint = "復元元が再解析ポイントです";
 
     private readonly ILogger _log;
     private readonly Action<string, string, bool> _copy;
     private readonly Func<string, FileAttributes> _targetAttributes;
+    private readonly Func<string, bool> _sourceIsRealLink;
 
     public RestoreRunner(ILogger log) : this(log, static (src, dst, overwrite) => File.Copy(src, dst, overwrite)) { }
 
@@ -56,12 +59,15 @@ public sealed class RestoreRunner
     /// テスト用: コピー (既定は File.Copy(src, dst, overwrite)。どちらも \\?\ 付きのパス) と、先のファイル本体の属性の読み取り
     /// (既定は File.GetAttributes。\\?\ 付きのパス) を差し替える。読み取りの差し替えは先のファイル本体だけに効き、
     /// 親フォルダーの鎖と元の根の確認は常に実際の File.GetAttributes で行う。投げた例外の分類 (無い / 見に行けない) は本番と同じ。
+    /// sourceIsRealLink は復元元 (\\?\ 付きのパス) が実リンクかの判定 (既定は先の確認と同じ Probe の規則)。
     /// </summary>
-    internal RestoreRunner(ILogger log, Action<string, string, bool> copy, Func<string, FileAttributes>? targetAttributes = null)
+    internal RestoreRunner(ILogger log, Action<string, string, bool> copy, Func<string, FileAttributes>? targetAttributes = null,
+        Func<string, bool>? sourceIsRealLink = null)
     {
         _log = log;
         _copy = copy;
         _targetAttributes = targetAttributes ?? File.GetAttributes;
+        _sourceIsRealLink = sourceIsRealLink ?? (static path => Probe(path).State == EntryState.Link);
     }
 
     /// <summary>&lt;desktop&gt;\復元\yyyyMMdd-HHmmss (InvariantCulture。和暦の PC でも西暦の数字)。</summary>
@@ -230,6 +236,11 @@ public sealed class RestoreRunner
 
         // 確かめに使う大きさは、走査の時点 (entry.Bytes) ではなくコピー直前の元の大きさ (走査の後に変わったファイルでも正しく照合する)。
         var src = LongPath.Extend(entry.FullPath);
+
+        // 元 (保存先の中のファイル) が実リンクなら読まない: コピーはリンクの先 (保存先の外でありうる) を読んで書くことになる。
+        if (_sourceIsRealLink(src))
+            return Outcome.Failed(SourceReparsePoint);
+
         long expected;
         try
         {
