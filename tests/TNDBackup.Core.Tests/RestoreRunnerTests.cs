@@ -1,0 +1,300 @@
+using System.Globalization;
+using TNDBackup.Core.Logging;
+using TNDBackup.Core.Restore;
+using TNDBackup.Core.Tests.Fakes;
+
+namespace TNDBackup.Core.Tests;
+
+public class RestoreRunnerTests
+{
+    /// <summary>同期で控える IProgress (Progress&lt;T&gt; は非同期に投げるので使わない)。</summary>
+    sealed class RecordingProgress : IProgress<int>
+    {
+        public List<int> Reports { get; } = new();
+        public void Report(int value) => Reports.Add(value);
+    }
+
+    private static readonly IReadOnlyDictionary<string, string> NoSources = new Dictionary<string, string>();
+
+    private static void Write(string path, string text)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllText(path, text);
+    }
+
+    /// <summary>保存先側の 1 ファイルを置いて、その RestoreEntry を返す。</summary>
+    private static RestoreEntry Backup(string dest, string displayName, string relativePath, string text, DateOnly? version = null)
+    {
+        var full = Path.Combine(dest, "PC-A", displayName, relativePath);
+        Write(full, text);
+        return new RestoreEntry(version, displayName, relativePath, text.Length, DateTimeOffset.UtcNow, full);
+    }
+
+    private static void AssertAbsent(string path)
+    {
+        var e = Record.Exception(() => File.GetAttributes(@"\\?\" + path));
+        Assert.True(e is FileNotFoundException or DirectoryNotFoundException, $"在る (または見に行けない): {path} ({e?.GetType().Name})");
+    }
+
+    [Fact]
+    public async Task Extract_CopiesUnderDisplayNameAndRelativePath_AndVerifies()
+    {
+        var dest = TestDir.New();
+        var desk = TestDir.New();
+        var a = Backup(dest, "Documents", @"a\b.txt", "12345");
+        var c = Backup(dest, "Pictures", "c.jpg", "xyz", new DateOnly(2026, 10, 20));
+        var root = Path.Combine(desk, "restore-out", "20261101-090507");   // 呼び出し側は作っていない
+        var progress = new RecordingProgress();
+        var log = new RecordingLogger();
+
+        var r = await new RestoreRunner(log).RestoreAsync([a, c], RestoreMode.Extract, root, NoSources, ConflictPolicy.Overwrite, progress, CancellationToken.None);
+
+        Assert.Equal(2, r.Restored);
+        Assert.Equal(0, r.Skipped);
+        Assert.Empty(r.Failures);
+        Assert.Equal("12345", File.ReadAllText(Path.Combine(root, "Documents", "a", "b.txt")));
+        Assert.Equal("xyz", File.ReadAllText(Path.Combine(root, "Pictures", "c.jpg")));
+        Assert.Equal(new[] { 1, 2 }, progress.Reports);
+        Assert.Contains(log.Entries, e => e.Level == "INFO" && e.Module == "restore");
+        // 保存先側は読むだけ。
+        Assert.Equal("12345", File.ReadAllText(a.FullPath));
+    }
+
+    [Fact]
+    public async Task ToOriginal_Overwrite_ReplacesExisting()
+    {
+        var dest = TestDir.New();
+        var src = TestDir.New();
+        Write(Path.Combine(src, "sub", "a.txt"), "old");
+        var a = Backup(dest, "Documents", @"sub\a.txt", "new content");
+        var sources = new Dictionary<string, string> { ["Documents"] = src };
+
+        var r = await new RestoreRunner(new NullLogger()).RestoreAsync([a], RestoreMode.ToOriginal, null, sources, ConflictPolicy.Overwrite, null, CancellationToken.None);
+
+        Assert.Equal(1, r.Restored);
+        Assert.Equal(0, r.Skipped);
+        Assert.Empty(r.Failures);
+        Assert.Equal("new content", File.ReadAllText(Path.Combine(src, "sub", "a.txt")));
+    }
+
+    [Fact]
+    public async Task ToOriginal_SkipExisting_CountsSkipped()
+    {
+        var dest = TestDir.New();
+        var src = TestDir.New();
+        Write(Path.Combine(src, "a.txt"), "old");
+        var a = Backup(dest, "Documents", "a.txt", "new content");
+        var b = Backup(dest, "Documents", @"deep\b.txt", "bb");
+        var sources = new Dictionary<string, string> { ["Documents"] = src };
+        var progress = new RecordingProgress();
+
+        var r = await new RestoreRunner(new NullLogger()).RestoreAsync([a, b], RestoreMode.ToOriginal, null, sources, ConflictPolicy.SkipExisting, progress, CancellationToken.None);
+
+        Assert.Equal(1, r.Restored);
+        Assert.Equal(1, r.Skipped);
+        Assert.Empty(r.Failures);
+        Assert.Equal("old", File.ReadAllText(Path.Combine(src, "a.txt")));
+        Assert.Equal("bb", File.ReadAllText(Path.Combine(src, "deep", "b.txt")));
+        Assert.Equal(new[] { 1, 2 }, progress.Reports);
+    }
+
+    /// <summary>Review Focus 3: 元フォルダーの根が無い (外付けが外れている) → その表示名の項目はすべて失敗し、根を作らない。</summary>
+    [Fact]
+    public async Task ToOriginal_SourceRootMissing_FailsWithoutCreating()
+    {
+        var dest = TestDir.New();
+        var parent = TestDir.New();
+        var missingRoot = Path.Combine(parent, "no-such-drive", "Docs");
+        var fileRoot = Path.Combine(parent, "not-a-folder.txt");          // 根がフォルダーでない
+        File.WriteAllText(fileRoot, "x");
+        var a = Backup(dest, "Documents", @"a\b.txt", "1");
+        var c = Backup(dest, "Documents", "c.txt", "2");
+        var p = Backup(dest, "Pictures", "p.jpg", "3");
+        var sources = new Dictionary<string, string> { ["Documents"] = missingRoot, ["Pictures"] = fileRoot };
+        var log = new RecordingLogger();
+
+        var r = await new RestoreRunner(log).RestoreAsync([a, c, p], RestoreMode.ToOriginal, null, sources, ConflictPolicy.Overwrite, null, CancellationToken.None);
+
+        Assert.Equal(0, r.Restored);
+        Assert.Equal(0, r.Skipped);
+        Assert.Equal(3, r.Failures.Count);
+        Assert.All(r.Failures, f => Assert.Equal("元フォルダーが見つかりません", f.Error));
+        Assert.Equal(new[] { a, c, p }, r.Failures.Select(f => f.Entry));
+        AssertAbsent(missingRoot);
+        AssertAbsent(Path.Combine(parent, "no-such-drive"));
+        Assert.Equal(new[] { fileRoot }, Directory.GetFileSystemEntries(parent));
+        Assert.Equal("x", File.ReadAllText(fileRoot));
+        Assert.Equal(3, log.Entries.Count(e => e.Level == "WARN" && e.Module == "restore"));
+    }
+
+    [Fact]
+    public async Task ToOriginal_UnknownDisplayName_Fails()
+    {
+        var dest = TestDir.New();
+        var src = TestDir.New();
+        var known = Backup(dest, "Documents", "a.txt", "aa");
+        var unknown = Backup(dest, "Music", "m.mp3", "mm");
+        var sources = new Dictionary<string, string> { ["Documents"] = src };
+
+        var r = await new RestoreRunner(new NullLogger()).RestoreAsync([unknown, known], RestoreMode.ToOriginal, null, sources, ConflictPolicy.Overwrite, null, CancellationToken.None);
+
+        Assert.Equal(1, r.Restored);
+        var f = Assert.Single(r.Failures);
+        Assert.Same(unknown, f.Entry);
+        Assert.Equal("元の場所が設定にありません", f.Error);
+        Assert.Equal("aa", File.ReadAllText(Path.Combine(src, "a.txt")));
+    }
+
+    [Fact]
+    public async Task Restore_ReparsePointInTargetChain_Fails()
+    {
+        var dest = TestDir.New();
+        var src = TestDir.New();
+        var outside = TestDir.New();
+        var desk = TestDir.New();
+        var link = Path.Combine(src, "linked");
+        var root = Path.Combine(desk, "out");
+        var extractLink = Path.Combine(root, "Documents");
+        var throughLink = Backup(dest, "Documents", @"linked\inner\b.txt", "bb");
+        var fileLinkTarget = Path.Combine(outside, "target.txt");
+        File.WriteAllText(fileLinkTarget, "keep");
+        Directory.CreateDirectory(root);
+        var created = new List<string>();
+        try
+        {
+            foreach (var l in new[] { link, extractLink })
+            {
+                Junction.Create(l, outside);
+                created.Add(l);
+            }
+            var sources = new Dictionary<string, string> { ["Documents"] = src };
+            var runner = new RestoreRunner(new NullLogger());
+
+            var toOriginal = await runner.RestoreAsync([throughLink], RestoreMode.ToOriginal, null, sources, ConflictPolicy.Overwrite, null, CancellationToken.None);
+            var extract = await runner.RestoreAsync([throughLink], RestoreMode.Extract, root, NoSources, ConflictPolicy.Overwrite, null, CancellationToken.None);
+
+            Assert.Equal(0, toOriginal.Restored);
+            Assert.Equal("再解析ポイント", Assert.Single(toOriginal.Failures).Error);
+            Assert.Equal(0, extract.Restored);
+            Assert.Equal("再解析ポイント", Assert.Single(extract.Failures).Error);
+            AssertAbsent(Path.Combine(outside, "inner"));
+        }
+        finally
+        {
+            foreach (var l in created)
+                Junction.Remove(l);
+        }
+
+        Assert.Equal(new[] { fileLinkTarget }, Directory.GetFileSystemEntries(outside));
+        Assert.Equal("keep", File.ReadAllText(fileLinkTarget));
+    }
+
+    [Fact]
+    public async Task Restore_LongPath_270Chars()
+    {
+        var dest = TestDir.New();
+        var desk = TestDir.New();
+        var rel = Path.Combine(new string('a', 120), new string('b', 120), "report.txt");
+        var full = Path.Combine(dest, "PC-A", "Documents", rel);
+        Directory.CreateDirectory(@"\\?\" + Path.GetDirectoryName(full));
+        File.WriteAllText(@"\\?\" + full, "long");
+        var entry = new RestoreEntry(null, "Documents", rel, 4, DateTimeOffset.UtcNow, full);
+        var root = Path.Combine(desk, "out");
+        var target = Path.Combine(root, "Documents", rel);
+        Assert.True(target.Length > 270, $"パスの長さ: {target.Length}");
+
+        var r = await new RestoreRunner(new NullLogger()).RestoreAsync([entry], RestoreMode.Extract, root, NoSources, ConflictPolicy.Overwrite, null, CancellationToken.None);
+
+        Assert.Equal(1, r.Restored);
+        Assert.Empty(r.Failures);
+        Assert.Equal("long", File.ReadAllText(@"\\?\" + target));
+    }
+
+    [Fact]
+    public async Task Restore_CopyProducesWrongSize_IsFailure_NotRestored()
+    {
+        var dest = TestDir.New();
+        var desk = TestDir.New();
+        var a = Backup(dest, "Documents", "a.txt", "12345");
+        var root = Path.Combine(desk, "out");
+        var copies = 0;
+        void ShortCopy(string src, string dst, bool overwrite)
+        {
+            copies++;
+            File.WriteAllBytes(dst, [1, 2]);   // 成功を返すが、元より短い
+        }
+
+        var r = await new RestoreRunner(new NullLogger(), ShortCopy).RestoreAsync([a], RestoreMode.Extract, root, NoSources, ConflictPolicy.Overwrite, null, CancellationToken.None);
+
+        Assert.Equal(1, copies);
+        Assert.Equal(0, r.Restored);
+        var f = Assert.Single(r.Failures);
+        Assert.Same(a, f.Entry);
+        Assert.Equal("コピー後の確認で大きさが一致しません", f.Error);
+    }
+
+    [Fact]
+    public void CountConflicts_CountsExistingOnly()
+    {
+        var dest = TestDir.New();
+        var src = TestDir.New();
+        var parent = TestDir.New();
+        Write(Path.Combine(src, "a.txt"), "old");
+        Write(Path.Combine(src, "sub", "c.txt"), "old");
+        var entries = new[]
+        {
+            Backup(dest, "Documents", "a.txt", "1"),          // 有る
+            Backup(dest, "Documents", @"sub\c.txt", "1"),     // 有る
+            Backup(dest, "Documents", "b.txt", "1"),          // 無い
+            Backup(dest, "Music", "a.txt", "1"),              // 表示名が設定に無い (後で失敗する)
+            Backup(dest, "Pictures", "a.txt", "1"),           // 元の根が無い
+        };
+        var sources = new Dictionary<string, string>
+        {
+            ["Documents"] = src,
+            ["Pictures"] = Path.Combine(parent, "no-such-root"),
+        };
+
+        Assert.Equal(2, new RestoreRunner(new NullLogger()).CountConflicts(entries, sources));
+        AssertAbsent(Path.Combine(parent, "no-such-root"));
+    }
+
+    [Fact]
+    public void ExtractRoot_IsInvariant_UnderJapaneseCalendar()
+    {
+        // CurrentCulture はこのスレッドだけの値だが、他のテストに残さないよう必ず戻す。
+        var original = CultureInfo.CurrentCulture;
+        try
+        {
+            CultureInfo.CurrentCulture = new CultureInfo("ja-JP") { DateTimeFormat = { Calendar = new JapaneseCalendar() } };
+            var now = new DateTimeOffset(2026, 11, 1, 9, 5, 7, TimeSpan.FromHours(9));
+            Assert.Equal(@"C:\Users\u\Desktop\復元\20261101-090507", RestoreRunner.ExtractRoot(@"C:\Users\u\Desktop", now));
+        }
+        finally { CultureInfo.CurrentCulture = original; }
+    }
+
+    /// <summary>
+    /// 現在の複製と旧版の同じ相対パスを一緒に選ぶと、復元先が同じになる。後の 1 件が先の 1 件を黙って上書きし、
+    /// 復元の件数がファイルの数より多くなる (§7-5) ので、同じ先を指す項目はどれも書かずに失敗にする。
+    /// </summary>
+    [Fact]
+    public async Task Restore_SameTargetTwiceInSelection_FailsAll()
+    {
+        var dest = TestDir.New();
+        var desk = TestDir.New();
+        var current = Backup(dest, "Documents", "a.txt", "current");
+        var oldFull = Path.Combine(dest, "PC-A", "_deleted", "20261020", "Documents", "a.txt");
+        Write(oldFull, "old");
+        var old = new RestoreEntry(new DateOnly(2026, 10, 20), "Documents", "A.TXT", 3, DateTimeOffset.UtcNow, oldFull);
+        var other = Backup(dest, "Documents", "b.txt", "bb");
+        var root = Path.Combine(desk, "out");
+
+        var r = await new RestoreRunner(new NullLogger()).RestoreAsync([current, other, old], RestoreMode.Extract, root, NoSources, ConflictPolicy.Overwrite, null, CancellationToken.None);
+
+        Assert.Equal(1, r.Restored);
+        Assert.Equal(new[] { current, old }, r.Failures.Select(f => f.Entry));
+        Assert.All(r.Failures, f => Assert.Equal("同じ復元先を指す項目がほかにも選ばれています", f.Error));
+        AssertAbsent(Path.Combine(root, "Documents", "a.txt"));
+        Assert.Equal("bb", File.ReadAllText(Path.Combine(root, "Documents", "b.txt")));
+    }
+}
