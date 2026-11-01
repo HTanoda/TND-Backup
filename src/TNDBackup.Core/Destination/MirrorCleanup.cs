@@ -186,20 +186,28 @@ public sealed class MirrorCleanup(ILogger log)
     /// 削除が返った後に、OS が「無い」と答えたものだけを Deleted に数える。
     /// 保存先の目印は、パスの検証の後、削除を始める直前に照合する (一覧を見て選ぶ間にドライブの差し替えや
     /// ドライブ文字の割り当て変更が起きても、同じ形のパスをした別の保存先の複製を消さないため)。
+    /// 2 件目からは各件の直前にも照合し、一致しない・確かめられないときはその件と残りを Failures に入れて止める
+    /// (消している間の差し替えに備える。既に消した分は Deleted のまま)。
     /// </summary>
     /// <exception cref="ArgumentException">machineName が不正、または検証に通らないパスが含まれる (何も消していない)。</exception>
     /// <exception cref="MarkerVerificationException">保存先の目印が settings.MarkerId と一致しない・無い・壊れている (何も消していない)。</exception>
     /// <exception cref="IOException">目印を読めなかった (切断など。元の例外のまま。何も消していない)。</exception>
     /// <exception cref="OperationCanceledException">取り消された (それまでに消したものは消えたまま。件数はログに残す)。</exception>
     public CleanupResult Delete(DestinationSettings settings, string machineName, IReadOnlyList<string> directories, CancellationToken ct = default)
+        => Delete(settings, machineName, directories, ct, verifyOverride: null);
+
+    /// <param name="verifyOverride">テスト用: 目印の照合 (呼ばれるたびに結果を返す)。null なら DestinationMarker.Verify。</param>
+    internal CleanupResult Delete(DestinationSettings settings, string machineName, IReadOnlyList<string> directories, CancellationToken ct,
+        Func<MarkerVerification>? verifyOverride)
     {
+        var verify = verifyOverride ?? (() => DestinationMarker.Verify(settings.Path, settings.MarkerId));
         var layout = new DestinationLayout(settings.Path, machineName);
         var rawRoot = Path.TrimEndingDirectorySeparator(layout.MachineRoot);
         var root = Normalize(rawRoot, nameof(settings));
         var targets = directories.Select(d => (Given: d, Validated: ValidateTarget(root, rawRoot, d))).ToList();
 
         // 照合は検証の後、削除の直前に 1 回だけ (ここより前で照合すると、検証の時間だけ削除から遠くなる)
-        var verification = DestinationMarker.Verify(settings.Path, settings.MarkerId);
+        var verification = verify();
         if (verification != MarkerVerification.Ok)
         {
             log.Warn(Module, $"保存先の目印が一致しないため、削除を行いませんでした: {settings.Path} ({verification})");
@@ -208,10 +216,25 @@ public sealed class MirrorCleanup(ILogger log)
 
         var deleted = 0;
         var failures = new List<(string Path, string Error)>();
-        foreach (var (given, (target, segments)) in targets)
+        for (var i = 0; i < targets.Count; i++)
         {
+            var (given, (target, segments)) = targets[i];
             if (ct.IsCancellationRequested)
                 Cancelled(deleted, ct);
+
+            // 2 件目からは各件の直前にも照合する (1 件目は上の照合がその直前)。一致しなければこの件と残りを消さずに止める
+            // (既に消した分は Deleted のまま)。照合が投げた (切断など) ときも消す側に倒さず止める。
+            if (i > 0)
+            {
+                var stop = Reverify(verify, settings.Path);
+                if (stop is not null)
+                {
+                    for (var j = i; j < targets.Count; j++)
+                        failures.Add((targets[j].Given, stop));
+                    log.Warn(Module, $"{stop}: 残り {targets.Count - i} 件を削除していません ({settings.Path})");
+                    break;
+                }
+            }
 
             var blocked = CheckPath(root, segments, out var absent);
             if (absent)
@@ -266,6 +289,27 @@ public sealed class MirrorCleanup(ILogger log)
 
         log.Info(Module, $"対象から外れた複製の整理: {deleted} 件を削除、{failures.Count} 件を削除できませんでした");
         return new CleanupResult(deleted, failures);
+    }
+
+    internal const string MarkerChangedMidway = "保存先の目印が一致しないため中止しました";
+    internal const string MarkerUnreadableMidway = "保存先の目印を確かめられないため中止しました";
+
+    /// <summary>途中の照合。Ok なら null、それ以外は残りを止める理由 (一致しない / 確かめられない)。</summary>
+    string? Reverify(Func<MarkerVerification> verify, string destination)
+    {
+        try
+        {
+            var verification = verify();
+            if (verification == MarkerVerification.Ok)
+                return null;
+            log.Warn(Module, $"保存先の目印が途中で一致しなくなりました: {destination} ({verification})");
+            return MarkerChangedMidway;
+        }
+        catch (Exception e)
+        {
+            log.Warn(Module, $"保存先の目印を途中で確かめられませんでした: {destination} ({e.Message})");
+            return MarkerUnreadableMidway;
+        }
     }
 
     void Cancelled(int deleted, CancellationToken ct)

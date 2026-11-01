@@ -303,4 +303,33 @@ public class MirrorCleanupTests
 
         Assert.Throws<ArgumentException>(() => new MirrorCleanup(new NullLogger()).Delete(settings, Machine, [layout.DeletedRoot]));
     }
+
+    [Fact]
+    public void Delete_MarkerChangesMidway_StopsBeforeNextItem_AndReportsTheRest()
+    {
+        // 1 件目を消した後にドライブが差し替えられた: 2 件目の直前の照合で止め、2 件目と残りは消さない
+        var layout = NewLayout(out _);
+        var a = Path.Combine(layout.MachineRoot, "Old");
+        var b = Path.Combine(layout.MachineRoot, "Older");
+        var c = Path.Combine(layout.MachineRoot, "Docs", "node_modules");
+        foreach (var d in new[] { a, b, c }) Directory.CreateDirectory(d);
+        var answers = new Queue<MarkerVerification>([MarkerVerification.Ok, MarkerVerification.Mismatch]);
+        var calls = 0;
+        MarkerVerification Verify()
+        {
+            calls++;
+            return answers.Count > 0 ? answers.Dequeue() : MarkerVerification.Mismatch;
+        }
+        var log = new RecordingLogger();
+
+        var result = new MirrorCleanup(log).Delete(SettingsFor(layout), Machine, [a, b, c], CancellationToken.None, Verify);
+
+        Assert.Equal(2, calls);
+        Assert.Equal(1, result.Deleted);
+        Assert.False(Directory.Exists(a));
+        Assert.Equal(new[] { b, c }, result.Failures.Select(f => f.Path));
+        Assert.All(result.Failures, f => Assert.Equal("保存先の目印が一致しないため中止しました", f.Error));
+        Assert.True(Directory.Exists(b));
+        Assert.True(Directory.Exists(c));
+    }
 }
