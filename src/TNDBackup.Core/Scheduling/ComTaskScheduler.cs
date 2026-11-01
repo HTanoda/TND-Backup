@@ -20,7 +20,7 @@ public sealed class ComTaskScheduler(ILogger log, string taskName = TaskXml.Task
     const int TaskCreateOrUpdate = 6;        // TASK_CREATE_OR_UPDATE
     const int TaskLogonInteractiveToken = 3; // TASK_LOGON_INTERACTIVE_TOKEN
 
-    public TaskStatus Query()
+    public ScheduledTaskStatus Query()
     {
         object? service = null, folder = null, task = null;
         try
@@ -34,19 +34,19 @@ public sealed class ComTaskScheduler(ILogger log, string taskName = TaskXml.Task
             catch (Exception e) when (IsNotFound(e))
             {
                 // 「無い」と読むのは、スケジューラが明示的に「見つからない」と答えたときだけ。
-                return new TaskStatus(TaskStatusKind.NotRegistered, null, null, null);
+                return new ScheduledTaskStatus(TaskStatusKind.NotRegistered, null, null, null);
             }
 
             dynamic t = task;
             string xml = t.Xml;
             DateTime nextRunTime = t.NextRunTime;
-            return new TaskStatus(TaskStatusKind.Registered, TaskXml.TryParse(xml), ToNextRun(nextRunTime), null);
+            return new ScheduledTaskStatus(TaskStatusKind.Registered, TaskXml.TryParse(xml), ToNextRun(nextRunTime), null);
         }
         catch (Exception e)
         {
             // 見に行けなかったことを「無い」に潰さない。登録の有無は分からないとして返す。
             log.Warn(Module, $"予約の状態を読み取れませんでした: {e.GetType().Name}: {e.Message}");
-            return new TaskStatus(TaskStatusKind.Unavailable, null, null, e.Message);
+            return new ScheduledTaskStatus(TaskStatusKind.Unavailable, null, null, e.Message);
         }
         finally
         {
@@ -56,7 +56,7 @@ public sealed class ComTaskScheduler(ILogger log, string taskName = TaskXml.Task
         }
     }
 
-    public TaskStatus Register(TaskDefinition d)
+    public ScheduledTaskStatus Register(TaskDefinition d)
     {
         object? service = null, folder = null, registered = null;
         try
@@ -92,7 +92,7 @@ public sealed class ComTaskScheduler(ILogger log, string taskName = TaskXml.Task
         return status;
     }
 
-    public TaskStatus Unregister()
+    public ScheduledTaskStatus Unregister()
     {
         object? service = null, folder = null;
         try
@@ -106,7 +106,7 @@ public sealed class ComTaskScheduler(ILogger log, string taskName = TaskXml.Task
             catch (Exception e) when (IsNotFound(e))
             {
                 // もともと無い。解除は冪等。
-                return new TaskStatus(TaskStatusKind.NotRegistered, null, null, null);
+                return new ScheduledTaskStatus(TaskStatusKind.NotRegistered, null, null, null);
             }
         }
         catch (Exception e)
@@ -155,7 +155,7 @@ public sealed class ComTaskScheduler(ILogger log, string taskName = TaskXml.Task
     /// <summary>
     /// GetTask / DeleteTask の例外が「そのタスクは無い」(HRESULT 0x80070002) か。
     /// 実行時は COM の HRESULT を対応する .NET の例外に置き換えるので、0x80070002 は COMException ではなく
-    /// FileNotFoundException として届く (.NET 10 で実測)。型はその 2 つに限り、判定は HRESULT で行う。
+    /// FileNotFoundException として届く (.NET 10 で GetTask・DeleteTask の両方を実測)。型はその 2 つに限り、判定は HRESULT で行う。
     /// それ以外 (権限・サービス停止など) は「無い」と読まない。
     /// </summary>
     static bool IsNotFound(Exception e)

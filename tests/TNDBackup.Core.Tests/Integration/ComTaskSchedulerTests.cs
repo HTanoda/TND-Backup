@@ -25,6 +25,8 @@ public class ComTaskSchedulerTests
             Assert.NotNull(reg.NextRun);
             Assert.Equal(TaskStatusKind.NotRegistered, s.Unregister().Kind);
             Assert.Equal(TaskStatusKind.NotRegistered, s.Query().Kind);
+            // 冪等: 無いタスクの解除は DeleteTask の「見つからない」を NotRegistered と読む (例外にしない)。
+            Assert.Equal(TaskStatusKind.NotRegistered, s.Unregister().Kind);
         }
         finally { try { s.Unregister(); } catch { } }
     }
