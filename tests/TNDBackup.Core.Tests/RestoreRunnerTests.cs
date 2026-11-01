@@ -233,6 +233,53 @@ public class RestoreRunnerTests
         Assert.Equal("コピー後の確認で大きさが一致しません", f.Error);
     }
 
+    /// <summary>
+    /// 先のファイル本体を見に行けない (切断・アクセス拒否) ものは「飛ばした」(在ると確かめた) にせず失敗にし、書かない。
+    /// 差し込みは先のファイル本体の属性の読み取りだけ (鎖と元の根は実際の File.GetAttributes)。
+    /// </summary>
+    [Fact]
+    public async Task SkipExisting_UnreadableTarget_IsFailure_NotSkipped()
+    {
+        var dest = TestDir.New();
+        var src = TestDir.New();
+        var unreadable = Backup(dest, "Documents", "cut.txt", "1");
+        var exists = Backup(dest, "Documents", "there.txt", "2");
+        var missing = Backup(dest, "Documents", "new.txt", "3");
+        var sources = new Dictionary<string, string> { ["Documents"] = src };
+        var copied = new List<string>();
+        var probed = new List<string>();
+        FileAttributes TargetAttributes(string path)
+        {
+            probed.Add(path);
+            return Path.GetFileName(path) switch
+            {
+                "cut.txt" => throw new IOException("ネットワーク名が見つかりません (差し込み)"),
+                "there.txt" => FileAttributes.Normal,
+                _ => File.GetAttributes(path),
+            };
+        }
+        void Copy(string from, string to, bool overwrite)
+        {
+            copied.Add(Path.GetFileName(to));
+            File.Copy(from, to, overwrite);
+        }
+
+        var r = await new RestoreRunner(new NullLogger(), Copy, TargetAttributes)
+            .RestoreAsync([unreadable, exists, missing], RestoreMode.ToOriginal, null, sources, ConflictPolicy.SkipExisting, null, CancellationToken.None);
+
+        Assert.Equal(1, r.Skipped);                         // there.txt だけ (差し込みでも普通の経路は壊れない)
+        Assert.Equal(1, r.Restored);
+        var f = Assert.Single(r.Failures);
+        Assert.Same(unreadable, f.Entry);
+        Assert.StartsWith("復元先を見に行けません: ", f.Error);
+        Assert.Contains("差し込み", f.Error);
+        Assert.Equal(new[] { "new.txt" }, copied);
+        Assert.Equal(new[] { "cut.txt", "there.txt", "new.txt" }, probed.Select(Path.GetFileName));
+        AssertAbsent(Path.Combine(src, "cut.txt"));
+        AssertAbsent(Path.Combine(src, "there.txt"));
+        Assert.Equal("3", File.ReadAllText(Path.Combine(src, "new.txt")));
+    }
+
     [Fact]
     public void CountConflicts_CountsExistingOnly()
     {

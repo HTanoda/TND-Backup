@@ -12,7 +12,7 @@ public enum RestoreMode { Extract, ToOriginal }
 public enum ConflictPolicy { Overwrite, SkipExisting }
 
 /// <param name="Restored">コピーし、先の大きさが元と一致することを確かめた数。</param>
-/// <param name="Skipped">先に在ったので SkipExisting で飛ばした数 (見に行けなかった先も「在る」として飛ばす)。</param>
+/// <param name="Skipped">先に在ると確かめたので SkipExisting で飛ばした数。</param>
 /// <param name="Failures">復元できなかった項目と理由。</param>
 public sealed record RestoreResult(int Restored, int Skipped, IReadOnlyList<(RestoreEntry Entry, string Error)> Failures);
 
@@ -23,6 +23,7 @@ public sealed record RestoreResult(int Restored, int Skipped, IReadOnlyList<(Res
 /// - 先の親フォルダーの鎖のうち既に在るもの (Extract は extractRoot 自身も含む。ToOriginal の元の根そのものは利用者が
 ///   設定したフォルダーなので含めない) と、先のファイル本体が実リンク (FolderSizeEstimator.IsRealLink の規則) なら書かない。
 /// - ToOriginal で元の根が無い・フォルダーでない・見に行けないときは、その表示名の項目をすべて失敗にし、何も作らない。
+/// - 先のファイル本体を見に行けないときは、上書きの方針によらずその項目を失敗にして書かない (Skipped には数えない)。
 /// - 存在の判定は例外の種類で行う: FileNotFound / DirectoryNotFound だけを「無い」と読む。
 /// - コピーが成功を返しても、先の大きさがコピー直前の元の大きさと一致すると確かめるまで復元したと数えない (§7-5)。
 /// 全ファイル操作は \\?\ 付きのパスで行う (260 文字超と、末尾の空白・ピリオドを持つ名前)。
@@ -41,17 +42,24 @@ public sealed class RestoreRunner
     internal const string SizeMismatch = "コピー後の確認で大きさが一致しません";
     internal const string InvalidPath = "復元先のパスが正しくありません";
     internal const string DuplicateTarget = "同じ復元先を指す項目がほかにも選ばれています";
+    internal const string TargetUnreadable = "復元先を見に行けません";
 
     private readonly ILogger _log;
     private readonly Action<string, string, bool> _copy;
+    private readonly Func<string, FileAttributes> _targetAttributes;
 
     public RestoreRunner(ILogger log) : this(log, static (src, dst, overwrite) => File.Copy(src, dst, overwrite)) { }
 
-    /// <summary>テスト用: コピー (既定は File.Copy(src, dst, overwrite)。どちらも \\?\ 付きのパス) を差し替える。</summary>
-    internal RestoreRunner(ILogger log, Action<string, string, bool> copy)
+    /// <summary>
+    /// テスト用: コピー (既定は File.Copy(src, dst, overwrite)。どちらも \\?\ 付きのパス) と、先のファイル本体の属性の読み取り
+    /// (既定は File.GetAttributes。\\?\ 付きのパス) を差し替える。読み取りの差し替えは先のファイル本体だけに効き、
+    /// 親フォルダーの鎖と元の根の確認は常に実際の File.GetAttributes で行う。投げた例外の分類 (無い / 見に行けない) は本番と同じ。
+    /// </summary>
+    internal RestoreRunner(ILogger log, Action<string, string, bool> copy, Func<string, FileAttributes>? targetAttributes = null)
     {
         _log = log;
         _copy = copy;
+        _targetAttributes = targetAttributes ?? File.GetAttributes;
     }
 
     /// <summary>&lt;desktop&gt;\復元\yyyyMMdd-HHmmss (InvariantCulture。和暦の PC でも西暦の数字)。</summary>
@@ -71,7 +79,7 @@ public sealed class RestoreRunner
         foreach (var entry in entries)
         {
             var target = ResolveOriginal(entry, sourcePathsByDisplayName);
-            if (target.Error is null && Probe(LongPath.Extend(target.FilePath!)).State != EntryState.Missing)
+            if (target.Error is null && Probe(LongPath.Extend(target.FilePath!), _targetAttributes).State != EntryState.Missing)
                 count++;
         }
         return count;
@@ -185,19 +193,26 @@ public sealed class RestoreRunner
 
         var file = target.FilePath!;
         var dst = LongPath.Extend(file);
-        var existing = Probe(dst);
-        if (existing.State != EntryState.Missing)
+        var existing = Probe(dst, _targetAttributes);
+        switch (existing.State)
         {
-            // 見に行けなかった先 (Unreadable) も「在る」と読む: 飛ばす方針なら書かない。上書きならコピーの例外が理由になる。
-            switch (conflicts)
-            {
-                case ConflictPolicy.SkipExisting:
-                    return Outcome.Skip;
-                case ConflictPolicy.Overwrite:
-                    if (existing.State == EntryState.Link)
-                        return Outcome.Failed(ReparsePoint);
-                    break;
-            }
+            case EntryState.Missing:
+                break;
+            case EntryState.Unreadable:
+                // 見に行けなかった先は、方針によらず失敗にして書かない。「飛ばした」(在ると確かめた) に数えない。
+                return Outcome.Failed($"{TargetUnreadable}: {existing.Error}");
+            case EntryState.Plain:
+            case EntryState.Link:
+                switch (conflicts)
+                {
+                    case ConflictPolicy.SkipExisting:
+                        return Outcome.Skip;
+                    case ConflictPolicy.Overwrite:
+                        if (existing.State == EntryState.Link)
+                            return Outcome.Failed(ReparsePoint);
+                        break;
+                }
+                break;
         }
 
         // 確かめに使う大きさは、走査の時点 (entry.Bytes) ではなくコピー直前の元の大きさ (走査の後に変わったファイルでも正しく照合する)。
@@ -299,12 +314,12 @@ public sealed class RestoreRunner
     /// 属性を見る。OS が「無い」と答えたときだけ Missing。再解析ポイントでリンク先を持つもの (実リンク) は Link。
     /// 再解析ポイントでリンク先を読めないものも、書く側に倒さず Link。それ以外の失敗は Unreadable (理由付き)。
     /// </summary>
-    private static EntryCheck Probe(string extendedPath)
+    private static EntryCheck Probe(string extendedPath, Func<string, FileAttributes>? getAttributes = null)
     {
         FileAttributes attributes;
         try
         {
-            attributes = File.GetAttributes(extendedPath);
+            attributes = getAttributes is null ? File.GetAttributes(extendedPath) : getAttributes(extendedPath);
         }
         catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException)
         {
