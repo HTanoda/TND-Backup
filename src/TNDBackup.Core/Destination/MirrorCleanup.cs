@@ -1,5 +1,6 @@
 using TNDBackup.Core.Logging;
 using TNDBackup.Core.Run;
+using TNDBackup.Core.Settings;
 
 namespace TNDBackup.Core.Destination;
 
@@ -13,7 +14,7 @@ public sealed record CleanupResult(int Deleted, IReadOnlyList<(string Path, stri
 /// <summary>
 /// 設定から外したバックアップ元の複製 (孤立した複製) と、後から除外したフォルダーの複製の残りを探して消す。
 /// 消してよいのは保存先の PC 名フォルダー (layout.MachineRoot) の配下だけで、_deleted と .tndbackup は対象外。
-/// 呼び出し側は、目印が settings と一致した保存先の layout だけを渡すこと (目印の照合はここではしない)。
+/// Delete は、パスの検証の後、削除を始める直前に保存先の目印を settings.MarkerId と照合し、一致しなければ何も消さない。
 /// 再解析ポイント (ジャンクション・シンボリックリンク) はたどらない: 実体が保存先の外にありうるため。
 /// </summary>
 public sealed class MirrorCleanup(ILogger log)
@@ -183,14 +184,27 @@ public sealed class MirrorCleanup(ILogger log)
     /// (正規化は末尾のドットを落とすので、Old. を消すつもりで隣の Old を消してしまう)。
     /// 途中 (MachineRoot を含む) に再解析ポイントがあるものは消さずに Failures へ。消す対象そのものが再解析ポイントならリンクだけを消す。
     /// 削除が返った後に、OS が「無い」と答えたものだけを Deleted に数える。
+    /// 保存先の目印は、パスの検証の後、削除を始める直前に照合する (一覧を見て選ぶ間にドライブの差し替えや
+    /// ドライブ文字の割り当て変更が起きても、同じ形のパスをした別の保存先の複製を消さないため)。
     /// </summary>
-    /// <exception cref="ArgumentException">検証に通らないパスが含まれる (何も消していない)。</exception>
+    /// <exception cref="ArgumentException">machineName が不正、または検証に通らないパスが含まれる (何も消していない)。</exception>
+    /// <exception cref="MarkerVerificationException">保存先の目印が settings.MarkerId と一致しない・無い・壊れている (何も消していない)。</exception>
+    /// <exception cref="IOException">目印を読めなかった (切断など。元の例外のまま。何も消していない)。</exception>
     /// <exception cref="OperationCanceledException">取り消された (それまでに消したものは消えたまま。件数はログに残す)。</exception>
-    public CleanupResult Delete(DestinationLayout layout, IReadOnlyList<string> directories, CancellationToken ct = default)
+    public CleanupResult Delete(DestinationSettings settings, string machineName, IReadOnlyList<string> directories, CancellationToken ct = default)
     {
+        var layout = new DestinationLayout(settings.Path, machineName);
         var rawRoot = Path.TrimEndingDirectorySeparator(layout.MachineRoot);
-        var root = Normalize(rawRoot, nameof(layout));
+        var root = Normalize(rawRoot, nameof(settings));
         var targets = directories.Select(d => (Given: d, Validated: ValidateTarget(root, rawRoot, d))).ToList();
+
+        // 照合は検証の後、削除の直前に 1 回だけ (ここより前で照合すると、検証の時間だけ削除から遠くなる)
+        var verification = DestinationMarker.Verify(settings.Path, settings.MarkerId);
+        if (verification != MarkerVerification.Ok)
+        {
+            log.Warn(Module, $"保存先の目印が一致しないため、削除を行いませんでした: {settings.Path} ({verification})");
+            throw new MarkerVerificationException(settings.Path, verification);
+        }
 
         var deleted = 0;
         var failures = new List<(string Path, string Error)>();

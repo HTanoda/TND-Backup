@@ -1,17 +1,31 @@
 using TNDBackup.Core.Destination;
 using TNDBackup.Core.Logging;
+using TNDBackup.Core.Settings;
 using TNDBackup.Core.Tests.Fakes;
 
 namespace TNDBackup.Core.Tests;
 
 public class MirrorCleanupTests
 {
+    const string Machine = "PC-A";
+
+    /// <summary>目印のある保存先 (baseDir\dest) と、その PC-A フォルダー。</summary>
     static DestinationLayout NewLayout(out string baseDir)
     {
         baseDir = TestDir.New();
-        var layout = new DestinationLayout(Path.Combine(baseDir, "dest"), "PC-A");
+        var dest = Path.Combine(baseDir, "dest");
+        Directory.CreateDirectory(dest);
+        DestinationMarker.Create(dest, Machine, "0.1.0");
+        var layout = new DestinationLayout(dest, Machine);
         Directory.CreateDirectory(layout.MachineRoot);
         return layout;
+    }
+
+    /// <summary>layout の保存先の目印を指す settings (照合が一致する)。</summary>
+    static DestinationSettings SettingsFor(DestinationLayout layout)
+    {
+        var dest = Path.GetDirectoryName(layout.MachineRoot)!;
+        return new DestinationSettings(dest, DestinationMarker.TryRead(dest)!.Id);
     }
 
     static List<string> Sorted(IEnumerable<string> paths)
@@ -114,9 +128,9 @@ public class MirrorCleanupTests
         var outside = Path.Combine(baseDir, "dest", "PC-AB", "Docs");   // PC-A の前方一致だが別のフォルダー
         foreach (var d in new[] { a, b, outside }) Directory.CreateDirectory(d);
 
-        Assert.Throws<ArgumentException>(() => new MirrorCleanup(new NullLogger()).Delete(layout, [a, b, outside]));
-        Assert.Throws<ArgumentException>(() => new MirrorCleanup(new NullLogger()).Delete(layout, [a, layout.MachineRoot]));
-        Assert.Throws<ArgumentException>(() => new MirrorCleanup(new NullLogger()).Delete(layout, [a, Path.Combine(layout.MachineRoot, "Docs", "..", "..", "PC-AB")]));
+        Assert.Throws<ArgumentException>(() => new MirrorCleanup(new NullLogger()).Delete(SettingsFor(layout), Machine, [a, b, outside]));
+        Assert.Throws<ArgumentException>(() => new MirrorCleanup(new NullLogger()).Delete(SettingsFor(layout), Machine, [a, layout.MachineRoot]));
+        Assert.Throws<ArgumentException>(() => new MirrorCleanup(new NullLogger()).Delete(SettingsFor(layout), Machine, [a, Path.Combine(layout.MachineRoot, "Docs", "..", "..", "PC-AB")]));
 
         Assert.True(Directory.Exists(a));
         Assert.True(Directory.Exists(b));
@@ -133,10 +147,10 @@ public class MirrorCleanupTests
         Directory.CreateDirectory(marker);
         var cleanup = new MirrorCleanup(new NullLogger());
 
-        Assert.Throws<ArgumentException>(() => cleanup.Delete(layout, [layout.DeletedRoot]));
-        Assert.Throws<ArgumentException>(() => cleanup.Delete(layout, [day]));
-        Assert.Throws<ArgumentException>(() => cleanup.Delete(layout, [Path.Combine(layout.MachineRoot, "_DELETED")]));
-        Assert.Throws<ArgumentException>(() => cleanup.Delete(layout, [marker]));
+        Assert.Throws<ArgumentException>(() => cleanup.Delete(SettingsFor(layout), Machine, [layout.DeletedRoot]));
+        Assert.Throws<ArgumentException>(() => cleanup.Delete(SettingsFor(layout), Machine, [day]));
+        Assert.Throws<ArgumentException>(() => cleanup.Delete(SettingsFor(layout), Machine, [Path.Combine(layout.MachineRoot, "_DELETED")]));
+        Assert.Throws<ArgumentException>(() => cleanup.Delete(SettingsFor(layout), Machine, [marker]));
 
         Assert.True(Directory.Exists(day));
         Assert.True(Directory.Exists(marker));
@@ -157,7 +171,7 @@ public class MirrorCleanupTests
         File.SetAttributes(ro, FileAttributes.ReadOnly);
         var log = new RecordingLogger();
 
-        var result = new MirrorCleanup(log).Delete(layout, [mirror]);
+        var result = new MirrorCleanup(log).Delete(SettingsFor(layout), Machine, [mirror]);
 
         Assert.Equal(1, result.Deleted);
         Assert.Empty(result.Failures);
@@ -188,7 +202,7 @@ public class MirrorCleanupTests
         var orphanLink = Path.Combine(layout.MachineRoot, "Old");
         Junction.Create(orphanLink, outside2);              // 消す対象そのものがジャンクション: リンクだけを消す
 
-        var result = new MirrorCleanup(new NullLogger()).Delete(layout, [mirror, orphanLink]);
+        var result = new MirrorCleanup(new NullLogger()).Delete(SettingsFor(layout), Machine, [mirror, orphanLink]);
 
         Assert.Equal(2, result.Deleted);
         Assert.Empty(result.Failures);
@@ -214,7 +228,7 @@ public class MirrorCleanupTests
         Junction.Create(link, outside);
         try
         {
-            var result = new MirrorCleanup(new NullLogger()).Delete(layout, [Path.Combine(link, "sub")]);
+            var result = new MirrorCleanup(new NullLogger()).Delete(SettingsFor(layout), Machine, [Path.Combine(link, "sub")]);
 
             Assert.Equal(0, result.Deleted);
             var failure = Assert.Single(result.Failures);
@@ -238,10 +252,55 @@ public class MirrorCleanupTests
         Directory.CreateDirectory(sibling);
         File.WriteAllText(Path.Combine(sibling, "f.txt"), "v");
 
-        var result = new MirrorCleanup(new NullLogger()).Delete(layout, [dotted]);
+        var result = new MirrorCleanup(new NullLogger()).Delete(SettingsFor(layout), Machine, [dotted]);
 
         Assert.Equal(1, result.Deleted);
         Assert.False(Path.Exists(@"\\?\" + dotted));
         Assert.Equal("v", File.ReadAllText(Path.Combine(sibling, "f.txt")));
+    }
+
+    [Fact]
+    public void Delete_MarkerIdMismatch_Throws_AndDeletesNothing()
+    {
+        // 一覧を見ている間にドライブが差し替えられた: 同じ形のパスだが、目印は別の保存先のもの
+        var layout = NewLayout(out _);
+        var a = Path.Combine(layout.MachineRoot, "Old");
+        var b = Path.Combine(layout.MachineRoot, "Docs", "node_modules");
+        foreach (var d in new[] { a, b }) Directory.CreateDirectory(d);
+        var settings = SettingsFor(layout) with { MarkerId = Guid.NewGuid() };
+
+        var e = Assert.Throws<MarkerVerificationException>(() => new MirrorCleanup(new NullLogger()).Delete(settings, Machine, [a, b]));
+
+        Assert.Equal(MarkerVerification.Mismatch, e.Result);
+        Assert.True(Directory.Exists(a));
+        Assert.True(Directory.Exists(b));
+    }
+
+    [Fact]
+    public void Delete_NoMarker_Throws_AndDeletesNothing()
+    {
+        var baseDir = TestDir.New();
+        var dest = Path.Combine(baseDir, "dest");
+        var layout = new DestinationLayout(dest, Machine);
+        var a = Path.Combine(layout.MachineRoot, "Old");
+        var b = Path.Combine(layout.MachineRoot, "Docs", "node_modules");
+        foreach (var d in new[] { a, b }) Directory.CreateDirectory(d);   // 目印は作らない
+
+        var e = Assert.Throws<MarkerVerificationException>(
+            () => new MirrorCleanup(new NullLogger()).Delete(new DestinationSettings(dest, Guid.NewGuid()), Machine, [a, b]));
+
+        Assert.Equal(MarkerVerification.Missing, e.Result);
+        Assert.True(Directory.Exists(a));
+        Assert.True(Directory.Exists(b));
+    }
+
+    [Fact]
+    public void Delete_InvalidPath_IsRejectedBeforeMarkerCheck()
+    {
+        // パスの検証が先 (目印が一致しなくても、渡し方の誤りは ArgumentException で知らせる)
+        var layout = NewLayout(out _);
+        var settings = SettingsFor(layout) with { MarkerId = Guid.NewGuid() };
+
+        Assert.Throws<ArgumentException>(() => new MirrorCleanup(new NullLogger()).Delete(settings, Machine, [layout.DeletedRoot]));
     }
 }
