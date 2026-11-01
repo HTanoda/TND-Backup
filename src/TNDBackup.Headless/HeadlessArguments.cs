@@ -63,6 +63,36 @@ public sealed record HeadlessArguments(bool DryRun, bool Force, bool OverrideGua
         return new HeadlessArguments(dryRun, force, overrideGuard, dataRoot);
     }
 
+    /// <summary>トーストのクリックで Windows が付ける引数の頭 (後ろは通知の識別情報)。</summary>
+    public const string NotificationActivatedPrefix = "----AppNotificationActivated:";
+
+    /// <summary>
+    /// アプリが閉じているときにトーストがクリックされて起動されたか (配布物の exe は画面を出す)。
+    /// 通知のアクティベーターは <c>CLSID\{…}\LocalServer32</c> に <c>"&lt;exe&gt;" ----AppNotificationActivated:</c> として
+    /// 登録され、COM が LocalServer32 を起動するときは <c>-Embedding</c> を足すことがある。そのため
+    /// 「頭の引数が 1 つ以上あり、ほかはすべて頭の引数か -Embedding / /Embedding (大文字小文字を問わない)」を真とする。
+    /// 頭そのものは Windows が付ける綴りどおりに序数比較する。
+    /// </summary>
+    public static bool IsNotificationLaunch(IReadOnlyList<string> args)
+    {
+        ArgumentNullException.ThrowIfNull(args);
+        var sawPrefix = false;
+        foreach (var arg in args)
+        {
+            if (arg.StartsWith(NotificationActivatedPrefix, StringComparison.Ordinal))
+            {
+                sawPrefix = true;
+            }
+            else if (!string.Equals(arg, "-Embedding", StringComparison.OrdinalIgnoreCase)
+                     && !string.Equals(arg, "/Embedding", StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+        }
+
+        return sawPrefix;
+    }
+
     static bool IsValue(string arg) => !string.IsNullOrWhiteSpace(arg) && !arg.StartsWith("--", StringComparison.Ordinal);
 
     /// <summary>

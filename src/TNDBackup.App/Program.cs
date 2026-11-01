@@ -19,7 +19,8 @@ namespace TNDBackup.App;
 /// <item><c>--unregister-task</c> (アンインストーラー): 予約を解除して 0。失敗してもアンインストールを止めない。</item>
 /// <item><c>--unregister-notifications</c> (アンインストーラー): 通知の登録を消して 0 (<see cref="NotificationRegistration"/>)。
 /// 失敗してもアンインストールを止めない。</item>
-/// <item>引数なし、または Windows がトーストのクリックで付ける <c>----AppNotificationActivated:…</c> だけ: 画面を出す
+/// <item>引数なし、または Windows がトーストのクリックで付ける <c>----AppNotificationActivated:…</c> (と COM の
+/// <c>-Embedding</c>) だけ (<see cref="HeadlessArguments.IsNotificationLaunch"/>): 画面を出す
 /// (2 つ目の起動は 1 つ目を前に出して 0 で終わる)。</item>
 /// <item>それ以外の引数: 使い方を出して 2。</item>
 /// </list>
@@ -30,12 +31,6 @@ namespace TNDBackup.App;
 public static class Program
 {
     private const string ExeName = "TNDBackup.exe";
-
-    /// <summary>
-    /// アプリが閉じているときにトーストがクリックされると、Windows は exe をこの頭の引数 (中身は通知の識別情報) で起動する。
-    /// 使い方の誤りとして弾くと、クリックで画面が開かない。
-    /// </summary>
-    private const string NotificationActivatedPrefix = "----AppNotificationActivated:";
 
     [STAThread]
     public static int Main(string[] args)
@@ -55,7 +50,9 @@ public static class Program
             return NotificationRegistration.UnregisterAll();
         }
 
-        if (!args.All(a => a.StartsWith(NotificationActivatedPrefix, StringComparison.Ordinal)))
+        // アプリが閉じているときにトーストがクリックされると、Windows は exe を通知の引数 (と COM の -Embedding) で起動する。
+        // 使い方の誤りとして弾くと、クリックで画面が開かない。
+        if (args.Length > 0 && !HeadlessArguments.IsNotificationLaunch(args))
         {
             UseUtf8Console();
             Console.Out.WriteLine(HeadlessArguments.Usage(ExeName));
@@ -70,40 +67,34 @@ public static class Program
         using var headlessLock = HeadlessLock.TryAcquire();
         UseUtf8Console();
 
-        // 観測者のログは実行中はためておき、HeadlessRun が日次ログを閉じてから同じ置き場へ写す (DeferredLogger の説明)。
-        var deferred = new DeferredLogger();
-        var observer = new ToastObserver(new ToastSender(), deferred);
-        var exitCode = HeadlessRun.RunAsync(args, Console.Out, observer).GetAwaiter().GetResult();
-        WriteDeferredLog(args, deferred);
-        return exitCode;
+        // 観測者 (トースト) は HeadlessRun と同じデータの置き場のログに書く。DailyFileLogger は 1 行ごとに開いて閉じるので、
+        // HeadlessRun のロガーと同時に生きていても同じファイルへ順に書ける。
+        using var observerLog = CreateObserverLog(args);
+        var observer = new ToastObserver(new ToastSender(), (ILogger?)observerLog ?? new NullLogger());
+        return HeadlessRun.RunAsync(args, Console.Out, observer).GetAwaiter().GetResult();
     }
 
     /// <summary>
-    /// 観測者がためた行を、HeadlessRun と同じデータの置き場のログへ書く。置き場は HeadlessRun と同じ規則で決める
-    /// (<c>--data-root</c> があればそのフルパス、無ければ既定)。書けなくても終了コードは変えない。
+    /// 観測者のロガー。置き場は HeadlessRun と同じ規則で決める (<c>--data-root</c> があればそのフルパス、無ければ既定)。
+    /// 引数を読めない・置き場を作れないときは null (HeadlessRun が使い方か置き場の失敗を案内し、観測者は呼ばれない)。
     /// </summary>
-    private static void WriteDeferredLog(string[] args, DeferredLogger deferred)
+    private static DailyFileLogger? CreateObserverLog(string[] args)
     {
-        if (deferred.IsEmpty)
-        {
-            return;
-        }
-
         var parsed = HeadlessArguments.Parse(args);
         if (parsed is null)
         {
-            return;
+            return null;
         }
 
         try
         {
             var paths = parsed.DataRoot is null ? AppPaths.Default : new AppPaths(Path.GetFullPath(parsed.DataRoot));
-            using var log = new DailyFileLogger(paths.LogDir);
-            deferred.FlushTo(log);
+            return new DailyFileLogger(paths.LogDir);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
             Debug.WriteLine("[toast-log] " + ex.Message);
+            return null;
         }
     }
 

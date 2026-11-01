@@ -6,6 +6,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using TNDBackup.App.Services;
 using TNDBackup.App.Services.Notifications;
+using TNDBackup.Headless;
 
 namespace TNDBackup.App;
 
@@ -54,6 +55,14 @@ public partial class App : Application
         }
 
         InstallFatalHandlers(services);
+
+        // トーストのクリックで起動されたときは、実機で引数の形を確かめられるよう生の引数を 1 行残す
+        // (ここに来るのは通知の引数と COM の -Embedding だけで、個人情報は含まれない)。
+        var launchArgs = Environment.GetCommandLineArgs().Skip(1).ToArray();
+        if (HeadlessArguments.IsNotificationLaunch(launchArgs))
+        {
+            services.Log.Info(ToastModule, "通知のクリックで起動されました。引数: " + string.Join(" ", launchArgs));
+        }
 
         // 通知の受け口の登録は窓を作る前に行う (アプリが閉じているときのクリックで起動されたなら、そのクリックは
         // 登録の直後に届く)。クリックは UI スレッドに積むので、届いた時点で窓ができていなくても、実行されるのは

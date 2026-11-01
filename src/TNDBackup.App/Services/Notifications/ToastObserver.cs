@@ -13,7 +13,8 @@ namespace TNDBackup.App.Services.Notifications;
 /// <para>
 /// 登録 (<see cref="ToastSender.Register"/>) は最初のトーストを出す直前に 1 回だけ行う (画面なしのプロセスでも登録が要る)。
 /// 出すものが無い実行 (お試し実行を含む) では登録もしない。<b>解除はしない</b> (消すとクリックで exe を起動できなくなる)。
-/// 登録・表示の例外はそのまま投げる (HeadlessRun が詳細をログに書いて飲み込み、終了コードは変えない)。
+/// 登録の例外はそのまま投げる (HeadlessRun が詳細をログに書いて飲み込み、終了コードは変えない)。
+/// 表示の例外は 1 件ごとにログに書いて、残りの通知を続ける。
 /// </para>
 /// </summary>
 internal sealed class ToastObserver : IRunObserver
@@ -56,9 +57,17 @@ internal sealed class ToastObserver : IRunObserver
         foreach (var alert in alerts)
         {
             var (title, body) = ToastText.For(alert, report, settings);
-            _sender.Show(title, body);
-            // 表示されたかは確かめられないので「要求しました」と書く。
-            _log.Info(Module, $"通知の表示を要求しました ({alert.Kind}): {title}");
+            try
+            {
+                _sender.Show(title, body);
+                // 表示されたかは確かめられないので「要求しました」と書く。
+                _log.Info(Module, $"通知の表示を要求しました ({alert.Kind}): {title}");
+            }
+            catch (Exception ex)
+            {
+                // 1 件出せなくても、残りの通知は出す (詳細はログにだけ)。
+                _log.Error(Module, $"通知を出せませんでした ({alert.Kind}): {title}", ex);
+            }
         }
     }
 }
