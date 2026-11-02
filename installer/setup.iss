@@ -87,7 +87,7 @@ Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#MyAppName}}
 
 [UninstallRun]
 ; ファイルを消す前に、同梱の exe 自身に後片付けをさせる。どちらも失敗してもアンインストールは止めない (終了コード 0)。
-; 1. 予約 (タスク スケジューラの「TND Backup」) を解除する。
+; 1. 予約 (タスク スケジューラの「TND Backup (<利用者名>)」。アンインストールする利用者の分だけ) を解除する。
 Filename: "{app}\{#MyAppExeName}"; Parameters: "--unregister-task"; Flags: runhidden waituntilterminated skipifdoesntexist; RunOnceId: "UnregisterTask"
 ; 2. 通知の登録 (HKCU の AppUserModelId と COM の登録) を消す。
 Filename: "{app}\{#MyAppExeName}"; Parameters: "--unregister-notifications"; Flags: runhidden waituntilterminated skipifdoesntexist; RunOnceId: "UnregisterNotifications"

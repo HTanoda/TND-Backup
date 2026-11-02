@@ -112,6 +112,21 @@ public class TaskXmlTests
     public void Build_ThenTryParse_RoundTrips_WithoutRunAtLogon()
         => Assert.Equal(D with { RunAtLogon = false }, TaskXml.TryParse(TaskXml.Build(D with { RunAtLogon = false }, "S-1-5-21-1")));
 
+    // 予約の名前は利用者ごと (同じ PC の別の利用者の予約を上書き・削除しない)。
+    [Fact]
+    public void TaskNameFor_IsPerUser()
+    {
+        Assert.Equal("TND Backup (taro)", TaskXml.TaskNameFor("taro"));
+        Assert.NotEqual(TaskXml.TaskNameFor("taro"), TaskXml.TaskNameFor("hanako"));
+    }
+
+    [Theory]
+    [InlineData(@"a\b", "TND Backup (a_b)")]
+    [InlineData("a/b:c*d?e\"f<g>h|i", "TND Backup (a_b_c_d_e_f_g_h_i)")]
+    [InlineData("山田 太郎", "TND Backup (山田 太郎)")]
+    public void TaskNameFor_ReplacesInvalidFileNameChars(string userName, string expected)
+        => Assert.Equal(expected, TaskXml.TaskNameFor(userName));
+
     // 予約の開始は分までしか書かない。秒のある時刻を受けると、登録してから読み戻しが一致しなくなる。
     [Fact]
     public void Build_DailyAtWithSeconds_Throws()

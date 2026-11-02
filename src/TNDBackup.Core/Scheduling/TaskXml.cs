@@ -9,8 +9,22 @@ namespace TNDBackup.Core.Scheduling;
 /// </summary>
 public static class TaskXml
 {
-    /// <summary>タスク スケジューラに登録するタスク名 (ルート フォルダー直下)。</summary>
-    public const string TaskName = "TND Backup";
+    /// <summary>タスク名の先頭 (ルート フォルダー直下に「TND Backup (利用者名)」で登録する)。</summary>
+    public const string TaskNamePrefix = "TND Backup";
+
+    static readonly char[] InvalidNameChars = Path.GetInvalidFileNameChars();
+
+    /// <summary>
+    /// 利用者ごとのタスク名「TND Backup (利用者名)」。タスク スケジューラのルート フォルダーの名前空間は PC で 1 つだが、
+    /// インストールと設定は利用者ごとなので、同じ PC の別の利用者と名前が衝突しないようにする。
+    /// 利用者名にファイル名に使えない文字があれば _ に置き換える (Windows の利用者名に \ は入らないが念のため)。
+    /// </summary>
+    public static string TaskNameFor(string userName)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(userName);
+        var safe = string.Concat(userName.Select(c => Array.IndexOf(InvalidNameChars, c) >= 0 ? '_' : c));
+        return $"{TaskNamePrefix} ({safe})";
+    }
 
     static readonly XNamespace Ns = "http://schemas.microsoft.com/windows/2004/02/mit/task";
 

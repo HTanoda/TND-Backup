@@ -9,10 +9,14 @@ namespace TNDBackup.Core.Scheduling;
 /// Windows のタスク スケジューラ (Schedule.Service) を COM の遅延バインド (dynamic) で操作する。
 /// NuGet の追加なしで動かすため、dynamic の使用はこのクラスの中だけに閉じる。
 /// タスクはルート フォルダー (\) 直下に、現在のユーザーの対話トークン (権限昇格なし) で登録する。
+/// タスク名の既定は TaskXml.TaskNameFor(Environment.UserName) (利用者ごと。同じ PC の別の利用者の予約と衝突しない)。
 /// </summary>
-public sealed class ComTaskScheduler(ILogger log, string taskName = TaskXml.TaskName) : ITaskScheduler
+/// <param name="taskName">タスク名。null なら利用者ごとの既定の名前 (統合テストは専用の名前を渡す)。</param>
+public sealed class ComTaskScheduler(ILogger log, string? taskName = null) : ITaskScheduler
 {
     const string Module = "scheduler";
+
+    readonly string _taskName = taskName ?? TaskXml.TaskNameFor(Environment.UserName);
 
     /// <summary>GetTask / DeleteTask が「そのタスクは無い」と答えるときの HRESULT (ERROR_FILE_NOT_FOUND)。</summary>
     const int ErrorFileNotFound = unchecked((int)0x80070002);
@@ -29,7 +33,7 @@ public sealed class ComTaskScheduler(ILogger log, string taskName = TaskXml.Task
             folder = GetRootFolder(service);
             try
             {
-                task = ((dynamic)folder).GetTask(taskName);
+                task = ((dynamic)folder).GetTask(_taskName);
             }
             catch (Exception e) when (IsNotFound(e))
             {
@@ -66,7 +70,7 @@ public sealed class ComTaskScheduler(ILogger log, string taskName = TaskXml.Task
             service = Connect();
             folder = GetRootFolder(service);
             registered = ((dynamic)folder).RegisterTask(
-                taskName, xml, TaskCreateOrUpdate, null, null, TaskLogonInteractiveToken, null);
+                _taskName, xml, TaskCreateOrUpdate, null, null, TaskLogonInteractiveToken, null);
         }
         catch (Exception e)
         {
@@ -101,7 +105,7 @@ public sealed class ComTaskScheduler(ILogger log, string taskName = TaskXml.Task
             folder = GetRootFolder(service);
             try
             {
-                ((dynamic)folder).DeleteTask(taskName, 0);
+                ((dynamic)folder).DeleteTask(_taskName, 0);
             }
             catch (Exception e) when (IsNotFound(e))
             {
