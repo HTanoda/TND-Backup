@@ -74,11 +74,18 @@ if ($LASTEXITCODE -ne 0) {
 #   Assets\app.ico : ウインドウとショートカットのアイコン (setup.iss の [Icons] が参照する)
 # (Microsoft.WindowsAppRuntime.Insights.Resource.dll は Windows App SDK 2.5.1 以前の同梱漏れの回避として
 #  要求していたが、2.6.4 では無くてもトースト通知の登録が成功することを確かめたので外した。TNDBackup.App.csproj のコメント参照)
-# self-contained の印 (csproj の SelfContained / WindowsAppSDKSelfContained が外れたことを検出する。
-# 外れると利用者の PC に .NET や Windows App SDK のランタイムが要り、オフラインの PC で起動できない):
-#   coreclr.dll                     : .NET ランタイム本体 (SelfContained)
-#   Microsoft.UI.Xaml.dll           : WinUI 3 (WindowsAppSDKSelfContained。外れるとフレームワーク パッケージ側にしか無い)
-#   Microsoft.WindowsAppRuntime.dll : Windows App SDK のランタイム (同上。Bootstrap.dll は外れても出力に入るので印にしない)
+# self-contained の印 (publish の出力が self-contained でなくなったことを検出する。
+# そうなると利用者の PC に .NET や Windows App SDK のランタイムが要り、オフラインの PC で起動できない):
+#   coreclr.dll                     : .NET ランタイム本体。実際の publish が framework-dependent になったことを検出する。
+#                                     .NET の self-contained は上の dotnet publish の --self-contained と csproj の
+#                                     SelfContained=true の二重の指定なので、片方が外れただけではこの印は反応しない
+#                                     (2026-11-02 に確認: --self-contained を外した publish では csproj の指定で入る。
+#                                     --no-self-contained の publish では入らない)
+#   Microsoft.UI.Xaml.dll           : WinUI 3。csproj の WindowsAppSDKSelfContained が外れたことを検出する
+#   Microsoft.WindowsAppRuntime.dll : Windows App SDK のランタイム (同上)
+#   (2026-11-02 に確認: -p:WindowsAppSDKSelfContained=false の publish では Microsoft.UI.Xaml.dll と
+#    Microsoft.WindowsAppRuntime.dll が出力に入らない。coreclr.dll と Microsoft.WindowsAppRuntime.Bootstrap.dll は
+#    入るので、Bootstrap.dll は印にしない)
 $RequiredFiles = @(
     "TNDBackup.exe",
     "TNDBackup.pri",
