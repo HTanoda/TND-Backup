@@ -36,6 +36,9 @@ public sealed class SourceItemViewModel : ObservableObject
     private bool? _pendingEnabled;
     private int _enabledTicket;
 
+    // 除外するフォルダー名の要求の番号 (最後の要求の保存が終わったときだけ、入力欄を正の値に合わせ直す印を立てる)。
+    private int _namesTicket;
+
     // 概算サイズ。_estimatedKey は数え終わった条件 (パスと除外名)。条件が変わったら数え直す。
     private CancellationTokenSource? _estimateCts;
     private string? _runningKey;
@@ -79,7 +82,11 @@ public sealed class SourceItemViewModel : ObservableObject
             {
                 if (ticket == _enabledTicket)
                 {
+                    // 最後の要求が終わった: 保存待ちの値を外し、直後の Update (同じ finally の Refresh) で必ず知らせる。
+                    // 途中の要求の Update が印を下ろしたあとで最後の保存が失敗すると、Current の参照は変わらないので、
+                    // 印を立て直さないとトグルが要求した値のまま残る (保存済みの値と食い違う)。
                     _pendingEnabled = null;
+                    _enabledRequested = true;
                 }
             });
         }
@@ -91,8 +98,16 @@ public sealed class SourceItemViewModel : ObservableObject
         get => SettingsPageRules.FormatExcludeNames(_source.ExcludeDirNames);
         set
         {
+            var ticket = ++_namesTicket;
             _namesRequested = true;
-            _ = _owner.SetExcludeNamesAsync(this, value);
+            _ = _owner.SetExcludeNamesAsync(this, value, settled: () =>
+            {
+                if (ticket == _namesTicket)
+                {
+                    // 有効のトグルと同じ: 最後の要求の保存が失敗しても、入力欄を保存済みの値に戻す。
+                    _namesRequested = true;
+                }
+            });
         }
     }
 

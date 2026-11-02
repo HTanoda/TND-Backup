@@ -73,6 +73,9 @@ public sealed class StatusViewModel : ObservableObject, IDisposable
     private bool _isCancelling;
     private Action? _afterRun;
 
+    /// <summary>閉じるのを待っている実行が robocopy を止められずに終わったとき、閉じるのを拒否する口 (MainWindow)。</summary>
+    private Action? _afterRunVeto;
+
     /// <summary>
     /// 「中止」の受け付けと、Runner が返ったあとの「もう中止しない」の境目を 1 つにする錠 (UI スレッドの Cancel と
     /// バックグラウンドの ExecuteAsync が取り合う)。
@@ -418,14 +421,16 @@ public sealed class StatusViewModel : ObservableObject, IDisposable
     /// <summary>
     /// ウインドウを閉じようとしたとき。実行中なら取り消して、終わってから close を呼ぶ (robocopy を残して終わらないため)。
     /// 整理の削除の途中なら、項目の境目で止めてから close を呼ぶ。閉じるのを待たせたら true。
-    /// robocopy を止められなかったときは close を呼ばない (案内を残す。もう一度閉じるを押せば、そのときは閉じる)。
+    /// robocopy を止められなかったときは close を呼ばずに veto を呼ぶ (案内を残す。ほかの待ちの終わりでも閉じさせない。
+    /// もう一度閉じるを押せば、そのときは閉じる)。
     /// </summary>
-    public bool DeferCloseWhileRunning(Action close)
+    public bool DeferCloseWhileRunning(Action close, Action veto)
     {
         if (_isRunning)
         {
             _services.Log.Info(Module, "実行中にウインドウを閉じようとしたため、取り消してから閉じます。");
             _afterRun = close;
+            _afterRunVeto = veto;
             Cancel();
             return true;
         }
@@ -531,7 +536,9 @@ public sealed class StatusViewModel : ObservableObject, IDisposable
         }
 
         var after = _afterRun;
+        var veto = _afterRunVeto;
         _afterRun = null;
+        _afterRunVeto = null;
         if (!_disposed)
         {
             ShowRunResult(result, closeRequested: after is not null);
@@ -541,7 +548,9 @@ public sealed class StatusViewModel : ObservableObject, IDisposable
         if (after is not null && result.End == RunEnd.StopFailed)
         {
             // robocopy が残っているかもしれない。閉じると案内が消えるので、閉じずに残す (もう一度閉じるを押せば閉じる)。
+            // ウインドウにも拒否を伝える (復元などほかの待ちが後で終わっても、それを合図に閉じないため)。
             _services.Log.Warn(Module, "robocopy を停止できなかったため、ウインドウを閉じずに残しました。");
+            veto?.Invoke();
             return;
         }
 

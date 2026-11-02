@@ -664,7 +664,8 @@ public sealed class SettingsViewModel : ObservableObject
     internal Task SetSourceEnabledAsync(SourceItemViewModel item, bool enabled, Action? settled = null)
         => UpdateSourceAsync(item, x => x.Enabled == enabled ? null : x with { Enabled = enabled }, settled);
 
-    internal async Task SetExcludeNamesAsync(SourceItemViewModel item, string? text)
+    /// <param name="settled">保存が終わったとき (画面を合わせ直す直前) に呼ぶ (入力欄を合わせ直す印を立てる)。</param>
+    internal async Task SetExcludeNamesAsync(SourceItemViewModel item, string? text, Action? settled = null)
     {
         var names = SettingsPageRules.ParseExcludeNames(text, out var invalid);
         if (invalid.Count > 0)
@@ -675,7 +676,7 @@ public sealed class SettingsViewModel : ObservableObject
 
         await UpdateSourceAsync(item, x => (x.ExcludeDirNames ?? []).SequenceEqual(names, StringComparer.Ordinal)
             ? null
-            : x with { ExcludeDirNames = names });
+            : x with { ExcludeDirNames = names }, settled);
     }
 
     internal async Task AddExcludePathAsync(SourceItemViewModel item)
@@ -1103,10 +1104,11 @@ public sealed class SettingsViewModel : ObservableObject
 
     /// <summary>
     /// ウインドウを閉じようとしたとき。保存・予約の操作が残っていれば、それが終わってから close を呼ぶ (上限 <see cref="CloseWaitLimit"/>。
-    /// 超えたらログに Warn を書いて close を呼ぶ)。待っている間に保存に失敗したら、閉じずに saveFailed を呼ぶ
+    /// 超えたらログに Warn を書き、timedOut を呼んでから close を呼ぶ。timedOut を受けた側は以後この待ちを見ない:
+    /// 見ると、終わらない操作のために待ちを始め直して永久に閉じないため)。待っている間に保存に失敗したら、閉じずに saveFailed を呼ぶ
     /// (各欄の案内を見せる。もう一度閉じれば、そのときは閉じる)。閉じるのを待たせたら true。
     /// </summary>
-    public bool DeferCloseWhilePending(Action close, Action saveFailed)
+    public bool DeferCloseWhilePending(Action close, Action saveFailed, Action timedOut)
     {
         if (_pending.Count == 0)
         {
@@ -1116,13 +1118,13 @@ public sealed class SettingsViewModel : ObservableObject
         if (!_isWaitingForClose)
         {
             _isWaitingForClose = true;
-            _ = WaitPendingThenCloseAsync(close, saveFailed);
+            _ = WaitPendingThenCloseAsync(close, saveFailed, timedOut);
         }
 
         return true;
     }
 
-    private async Task WaitPendingThenCloseAsync(Action close, Action saveFailed)
+    private async Task WaitPendingThenCloseAsync(Action close, Action saveFailed, Action timedOutCallback)
     {
         var failuresBefore = _saveFailures;
         _services.Log.Info(Module, $"保存・予約の操作が {_pending.Count} 件残っているため、終わってから閉じます。");
@@ -1152,6 +1154,7 @@ public sealed class SettingsViewModel : ObservableObject
         if (timedOut)
         {
             _services.Log.Warn(Module, $"保存・予約の操作が {CloseWaitLimit.TotalSeconds:0} 秒で終わらないため、待たずに閉じます (残り {_pending.Count} 件)。");
+            timedOutCallback();
             close();
             return;
         }

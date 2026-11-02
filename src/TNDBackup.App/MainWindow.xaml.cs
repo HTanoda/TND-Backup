@@ -32,6 +32,19 @@ public sealed partial class MainWindow : Window
     /// </summary>
     private bool _closed;
 
+    /// <summary>
+    /// 閉じるのを拒否した (robocopy を止められなかった・閉じる前の保存に失敗した)。拒否側が立て、閉じるボタンが押されるたびに
+    /// (<see cref="OnAppWindowClosing"/> の先頭で) 下ろす。立っている間は、ほかの待ちが終わっても <see cref="CloseWhenIdle"/> は閉じない
+    /// (「閉じずに残しました」の案内を出したまま、別の待ちの終わりで閉じてしまわないため)。
+    /// </summary>
+    private bool _closeVetoed;
+
+    /// <summary>
+    /// 設定の保存・予約の操作の待ちが上限 (10 秒) で時間切れになった。以後の <see cref="DeferCloseWhileBusy"/> は設定の待ちを見ない
+    /// (見ると、終わらない操作のために待ちを始め直して永久に閉じないため)。実行・復元・整理の削除の待ちはこれまでどおり見る。
+    /// </summary>
+    private bool _forceClose;
+
     public MainWindow(AppServices services)
     {
         ArgumentNullException.ThrowIfNull(services);
@@ -147,6 +160,8 @@ public sealed partial class MainWindow : Window
     /// </summary>
     private void OnAppWindowClosing(AppWindow sender, AppWindowClosingEventArgs args)
     {
+        // 利用者がもう一度閉じるを押した: 前の拒否は下ろす (案内を見たうえでの閉じる)。
+        _closeVetoed = false;
         if (!_closed && DeferCloseWhileBusy())
         {
             args.Cancel = true;
@@ -156,26 +171,34 @@ public sealed partial class MainWindow : Window
     /// <summary>
     /// 実行・整理の削除・復元・設定の保存 (と予約の操作) のどれかが進んでいれば、取り消しを出す (保存は待つだけ)。終わったら
     /// <see cref="CloseWhenIdle"/> を呼ばせる (待たせたら true)。全部に頼む (| で短絡させない): 待っている間に始まったほかのものも、
-    /// 終わってから閉じる。保存に失敗したときは閉じずに設定の画面を出す (案内を見せる。もう一度閉じれば閉じる)。
+    /// 終わってから閉じる。保存に失敗したとき・robocopy を止められなかったときは閉じずに拒否する (<see cref="_closeVetoed"/>。
+    /// 案内を見せる。もう一度閉じれば閉じる)。設定の待ちが時間切れになった後は、設定の待ちを見ない (<see cref="_forceClose"/>)。
     /// </summary>
     private bool DeferCloseWhileBusy()
-        => StatusViewModel.DeferCloseWhileRunning(CloseWhenIdle)
+        => StatusViewModel.DeferCloseWhileRunning(CloseWhenIdle, VetoClose)
            | RestoreViewModel.DeferCloseWhileBusy(CloseWhenIdle)
-           | SettingsViewModel.DeferCloseWhilePending(CloseWhenIdle, ShowSettingsAfterSaveFailure);
+           | (!_forceClose && SettingsViewModel.DeferCloseWhilePending(CloseWhenIdle, ShowSettingsAfterSaveFailure, ForceCloseAfterTimeout));
 
-    /// <summary>閉じる前の保存に失敗した: 閉じずに、各欄の案内が見える設定の画面に移す。</summary>
+    /// <summary>閉じるのを拒否する (robocopy を止められなかった)。次に閉じるが押されるまで、ほかの待ちの終わりでも閉じない。</summary>
+    private void VetoClose() => _closeVetoed = true;
+
+    /// <summary>設定の保存・予約の操作の待ちが時間切れになった。以後は設定の待ちを見ずに閉じる。</summary>
+    private void ForceCloseAfterTimeout() => _forceClose = true;
+
+    /// <summary>閉じる前の保存に失敗した: 閉じるのを拒否し、各欄の案内が見える設定の画面に移す。</summary>
     private void ShowSettingsAfterSaveFailure()
     {
+        _closeVetoed = true;
         if (!_closed)
         {
             Navigate(typeof(SettingsPage));
         }
     }
 
-    /// <summary>取り消しが終わったあと。もう一方がまだ進んでいれば、それが終わるのを待つ。</summary>
+    /// <summary>取り消しが終わったあと。もう一方がまだ進んでいれば、それが終わるのを待つ。拒否されていれば閉じない。</summary>
     private void CloseWhenIdle()
     {
-        if (!_closed && !DeferCloseWhileBusy())
+        if (!_closed && !_closeVetoed && !DeferCloseWhileBusy())
         {
             Close();
         }
