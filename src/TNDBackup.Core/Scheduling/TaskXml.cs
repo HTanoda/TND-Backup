@@ -72,7 +72,7 @@ public static class TaskXml
 
     /// <summary>
     /// 定義 XML を読み戻す。XML として読めない、CalendarTrigger が無い、その開始時刻が読めない、
-    /// Exec/Command が無いときは null。LogonTrigger の有無で RunAtLogon を決める。
+    /// Exec/Command が無いときは null。有効な LogonTrigger (Enabled が省略または true) の有無で RunAtLogon を決める。
     /// Build と同じ働きをしない定義も null (= 定義として一致しない): タスクが無効 (Settings/Enabled が true でない)、
     /// 毎日でない (ScheduleByDay が無い、DaysInterval が 1 でない)、CalendarTrigger が無効 (Enabled が false)。
     /// Enabled と DaysInterval の省略はスキーマの既定 (有効・1) として読む。
@@ -108,7 +108,9 @@ public static class TaskXml
             return null;
         var arguments = exec!.Element(Ns + "Arguments")?.Value ?? "";
 
-        var runAtLogon = doc.Descendants(Ns + "LogonTrigger").Any();
+        // 無効にされた LogonTrigger (Enabled が true でない) はサインイン時に動かないので数えない。省略は有効 (スキーマの既定)。
+        var runAtLogon = doc.Descendants(Ns + "LogonTrigger").Any(t =>
+            t.Element(Ns + "Enabled") is not { } enabled || ReadBoolean(enabled.Value) == true);
         return new TaskDefinition(command, arguments, dailyAt, runAtLogon);
     }
 

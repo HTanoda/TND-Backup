@@ -85,6 +85,33 @@ public class TaskXmlTests
             x.Descendants(Ns + "DaysInterval").Single().Remove();
         }));
 
+    // サインイン時の起動をタスク スケジューラで無効にした予約は「サインイン時あり」と読まない。
+    [Theory]
+    [InlineData("false")]
+    [InlineData("0")]
+    public void TryParse_DisabledLogonTrigger_ReadsAsNoRunAtLogon(string enabled)
+        => Assert.Equal(D with { RunAtLogon = false },
+            ParseEdited(x => x.Descendants(Ns + "LogonTrigger").Single().Add(new XElement(Ns + "Enabled", enabled))));
+
+    [Fact]
+    public void TryParse_ExplicitlyEnabledLogonTrigger_ReadsAsRunAtLogon()
+        => Assert.Equal(D, ParseEdited(x => x.Descendants(Ns + "LogonTrigger").Single().Add(new XElement(Ns + "Enabled", "true"))));
+
+    // 無効なものと有効なものが混ざっていれば、有効なものがあるので「サインイン時あり」。
+    [Fact]
+    public void TryParse_OneDisabledAndOneEnabledLogonTrigger_ReadsAsRunAtLogon()
+        => Assert.Equal(D, ParseEdited(x =>
+        {
+            var logon = x.Descendants(Ns + "LogonTrigger").Single();
+            var disabled = new XElement(logon);
+            disabled.Add(new XElement(Ns + "Enabled", "false"));
+            logon.AddBeforeSelf(disabled);
+        }));
+
+    [Fact]
+    public void Build_ThenTryParse_RoundTrips_WithoutRunAtLogon()
+        => Assert.Equal(D with { RunAtLogon = false }, TaskXml.TryParse(TaskXml.Build(D with { RunAtLogon = false }, "S-1-5-21-1")));
+
     // 予約の開始は分までしか書かない。秒のある時刻を受けると、登録してから読み戻しが一致しなくなる。
     [Fact]
     public void Build_DailyAtWithSeconds_Throws()
