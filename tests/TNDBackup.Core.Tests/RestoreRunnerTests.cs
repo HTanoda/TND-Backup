@@ -357,6 +357,29 @@ public class RestoreRunnerTests
     }
 
     /// <summary>
+    /// SkipExisting: 上書き禁止のコピーが「既に在る」以外の IOException (共有違反など) で失敗したら、飛ばした (在ると確かめた)
+    /// には数えず失敗 (使用中) にする。「既に在る」の判定は HResult だけで行う。
+    /// </summary>
+    [Fact]
+    public async Task SkipExisting_CopyFailsWithOtherIOException_IsFailure_NotSkipped()
+    {
+        var dest = TestDir.New();
+        var src = TestDir.New();
+        var a = Backup(dest, "Documents", "a.txt", "from backup");
+        var sources = new Dictionary<string, string> { ["Documents"] = src };
+        static void Copy(string from, string to, bool overwrite)
+            => throw new IOException("The process cannot access the file (差し込み)", unchecked((int)0x80070020));
+
+        var r = await new RestoreRunner(new NullLogger(), Copy)
+            .RestoreAsync([a], RestoreMode.ToOriginal, null, sources, ConflictPolicy.SkipExisting, null, CancellationToken.None);
+
+        Assert.Equal(0, r.Restored);
+        Assert.Equal(0, r.Skipped);
+        var f = Assert.Single(r.Failures);
+        Assert.Equal("ほかのプログラムが使用中です", f.Error);
+    }
+
+    /// <summary>
     /// 復元元 (保存先の中のファイル) が実リンクならコピーしない (リンクの先を読んで書くことになる)。
     /// ファイルのシンボリックリンクは作るのに管理者権限が要るので、元の判定を差し込む。
     /// </summary>

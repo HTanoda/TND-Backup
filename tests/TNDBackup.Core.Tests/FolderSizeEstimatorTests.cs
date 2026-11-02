@@ -95,20 +95,68 @@ public class FolderSizeEstimatorTests
     public void IsRealLink_Core_RequiresReparsePointAndLinkTarget(FileAttributes attributes, string? linkTarget, bool expected)
         => Assert.Equal(expected, FolderSizeEstimator.IsRealLink(attributes, linkTarget));
 
-    // 根の中のアクセス拒否を握りつぶすと、根を一覧できないのに 0 件 (空) に見える。根だけは例外のまま出す。
-    // 根の列挙の失敗は差し込めないので、根用と子用の列挙の設定を固定する。
-    [Fact]
-    public void EnumerationOptions_RootIsStrict_ChildrenIgnoreInaccessible()
+    /// <summary>ListDirectory を拒否した ACL を path に付けて action を実行し、必ず外す。</summary>
+    private static void WithListDenied(string path, Action action)
     {
-        var root = FolderSizeEstimator.EnumerationOptionsFor(isRoot: true);
-        var child = FolderSizeEstimator.EnumerationOptionsFor(isRoot: false);
-
-        Assert.False(root.IgnoreInaccessible);
-        Assert.True(child.IgnoreInaccessible);
-        foreach (var options in new[] { root, child })
+        var info = new DirectoryInfo(path);
+        var me = System.Security.Principal.WindowsIdentity.GetCurrent().User!;
+        var deny = new System.Security.AccessControl.FileSystemAccessRule(
+            me, System.Security.AccessControl.FileSystemRights.ListDirectory, System.Security.AccessControl.AccessControlType.Deny);
+        var acl = info.GetAccessControl();
+        acl.AddAccessRule(deny);
+        info.SetAccessControl(acl);
+        try
         {
-            Assert.False(options.RecurseSubdirectories);
-            Assert.Equal((FileAttributes)0, options.AttributesToSkip);
+            action();
+        }
+        finally
+        {
+            var restore = info.GetAccessControl();
+            restore.RemoveAccessRule(deny);
+            info.SetAccessControl(restore);
+        }
+    }
+
+    // 根を一覧できない (アクセス拒否) のを握りつぶすと 0 件 (空) に見える。根だけは例外のまま出す。
+    [Fact]
+    public void Estimate_RootUnlistable_ThrowsUnauthorizedAccess()
+    {
+        var root = TestDir.New();
+        try
+        {
+            Write(Path.Combine(root, "a.txt"), 10);
+            Exception? thrown = null;
+
+            WithListDenied(root, () =>
+                thrown = Record.Exception(() => FolderSizeEstimator.Estimate(root, [], TimeSpan.FromMinutes(1))));
+
+            Assert.IsType<UnauthorizedAccessException>(thrown);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    // 根の中のサブフォルダーを一覧できないときは、そのサブフォルダーだけを概算から外す (根の分は数える)。
+    [Fact]
+    public void Estimate_SubfolderUnlistable_IsSkipped_RestIsCounted()
+    {
+        var root = TestDir.New();
+        try
+        {
+            Write(Path.Combine(root, "a.txt"), 10);
+            Write(Path.Combine(root, "locked", "b.txt"), 20);
+            FolderSizeEstimate? result = null;
+
+            WithListDenied(Path.Combine(root, "locked"), () =>
+                result = FolderSizeEstimator.Estimate(root, [], TimeSpan.FromMinutes(1)));
+
+            Assert.Equal(new FolderSizeEstimate(10, 1, false), result);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
         }
     }
 
