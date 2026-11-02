@@ -841,10 +841,30 @@ public sealed class RestoreViewModel : ObservableObject, IDisposable
                 ResultMessage.Show(StatusLevel.Warning, text + " " + string.Format(CultureInfo.CurrentCulture,
                     Strings.Get("Restore_OpenFailed"), _services.Paths.LogDir));
             }
-        }, cancelledNote: () => root is not null && FolderEntryMayExist(root)
+        }, cancelledNote: async () => root is { } made && await FolderEntryMayExistOffUiAsync(made)
             // 取り出し先は作った後 (在る、または見に行けないので在りうる) だけ案内する (まだ無いフォルダーを指さない)。
-            ? string.Format(CultureInfo.CurrentCulture, Strings.Get("Restore_Result_Folder"), root)
+            // 1 件処理したことは「作った」の証拠にならない (上の階層を確かめられず全件を失敗にした場合など) ので、見に行く。
+            ? string.Format(CultureInfo.CurrentCulture, Strings.Get("Restore_Result_Folder"), made)
             : null);
+    }
+
+    /// <summary>中止の案内で取り出し先を見に行くときの待ちの上限 (超えたら在る側に倒す)。</summary>
+    private static readonly TimeSpan CancelNoteCheckTimeout = TimeSpan.FromSeconds(3);
+
+    /// <summary>
+    /// <see cref="FolderEntryMayExist"/> を UI スレッドの外で見る (デスクトップがリダイレクトされた共有で回線が切れると、
+    /// UI スレッドで見ると画面が固まるため)。上限までに答えが無ければ、見に行けないときと同じく在る側に倒す。
+    /// </summary>
+    private static async Task<bool> FolderEntryMayExistOffUiAsync(string path)
+    {
+        try
+        {
+            return await Task.Run(() => FolderEntryMayExist(path)).WaitAsync(CancelNoteCheckTimeout);
+        }
+        catch (TimeoutException)
+        {
+            return true;
+        }
     }
 
     /// <summary>
@@ -884,12 +904,10 @@ public sealed class RestoreViewModel : ObservableObject, IDisposable
         await RunAsync(selected.Count, async (progress, ct) =>
         {
             // 書く先の保存先 (一覧を作った保存先と同じであること。走査の後に設定の保存先が変わっていれば何も書かない)。
-            var sourceKey = SettingsSourceKey();
-            if (_settings.Current.Destination is not { } destination
-                || !string.Equals(sourceKey, _shownSourceKey, StringComparison.OrdinalIgnoreCase))
+            // 照合は 2 回: 数え上げの前 (ここ) と、確認のダイアログの後・実行の錠を取る直前 (下)。ダイアログの間に設定の画面で
+            // 保存先を替えられても、一覧を作った保存先の複製を、替えた後の保存先のつもりで書かない。
+            if (!StillShownDestination() || _settings.Current.Destination is not { } destination)
             {
-                _services.Log.Warn(Module, "一覧を作った後で設定の保存先が変わったため、元の場所に戻しませんでした。");
-                ResultMessage.Show(StatusLevel.Warning, Strings.Get("Restore_DestinationChanged"));
                 return;
             }
 
@@ -950,6 +968,12 @@ public sealed class RestoreViewModel : ObservableObject, IDisposable
                 policy = plan.Policy ?? ConflictPolicy.SkipExisting;
             }
 
+            // 2 回目の照合 (数え上げ・確認の間に設定の保存先が替わっていれば、錠を取らずに何も書かない)。
+            if (!StillShownDestination())
+            {
+                return;
+            }
+
             // 予約の実行 (別のプロセス) と並ばないよう、書く直前に実行の排他を取る (取れなければ何も書かない)。
             // 錠は復元の終わり (この本体を抜けるとき) に放す。
             var machineRoot = new DestinationLayout(destination.Path, Environment.MachineName).MachineRoot;
@@ -966,7 +990,9 @@ public sealed class RestoreViewModel : ObservableObject, IDisposable
             DestinationCheck check;
             try
             {
-                check = await Task.Run(() => new DestinationProbe(new RealFileSystemProbe()).Check(destination), ct);
+                // 走査と同じく WaitAsync で待つ: SMB が応答しないとき、「中止」で錠を持ったまま待ち続けない
+                // (中止で抜けた後も確かめの処理は裏で終わるまで走るが、結果は使わない)。
+                check = await Task.Run(() => new DestinationProbe(new RealFileSystemProbe()).Check(destination), ct).WaitAsync(ct);
             }
             catch (OperationCanceledException)
             {
@@ -992,6 +1018,23 @@ public sealed class RestoreViewModel : ObservableObject, IDisposable
         });
     }
 
+    /// <summary>
+    /// 今の設定の保存先が、一覧を作った保存先と同じか。違えば (または保存先が無くなっていれば) 案内とログを出して false
+    /// (「元の場所に戻す」は何も書かずにやめる)。
+    /// </summary>
+    private bool StillShownDestination()
+    {
+        if (_settings.Current.Destination is not null
+            && string.Equals(SettingsSourceKey(), _shownSourceKey, StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        _services.Log.Warn(Module, "一覧を作った後で設定の保存先が変わったため、元の場所に戻しませんでした。");
+        ResultMessage.Show(StatusLevel.Warning, Strings.Get("Restore_DestinationChanged"));
+        return false;
+    }
+
     /// <summary>同じ先を指す項目が 2 つ以上選ばれていたら、実行せずに案内する (RestoreRunner はそれらを全部失敗にするため)。</summary>
     private bool RefuseDuplicates(IReadOnlyList<string> duplicates)
     {
@@ -1007,8 +1050,11 @@ public sealed class RestoreViewModel : ObservableObject, IDisposable
     }
 
     /// <summary>復元の 1 回分 (数え上げ・確認・コピー)。取り消しと想定外の失敗をここで受け、終わったら閉じるのを待っていた処理を呼ぶ。</summary>
-    /// <param name="cancelledNote">中止したときの案内に添える 1 文 (取り出し先の場所など)。無ければ null を返す。</param>
-    private async Task RunAsync(int total, Func<IProgress<int>, CancellationToken, Task> body, Func<string?>? cancelledNote = null)
+    /// <param name="cancelledNote">
+    /// 中止したときの案内に添える 1 文 (取り出し先の場所など)。無ければ null を返す。ファイルシステムを見るなら UI スレッドの外で見ること
+    /// (デスクトップがリダイレクトされた共有で回線が切れると、画面が固まるため)。
+    /// </param>
+    private async Task RunAsync(int total, Func<IProgress<int>, CancellationToken, Task> body, Func<Task<string?>>? cancelledNote = null)
     {
         // 画面の中の排他は押した瞬間に (同期で) 取る。実行・整理の削除が進んでいれば始めない (ボタンは無効で、理由が横に出ている)。
         if (_disposed || _isRestoring || !_gate.TryEnter(OperationKind.Restore))
@@ -1016,33 +1062,38 @@ public sealed class RestoreViewModel : ObservableObject, IDisposable
             return;
         }
 
-        var cts = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
-        _restoreCts = cts;
-        _isRestoring = true;
-        _isCancellingRestore = false;
-        _restoreDone = 0;
-        _restoreTotal = total;
-        NotifySource();
-        NotifyScan();
-        NotifyRestore();
-
-        var progress = new Progress<int>(done =>
-        {
-            if (ReferenceEquals(_restoreCts, cts) && !_disposed)
-            {
-                _restoreDone = done;
-                OnPropertyChanged(nameof(RestoreProgressValue));
-                OnPropertyChanged(nameof(RestoreText));
-            }
-        });
-
-        // 1 件でも処理したか (Core が項目を処理するたびに、その場で印を立てる)。Progress<T> の知らせは UI スレッドへ後から届くので、
-        // 中止の案内を決めるときにはまだ届いていないことがある。そこで知らせとは別に、報告の呼び出しそのもので数える。
-        var tracking = new ReportedProgress(progress);
-
+        // 錠を取った直後から try に入る: 下の準備 (CreateLinkedTokenSource・通知の購読側) が投げても finally で必ず放す
+        // (放さないと、以後は実行・整理の削除・復元のどれも押せなくなる)。
+        CancellationTokenSource? cts = null;
+        ReportedProgress? tracking = null;
         try
         {
-            await body(tracking, cts.Token);
+            var own = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
+            cts = own;
+            _restoreCts = own;
+            _isRestoring = true;
+            _isCancellingRestore = false;
+            _restoreDone = 0;
+            _restoreTotal = total;
+            NotifySource();
+            NotifyScan();
+            NotifyRestore();
+
+            var progress = new Progress<int>(done =>
+            {
+                if (ReferenceEquals(_restoreCts, own) && !_disposed)
+                {
+                    _restoreDone = done;
+                    OnPropertyChanged(nameof(RestoreProgressValue));
+                    OnPropertyChanged(nameof(RestoreText));
+                }
+            });
+
+            // 1 件でも処理したか (Core が項目を処理するたびに、その場で印を立てる)。Progress<T> の知らせは UI スレッドへ後から届くので、
+            // 中止の案内を決めるときにはまだ届いていないことがある。そこで知らせとは別に、報告の呼び出しそのもので数える。
+            tracking = new ReportedProgress(progress);
+
+            await body(tracking, own.Token);
         }
         catch (OperationCanceledException)
         {
@@ -1051,10 +1102,10 @@ public sealed class RestoreViewModel : ObservableObject, IDisposable
                 // 項目の境目で止めた。1 件でも処理していれば、それまでに復元したものは残る (件数は Core がログに書く)。取り出しなら、
                 // その場所も案内する。1 件も処理していなければ (数え上げ中・確認の後・最初の項目の前)、何も書いていないと言う。
                 string text;
-                if (tracking.Reported)
+                if (tracking?.Reported == true)
                 {
                     text = string.Format(CultureInfo.CurrentCulture, Strings.Get("Restore_Cancelled"), _services.Paths.LogDir);
-                    if (cancelledNote?.Invoke() is { Length: > 0 } note)
+                    if (cancelledNote is not null && await cancelledNote() is { Length: > 0 } note)
                     {
                         text += " " + note;
                     }
@@ -1064,7 +1115,11 @@ public sealed class RestoreViewModel : ObservableObject, IDisposable
                     text = Strings.Get("Restore_CancelledNothingWritten");
                 }
 
-                ResultMessage.Show(StatusLevel.Warning, text);
+                // 添える文を待つ間に閉じられたら出さない。
+                if (!_disposed)
+                {
+                    ResultMessage.Show(StatusLevel.Warning, text);
+                }
             }
         }
         catch (Exception ex)
@@ -1079,7 +1134,7 @@ public sealed class RestoreViewModel : ObservableObject, IDisposable
         finally
         {
             _restoreCts = null;
-            cts.Dispose();
+            cts?.Dispose();
             _isRestoring = false;
             _isCountingConflicts = false;
             _isCancellingRestore = false;
