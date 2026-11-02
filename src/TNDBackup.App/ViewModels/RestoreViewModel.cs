@@ -930,7 +930,7 @@ public sealed class RestoreViewModel : ObservableObject, IDisposable
             ConflictPolicy policy;
             if (plan.AskUser && RestorePageRules.DescribeConflicts(count.Existing, count.Unverified) is { } prompt)
             {
-                // 言い切るのは在ると確かめた数だけ。見に行けなかった数は別に言う (「飛ばす」でも失敗になる)。
+                // 言い切るのは在ると確かめた数だけ。見に行けなかった数は別に言う (書く時点でも見に行けなければ、方針によらず失敗になる)。
                 var choice = await _ui.ChooseAsync(
                     FormatPart(prompt.Title),
                     string.Join(" ", prompt.Parts.Select(FormatPart)),

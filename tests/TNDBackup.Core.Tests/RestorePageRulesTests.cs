@@ -129,8 +129,10 @@ public class RestorePageRulesTests
         var unverified = Format(prompt.Parts[1]);
         Assert.Contains("1", unverified);
         Assert.Contains("確かめられませんでした", unverified);
-        Assert.Contains("飛ばす", unverified);
-        Assert.Contains("場合も、これらは失敗になります", unverified);
+        // Core は見に行けない先を方針によらず失敗にする (EntryState.Unreadable)。「飛ばす場合も」と書くと、上書きなら書けるように読める。
+        Assert.Contains("どちらを選んでも", unverified);
+        Assert.Contains("書く時点で確かめられなければ", unverified);
+        Assert.DoesNotContain("場合も", unverified);
     }
 
     [Fact]
@@ -146,6 +148,10 @@ public class RestorePageRulesTests
         Assert.Contains("3", text);
         Assert.Contains("確かめられませんでした", text);
         Assert.DoesNotContain("件あります", text); // 在ると確かめていない数を「あります」と言わない
+        // 上書きを選べば書けるように読ませない (書く時点で見に行けなければ、どちらの方針でも失敗)。
+        Assert.Contains("どちらを選んでも", text);
+        Assert.Contains("書く時点で確かめられなければ", text);
+        Assert.DoesNotContain("場合も", text);
 
         Assert.Null(RestorePageRules.DescribeConflicts(0, 0));
     }

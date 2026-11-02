@@ -162,7 +162,8 @@ public static class RestorePageRules
     /// <summary>
     /// 「元の場所に戻す」の確認のダイアログの文 (RestoreRunner.CountConflicts の結果から)。existing = 元の場所に在ると確かめた数、
     /// unverified = 在るかどうかを見に行けなかった数。言い切るのは確かめた数だけ: 見に行けなかったものは「確かめられなかった」と
-    /// 別に言い、「既にあるものは飛ばす」を選んでもそれらは失敗になることを添える (SkipExisting は読めない先を飛ばさない)。
+    /// 別に言い、書く時点でも見に行けなければ「上書き」「既にあるものは飛ばす」のどちらでも失敗になることを添える
+    /// (RestoreRunner は見に行けない先を方針によらず失敗にする。上書きを選べば書けるようには読ませない)。
     /// 在ると確かめたものが 0 件なら「同じ名前のファイルがあります」とは言わない。どちらも 0 なら null (確認を出さない)。
     /// </summary>
     public static ConflictPrompt? DescribeConflicts(int existing, int unverified)
