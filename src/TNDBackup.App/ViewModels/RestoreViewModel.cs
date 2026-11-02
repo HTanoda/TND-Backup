@@ -645,6 +645,9 @@ public sealed class RestoreViewModel : ObservableObject, IDisposable
         {
             if (generation == _scanGeneration && !_disposed)
             {
+                // 前の一覧は、もう確かめられない場所のものになった (PC 名フォルダーが再解析ポイントに差し替わったなど)。
+                // 保存先を確かめられないときと同じく出さない (その一覧から元の場所に戻さないため)。
+                ClearList();
                 var file = _services.FileLog.TryError(Module, $"復元の一覧を作れませんでした: {where}", ex);
                 Message.Show(StatusLevel.Error,
                     string.Format(CultureInfo.CurrentCulture, Strings.Get("Restore_ScanFailed"), SeeLog(file)));
