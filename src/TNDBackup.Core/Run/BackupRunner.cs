@@ -225,7 +225,9 @@ public sealed class BackupRunner
             if (CanPurgeDeleted(dest, layout))
             {
                 ct.ThrowIfCancellationRequested();
-                retention.PurgeDeleted(layout.DeletedRoot, today, settings.RetentionDays, ct);
+                // 2 件目からは各日付フォルダーの直前に目印を照合する (1 件目は CanPurgeDeleted の確認がその直前)
+                retention.PurgeDeleted(layout.DeletedRoot, today, settings.RetentionDays, ct,
+                    () => DestinationMarker.Verify(dest.Path, dest.MarkerId));
             }
         }
         catch (Exception e) when (e is not OperationCanceledException)

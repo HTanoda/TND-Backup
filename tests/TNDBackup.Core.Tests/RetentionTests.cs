@@ -1,3 +1,4 @@
+using TNDBackup.Core.Destination;
 using TNDBackup.Core.Logging;
 using TNDBackup.Core.Run;
 using TNDBackup.Core.Tests.Fakes;
@@ -303,6 +304,69 @@ public class RetentionTests
         Assert.Equal(new[] { Path.Combine(root, "20200101") }, hooked);
         Assert.False(Directory.Exists(Path.Combine(root, "20200101")));
         Assert.True(Directory.Exists(Path.Combine(root, "20200102")));
+    }
+
+    /// <summary>
+    /// 2 件目からは各日付フォルダーの削除の直前に目印を照合し、一致しなければその件と残りを消さずに止める。
+    /// 1 件目の前は照合しない (呼び出し側の CanPurgeDeleted がその直前に確かめている)。
+    /// </summary>
+    [Theory]
+    [InlineData(new[] { "Mismatch" }, 1)]
+    [InlineData(new[] { "Ok", "Mismatch" }, 2)]
+    [InlineData(new[] { "Missing" }, 1)]
+    public void PurgeDeleted_MarkerChangesMidway_StopsBeforeTheNextFolder(string[] results, int expectedRemoved)
+    {
+        var root = NewDeletedRoot();
+        var days = new[] { "20200101", "20200102", "20200103" };
+        foreach (var d in days) Directory.CreateDirectory(Path.Combine(root, d, "Docs"));
+        var log = new ListLogger();
+        var calls = 0;
+        MarkerVerification Verify() => Enum.Parse<MarkerVerification>(results[calls++]);
+
+        var removed = new Retention(log).PurgeDeleted(root, Today, 30, default, Verify);
+
+        Assert.Equal(results.Length, calls);
+        Assert.Equal(days.Take(expectedRemoved).Select(d => Path.Combine(root, d)), removed);
+        foreach (var (d, i) in days.Select((d, i) => (d, i)))
+            Assert.Equal(i >= expectedRemoved, Directory.Exists(Path.Combine(root, d)));
+        Assert.Contains(log.Entries, e => e.Level == "Warn" && e.Message.Contains("保存先の目印が途中で一致しなくなりました"));
+    }
+
+    [Fact]
+    public void PurgeDeleted_MarkerUnreadableMidway_StopsBeforeTheNextFolder()
+    {
+        var root = NewDeletedRoot();
+        var days = new[] { "20200101", "20200102", "20200103" };
+        foreach (var d in days) Directory.CreateDirectory(Path.Combine(root, d, "Docs"));
+        var log = new ListLogger();
+        var calls = 0;
+        MarkerVerification Verify()
+        {
+            calls++;
+            throw new IOException("切断");
+        }
+
+        var removed = new Retention(log).PurgeDeleted(root, Today, 30, default, Verify);
+
+        Assert.Equal(1, calls);
+        Assert.Equal(new[] { Path.Combine(root, "20200101") }, removed);
+        Assert.False(Directory.Exists(Path.Combine(root, "20200101")));
+        Assert.True(Directory.Exists(Path.Combine(root, "20200102")));
+        Assert.True(Directory.Exists(Path.Combine(root, "20200103")));
+        Assert.Contains(log.Entries, e => e.Level == "Warn" && e.Message.Contains("保存先の目印を途中で確かめられませんでした"));
+    }
+
+    [Fact]
+    public void PurgeDeleted_MarkerStaysOk_RemovesAllExpired_AndChecksBeforeEachButTheFirst()
+    {
+        var root = NewDeletedRoot();
+        foreach (var d in new[] { "20200101", "20200102", "20200103" }) Directory.CreateDirectory(Path.Combine(root, d));
+        var calls = 0;
+
+        var removed = new Retention(new NullLogger()).PurgeDeleted(root, Today, 30, default, () => { calls++; return MarkerVerification.Ok; });
+
+        Assert.Equal(3, removed.Count);
+        Assert.Equal(2, calls);
     }
 
     [Fact]

@@ -27,16 +27,21 @@ public sealed class Retention(ILogger log)
     /// deletedRoot 直下の、名前がちょうど 8 桁の yyyyMMdd であるフォルダーのうち古いものを中身ごと消す。
     /// 再解析ポイントの日付フォルダーは消さずにログに残す。取り消しは各フォルダーの削除の直前に確かめる。
     /// </summary>
+    /// <param name="verify">
+    /// 保存先の目印の照合。2 件目からは各日付フォルダーの削除の直前に呼び、Ok 以外・例外ならその件と残りを消さずに止める
+    /// (Warn を残し、消した分だけを返す)。null なら照合しない。
+    /// </param>
     /// <exception cref="ArgumentException">
     /// deletedRoot が完全修飾でない、ドライブ・共有の直下、または末尾のフォルダー名が _deleted でない
     /// (取り違えた根で利用者の日付名フォルダーを中身ごと消さないため)。
     /// </exception>
     /// <exception cref="OperationCanceledException">取り消された (それまでに消したものは消えたまま)。</exception>
-    public IReadOnlyList<string> PurgeDeleted(string deletedRoot, DateOnly today, int retentionDays, CancellationToken ct = default)
+    public IReadOnlyList<string> PurgeDeleted(string deletedRoot, DateOnly today, int retentionDays, CancellationToken ct = default,
+        Func<MarkerVerification>? verify = null)
     {
         // 以降の一覧・削除は、検証した正規化後のパスだけを使う (\\?\ を付けると Win32 の正規化を受けないため)
         var root = ValidateRoot(deletedRoot, DestinationLayout.DeletedDirName, nameof(deletedRoot));
-        var removed = new List<string>();
+        var targets = new List<string>();
         foreach (var (name, attributes) in ListEntries(root, directories: true))
         {
             if (!TryParseDay(name, out var day) || !IsExpired(day, today, retentionDays))
@@ -47,7 +52,18 @@ public sealed class Retention(ILogger log)
                 log.Warn(Module, $"再解析ポイントの退避フォルダーは削除しません: {path}");
                 continue;
             }
+            targets.Add(path);
+        }
+
+        var removed = new List<string>();
+        for (var i = 0; i < targets.Count; i++)
+        {
+            var path = targets[i];
             BeforeDelete(path, removed, ct);
+            // 2 件目からは各件の直前に目印を照合する (1 件目は呼び出し側の確認がその直前)。一致しない・確かめられない
+            // ときはこの件と残りを消さずに止める (消している間のドライブの差し替えに備える。消した分は戻り値に残す)。
+            if (i > 0 && verify is not null && !StillSameDestination(verify, root, targets.Count - i))
+                break;
             if (TryDeleteDirectory(path))
                 removed.Add(path);
         }
@@ -99,6 +115,23 @@ public sealed class Retention(ILogger log)
             ct.ThrowIfCancellationRequested();
         }
         _beforeDelete?.Invoke(path);
+    }
+
+    /// <summary>途中の照合 (MirrorCleanup.Reverify と同じ形)。Ok なら true。それ以外・例外は Warn を残して false。</summary>
+    bool StillSameDestination(Func<MarkerVerification> verify, string root, int remaining)
+    {
+        try
+        {
+            var verification = verify();
+            if (verification == MarkerVerification.Ok)
+                return true;
+            log.Warn(Module, $"保存先の目印が途中で一致しなくなりました: 残り {remaining} 件の古い退避フォルダーを削除していません ({root}、{verification})");
+        }
+        catch (Exception e)
+        {
+            log.Warn(Module, $"保存先の目印を途中で確かめられませんでした: 残り {remaining} 件の古い退避フォルダーを削除していません ({root}、{e.Message})");
+        }
+        return false;
     }
 
     static bool IsExpired(DateOnly day, DateOnly today, int retentionDays)
