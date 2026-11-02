@@ -125,12 +125,21 @@ public static class Program
     /// <summary>
     /// アンインストーラーから呼ばれる解除 (<c>--unregister-task</c> / <c>--unregister-notifications</c>) のログ。
     /// 既定のデータの置き場のログに書く (アンインストールでも置き場は消さない)。作れなければ null (Debug 出力だけ)。
+    /// 置き場がまだ無い (一度も起動していない) ときは作らずに null を返す。ロガーはログのフォルダーを作るので、
+    /// アンインストールのあとに置き場が新しく残ってしまう。置き場はこのアプリが持つローカルのフォルダーなので、在るかの判定でよい。
     /// </summary>
     private static DailyFileLogger? CreateUninstallLog()
     {
         try
         {
-            return new DailyFileLogger(AppPaths.Default.LogDir);
+            var paths = AppPaths.Default;
+            if (!Directory.Exists(paths.DataRoot))
+            {
+                Debug.WriteLine("[uninstall-log] データの置き場が無いのでログを書きません: " + paths.DataRoot);
+                return null;
+            }
+
+            return new DailyFileLogger(paths.LogDir);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
