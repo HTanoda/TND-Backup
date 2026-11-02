@@ -74,10 +74,18 @@ if ($LASTEXITCODE -ne 0) {
 #   Assets\app.ico : ウインドウとショートカットのアイコン (setup.iss の [Icons] が参照する)
 # (Microsoft.WindowsAppRuntime.Insights.Resource.dll は Windows App SDK 2.5.1 以前の同梱漏れの回避として
 #  要求していたが、2.6.4 では無くてもトースト通知の登録が成功することを確かめたので外した。TNDBackup.App.csproj のコメント参照)
+# self-contained の印 (csproj の SelfContained / WindowsAppSDKSelfContained が外れたことを検出する。
+# 外れると利用者の PC に .NET や Windows App SDK のランタイムが要り、オフラインの PC で起動できない):
+#   coreclr.dll                     : .NET ランタイム本体 (SelfContained)
+#   Microsoft.UI.Xaml.dll           : WinUI 3 (WindowsAppSDKSelfContained。外れるとフレームワーク パッケージ側にしか無い)
+#   Microsoft.WindowsAppRuntime.dll : Windows App SDK のランタイム (同上。Bootstrap.dll は外れても出力に入るので印にしない)
 $RequiredFiles = @(
     "TNDBackup.exe",
     "TNDBackup.pri",
-    "Assets\app.ico"
+    "Assets\app.ico",
+    "coreclr.dll",
+    "Microsoft.UI.Xaml.dll",
+    "Microsoft.WindowsAppRuntime.dll"
 )
 foreach ($relative in $RequiredFiles) {
     if (-not (Test-Path -LiteralPath (Join-Path $PublishDir $relative) -PathType Leaf)) {

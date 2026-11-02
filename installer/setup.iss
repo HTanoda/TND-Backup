@@ -53,6 +53,8 @@ SolidCompression=yes
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 PrivilegesRequired=lowest
+; Windows 10 1809 (ビルド 17763) 未満では Windows App SDK が動かないため、インストーラーの時点で断る。
+MinVersion=10.0.17763
 DisableProgramGroupPage=yes
 WizardStyle=modern
 
