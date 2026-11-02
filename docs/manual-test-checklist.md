@@ -39,6 +39,7 @@
 | 2-7 | Windows をダーク モードにする / 設定の配色をライト・ダーク・Windows の設定に従う に切り替える | すべての画面が追従し、読めない文字・見えない枠が無い。「Windows の設定に従う」で OS の切り替えに追従する | 2026-11-02 | 一部 OK (設定の「配色」をライト → ダーク → Windows の設定に従う に切り替え、`settings.json` の theme と画面の追従を確認。ライト・ダークとも読めない文字・見えない枠は無かった (設定・状態・復元の画面)。OS 側のダーク⇄ライトの切り替えへの追従は未確認 → 利用者に依頼) |
 | 2-8 | Windows の「アニメーション効果」をオフにする | 画面の動きが止まる (または最小になる) | 2026-11-02 | 未確認 (OS の設定を変える操作は利用者に依頼) |
 | 2-9 | アンインストールする | 保存先 (複製と `_deleted`) と `%LOCALAPPDATA%\TND\TNDBackup` が残る (1-6 と同じ) | 2026-11-02 | OK (1-6 で再確認: 保存先の目印と 42,188 ファイル、`%LOCALAPPDATA%\TND\TNDBackup` の settings / state / logs が残った) |
+| 2-10 | 大きい対象の `TNDBackup.exe --run` (または予約) の実行中に `taskkill /F /IM TNDBackup.exe` | robocopy.exe も消える (Job Object の KILL_ON_JOB_CLOSE)。ログに「robocopy を Job に入れられませんでした」が出ない | - | 未確認 (修正波 C で追加。配布物の `TNDBackup.exe` では未確認。同じ Core を使う開発用の Cli では 2026-11-02 に確かめた: 3 万ファイルの複製中に Cli を強制終了すると robocopy が 0.5 秒以内に消えた (複製は 1,725 件で止まった)。Job に入れない版では robocopy が残って最後まで複製した) |
 
 ## 3. Review Focus 1 / 2
 

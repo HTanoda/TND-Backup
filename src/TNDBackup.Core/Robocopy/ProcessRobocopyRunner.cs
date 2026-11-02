@@ -6,6 +6,7 @@ namespace TNDBackup.Core.Robocopy;
 /// <summary>
 /// %SystemRoot%\System32\robocopy.exe を起動する。結果はログ (/UNILOG:) から読むので標準出力は読み捨てる
 /// (読まずに放置するとパイプが詰まって robocopy が止まりうる)。
+/// 起動直後に、閉じると中を終わらせる Job (KillOnCloseJob) に入れる。この exe が強制終了されると robocopy も終わる。
 /// </summary>
 public sealed class ProcessRobocopyRunner : IRobocopyRunner
 {
@@ -77,21 +78,81 @@ public sealed class ProcessRobocopyRunner : IRobocopyRunner
             return RobocopyExitCode.Fatal;
         }
 
-        using (p)
+        // TNDBackup.exe が強制終了されても robocopy が残らないよう、閉じると中を終わらせる Job に入れる。
+        // ハンドルは robocopy の終了まで持つ。入れられなくても実行は止めない。
+        var job = TryAssignJob(p);
+        var jobHandedOff = false;
+        try
         {
-            var drain = p.StandardOutput.BaseStream.CopyToAsync(Stream.Null, CancellationToken.None);
-            try
+            using (p)
             {
-                await p.WaitForExitAsync(ct).ConfigureAwait(false);
+                var drain = p.StandardOutput.BaseStream.CopyToAsync(Stream.Null, CancellationToken.None);
+                try
+                {
+                    await p.WaitForExitAsync(ct).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    try
+                    {
+                        await StopAsync(p, drain).ConfigureAwait(false);
+                    }
+                    catch (RobocopyStopFailedException)
+                    {
+                        // 終わったと確かめられないまま Job を閉じると、ここで robocopy を終わらせることになり
+                        // (確かめていない停止)、「止められなかった」の案内と食い違う。終わるまで Job を持ち続ける。
+                        jobHandedOff = KeepUntilExit(job, p.Id);
+                        throw;
+                    }
+                    throw;
+                }
+                await drain.ConfigureAwait(false);
+                return p.ExitCode;
             }
-            catch (OperationCanceledException)
-            {
-                await StopAsync(p, drain).ConfigureAwait(false); // 止められなければ RobocopyStopFailedException
-                throw;
-            }
-            await drain.ConfigureAwait(false);
-            return p.ExitCode;
         }
+        finally
+        {
+            if (!jobHandedOff)
+                job?.Dispose();
+        }
+    }
+
+    KillOnCloseJob? TryAssignJob(Process p)
+    {
+        try
+        {
+            return KillOnCloseJob.Assign(p);
+        }
+        catch (Exception e)
+        {
+            _log.Warn("robocopy", $"robocopy を Job に入れられませんでした (強制終了時に残ることがあります): {e.Message}");
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// 止められなかった robocopy が終わるまで Job を持ち続け、終わったら閉じる (この exe が先に終われば OS が閉じ、robocopy も終わる)。
+    /// 受け渡せたら true。job が無い・プロセスが既に無いときは false (呼び出し側がすぐ閉じる)。
+    /// </summary>
+    static bool KeepUntilExit(KillOnCloseJob? job, int pid)
+    {
+        if (job is null)
+            return false;
+        Process watcher;
+        try
+        {
+            watcher = Process.GetProcessById(pid);
+        }
+        catch (Exception)
+        {
+            return false;   // もう終わっている
+        }
+        _ = watcher.WaitForExitAsync(CancellationToken.None).ContinueWith(_ =>
+        {
+            job.Dispose();
+            watcher.Dispose();
+        }, CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default);
+        return true;
     }
 
     /// <summary>
