@@ -96,9 +96,62 @@ public class StatusPageRulesTests
         foreach (var status in Enum.GetValues<DestinationStatus>())
             keys.Add(StatusPageRules.DescribeDestination(status, null, Now).Key);
         keys.AddRange(StatusPageRules.DescribeCleanup(1, 1, 1).Select(l => l.Key));
+        keys.AddRange(Enum.GetValues<DestinationConfig>().Select(StatusPageRules.DestinationConfigKey).OfType<string>());
+        keys.Add(StatusPageRules.GuardHintKey(Report(RunOutcome.Success)));
+        keys.Add(StatusPageRules.GuardHintKey(Report(RunOutcome.Success) with { DryRun = true }));
+        keys.AddRange(RemnantCases().Select(c => c.Key).OfType<string>());
+        keys.Add(SettingsPageRules.ScheduleDiffersKey(true));
+        keys.Add(SettingsPageRules.ScheduleDiffersKey(false));
 
         var missing = keys.Where(k => !ja.Contains(k)).ToList();
         Assert.True(missing.Count == 0, "ja に無いキー: " + string.Join(", ", missing));
+    }
+
+    /// <summary>除外の残りの欄の、文を出すすべての場合。</summary>
+    static IEnumerable<StatusPageRules.RemnantSummary> RemnantCases() =>
+    [
+        StatusPageRules.DescribeRemnants(RemnantScanState.Stale, 0, 0),
+        StatusPageRules.DescribeRemnants(RemnantScanState.Failed, 0, 0),
+        StatusPageRules.DescribeRemnants(RemnantScanState.Done, 0, 0),
+        StatusPageRules.DescribeRemnants(RemnantScanState.Done, 4, 0),
+        StatusPageRules.DescribeRemnants(RemnantScanState.Done, 0, 2),
+        StatusPageRules.DescribeRemnants(RemnantScanState.Done, 4, 2),
+    ];
+
+    /// <summary>ja の文の {n} の数 (いちばん大きい番号 + 1)。</summary>
+    static int PlaceholderCount(string text)
+        => System.Text.RegularExpressions.Regex.Matches(text, @"\{(\d+)\}")
+            .Select(m => int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture) + 1)
+            .DefaultIfEmpty(0).Max();
+
+    [Fact]
+    public void FormatArgs_fill_every_placeholder_of_the_ja_text_with_the_counts_and_the_log_dir()
+    {
+        const string log = @"C:\LOGDIR";
+        foreach (var summary in RemnantCases())
+        {
+            var text = JaValue(summary.Key!);
+            var args = summary.FormatArgs(log);
+            Assert.True(args.Length == PlaceholderCount(text), $"{summary.Key}: 引数 {args.Length} 個、文の {{n}} {PlaceholderCount(text)} 個");
+            var formatted = string.Format(CultureInfo.InvariantCulture, text, args);
+            if (summary.Count > 0)
+                Assert.Contains("4", formatted);
+            if (summary.Unchecked > 0)
+                Assert.Contains("2", formatted);
+            if (text.Contains("ログ", StringComparison.Ordinal))
+                Assert.Contains(log, formatted);
+        }
+
+        foreach (var line in StatusPageRules.DescribeCleanup(3, 5, 7))
+        {
+            var text = JaValue(line.Key);
+            var args = line.FormatArgs(log);
+            Assert.True(args.Length == PlaceholderCount(text), $"{line.Key}: 引数 {args.Length} 個、文の {{n}} {PlaceholderCount(text)} 個");
+            var formatted = string.Format(CultureInfo.InvariantCulture, text, args);
+            Assert.Contains(line.Count.ToString(CultureInfo.InvariantCulture), formatted);
+            if (text.Contains("ログ", StringComparison.Ordinal))
+                Assert.Contains(log, formatted);
+        }
     }
 
     // ---- 保存先の状態 ----

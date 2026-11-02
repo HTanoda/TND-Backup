@@ -50,7 +50,14 @@ public sealed record RelativeTime(string Key, long Value, bool IsStale);
 public sealed record DestinationStateDisplay(string Key, int Days, StatusLevel Level);
 
 /// <summary>整理の結果の 1 行。Key は resw のキー ({0} に Count、{1} にログの場所)。</summary>
-public sealed record CleanupLine(string Key, int Count);
+public sealed record CleanupLine(string Key, int Count)
+{
+    /// <summary>
+    /// Key の文の Format の引数 (画面は対応表を持たず、<c>string.Format(Strings.Get(Key), FormatArgs(ログの場所))</c> とする)。
+    /// Status_Cleanup_Failures だけが {1} にログの場所を取る。
+    /// </summary>
+    public object[] FormatArgs(string logDir) => Key == "Status_Cleanup_Failures" ? [Count, logDir] : [Count];
+}
 
 /// <summary>対象ごとの前回集計の 1 行 (表示名は前回の報告から、最終成功と連続回数は state から)。</summary>
 public sealed record SourceSummary(Guid SourceId, string DisplayName, DateTimeOffset? LastSuccess, int ConsecutiveSkips)
@@ -297,7 +304,21 @@ public static class StatusPageRules
     /// Status_Remnants_ScanFailed ({0} にログの場所)、Status_Remnants_Stale、Status_Remnants_None、Status_Remnants_Count ({0} に Count)、
     /// Status_Remnants_PartialNone ({0} に Unchecked、{1} にログの場所)、Status_Remnants_PartialCount ({0} に Count、{1} に Unchecked、{2} にログの場所)。
     /// </summary>
-    public sealed record RemnantSummary(string? Key, int Count, int Unchecked);
+    public sealed record RemnantSummary(string? Key, int Count, int Unchecked)
+    {
+        /// <summary>
+        /// Key の文の Format の引数 (上の並び。画面は対応表を持たず、<c>string.Format(Strings.Get(Key), FormatArgs(ログの場所))</c> とする)。
+        /// Key が null のときは空。
+        /// </summary>
+        public object[] FormatArgs(string logDir) => Key switch
+        {
+            "Status_Remnants_ScanFailed" => [logDir],
+            "Status_Remnants_Count" => [Count],
+            "Status_Remnants_PartialNone" => [Unchecked, logDir],
+            "Status_Remnants_PartialCount" => [Count, Unchecked, logDir],
+            _ => [],
+        };
+    }
 
     /// <summary>
     /// 除外の残りの欄の文。「ありません」と言うのは、すべての対象を確かめられたときだけ。

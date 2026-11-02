@@ -266,12 +266,10 @@ public sealed class StatusViewModel : ObservableObject, IDisposable
     /// <summary>保存先が未設定・設定が正しくないときの案内を出すか。</summary>
     public bool ShowDestinationNotice => DestinationConfig != Headless.DestinationConfig.Ok;
 
-    public string DestinationNoticeText => StatusPageRules.DestinationConfigKey(DestinationConfig) switch
-    {
-        "Status_DestinationNotSet" => Strings.Get("Status_DestinationNotSet"),
-        "Status_DestinationInvalid" => Strings.Get("Status_DestinationInvalid"),
-        _ => string.Empty,
-    };
+    /// <summary>保存先が未設定・設定が正しくないときの案内 (キーは Rules が決める。使える設定なら案内は無い)。</summary>
+    public string DestinationNoticeText => StatusPageRules.DestinationConfigKey(DestinationConfig) is { } key
+        ? Strings.Get(key)
+        : string.Empty;
 
     public bool ShowDestinationDetails => !ShowDestinationNotice;
 
@@ -374,21 +372,11 @@ public sealed class StatusViewModel : ObservableObject, IDisposable
     {
         get
         {
+            // キーと引数は Rules が決める (どのキーも ja の resw に在ること、引数が文の {n} と合うことは単体テストで固定)。
             var summary = StatusPageRules.DescribeRemnants(_remnantState, _remnantPaths.Count, _remnantUnchecked);
-            var log = _services.Paths.LogDir;
-            return summary.Key switch
-            {
-                null => string.Empty,
-                "Status_Remnants_Stale" => Strings.Get("Status_Remnants_Stale"),
-                "Status_Remnants_ScanFailed" => string.Format(CultureInfo.CurrentCulture, Strings.Get("Status_Remnants_ScanFailed"), log),
-                "Status_Remnants_None" => Strings.Get("Status_Remnants_None"),
-                "Status_Remnants_Count" => string.Format(CultureInfo.CurrentCulture, Strings.Get("Status_Remnants_Count"), summary.Count),
-                "Status_Remnants_PartialNone" => string.Format(CultureInfo.CurrentCulture, Strings.Get("Status_Remnants_PartialNone"),
-                    summary.Unchecked, log),
-                "Status_Remnants_PartialCount" => string.Format(CultureInfo.CurrentCulture, Strings.Get("Status_Remnants_PartialCount"),
-                    summary.Count, summary.Unchecked, log),
-                _ => string.Empty,
-            };
+            return summary.Key is { } key
+                ? string.Format(CultureInfo.CurrentCulture, Strings.Get(key), summary.FormatArgs(_services.Paths.LogDir))
+                : string.Empty;
         }
     }
 
@@ -800,11 +788,7 @@ public sealed class StatusViewModel : ObservableObject, IDisposable
         }
 
         // 歯止めの行の案内: 本番の報告は「このまま実行」、お試しの報告は「今すぐバックアップ」(お試しでは「このまま実行」を出さない)。
-        var guardHint = StatusPageRules.GuardHintKey(report) switch
-        {
-            "Status_GuardHint_DryRun" => Strings.Get("Status_GuardHint_DryRun"),
-            _ => Strings.Get("Status_GuardHint"),
-        };
+        var guardHint = Strings.Get(StatusPageRules.GuardHintKey(report));
         foreach (var line in ReportText.SourceLines(report, guardHint))
         {
             ResultLines.Add(line);
@@ -1558,13 +1542,7 @@ public sealed class StatusViewModel : ObservableObject, IDisposable
     {
         var lines = StatusPageRules.DescribeCleanup(deleted, failures, skipped)
             .Where(l => !onlySkipped || l.Key != "Status_Cleanup_Deleted")
-            .Select(l => l.Key switch
-            {
-                "Status_Cleanup_Deleted" => string.Format(CultureInfo.CurrentCulture, Strings.Get("Status_Cleanup_Deleted"), l.Count),
-                "Status_Cleanup_Failures" => string.Format(CultureInfo.CurrentCulture, Strings.Get("Status_Cleanup_Failures"), l.Count, _services.Paths.LogDir),
-                "Status_Cleanup_Skipped" => string.Format(CultureInfo.CurrentCulture, Strings.Get("Status_Cleanup_Skipped"), l.Count),
-                _ => string.Empty,
-            });
+            .Select(l => string.Format(CultureInfo.CurrentCulture, Strings.Get(l.Key), l.FormatArgs(_services.Paths.LogDir)));
         return string.Join(" ", lines);
     }
 

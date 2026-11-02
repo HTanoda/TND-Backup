@@ -219,14 +219,10 @@ public sealed class RestoreViewModel : ObservableObject, IDisposable
         ? string.Format(CultureInfo.CurrentCulture, Strings.Get("Restore_Count"), _items.Count, _all.Count)
         : string.Empty;
 
-    public string EmptyText => !_hasList
-        ? string.Empty
-        : RestorePageRules.EmptyKey(_all.Count, _items.Count) switch
-        {
-            "Restore_Empty_NoCopies" => Strings.Get("Restore_Empty_NoCopies"),
-            "Restore_Empty_NoMatch" => Strings.Get("Restore_Empty_NoMatch"),
-            _ => string.Empty,
-        };
+    /// <summary>空の一覧の文 (キーは Rules が決める。出すものが在れば空)。</summary>
+    public string EmptyText => _hasList && RestorePageRules.EmptyKey(_all.Count, _items.Count) is { } key
+        ? Strings.Get(key)
+        : string.Empty;
 
     public bool ShowEmpty => EmptyText.Length > 0;
 
@@ -1111,20 +1107,11 @@ public sealed class RestoreViewModel : ObservableObject, IDisposable
         ? string.Format(CultureInfo.CurrentCulture, Strings.Get("Status_SeeLog"), logFile)
         : string.Format(CultureInfo.CurrentCulture, Strings.Get("Status_LogNotWritten"), _services.Paths.LogDir);
 
-    private static string DestinationText(string key) => key switch
-    {
-        "Restore_Unreachable" => Strings.Get("Restore_Unreachable"),
-        "Restore_MarkerMismatch" => Strings.Get("Restore_MarkerMismatch"),
-        _ => key,
-    };
+    // 保存先の確認・別の保存先の確認の文は、Rules (RestorePageRules.DestinationKey / InspectKey) が返すキーをそのまま引く
+    // (どのキーも ja の resw に在ることは単体テストで固定)。
+    private static string DestinationText(string key) => Strings.Get(key);
 
-    private static string InspectText(string key) => key switch
-    {
-        "Restore_Other_Unreachable" => Strings.Get("Restore_Other_Unreachable"),
-        "Restore_Other_MarkerCorrupt" => Strings.Get("Restore_Other_MarkerCorrupt"),
-        "Restore_Other_NoMarker" => Strings.Get("Restore_Other_NoMarker"),
-        _ => key,
-    };
+    private static string InspectText(string key) => Strings.Get(key);
 
     // ---- 変更の通知 ----
 

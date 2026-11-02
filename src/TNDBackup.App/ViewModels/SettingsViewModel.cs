@@ -297,11 +297,7 @@ public sealed class SettingsViewModel : ObservableObject
                 ScheduleDisplay.Registered => status.NextRun is { } next
                     ? string.Format(CultureInfo.CurrentCulture, Strings.Get("Schedule_Status_Registered"), Formatters.DateTime(next))
                     : Strings.Get("Schedule_Status_RegisteredNoNext"),
-                ScheduleDisplay.RegisteredDiffers => SettingsPageRules.ScheduleDiffersKey(CanRun) switch
-                {
-                    "Schedule_Status_Differs" => Strings.Get("Schedule_Status_Differs"),
-                    _ => Strings.Get("Schedule_Status_DiffersBlocked"),
-                },
+                ScheduleDisplay.RegisteredDiffers => Strings.Get(SettingsPageRules.ScheduleDiffersKey(CanRun)),
                 ScheduleDisplay.NotRegistered => Strings.Get("Schedule_Status_NotRegistered"),
                 ScheduleDisplay.Unavailable => string.Format(CultureInfo.CurrentCulture, Strings.Get("Schedule_Status_Unavailable"), _services.Paths.LogDir),
             };
