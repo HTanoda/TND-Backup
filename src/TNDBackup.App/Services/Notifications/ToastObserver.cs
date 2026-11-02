@@ -56,9 +56,11 @@ internal sealed class ToastObserver : IRunObserver
 
         foreach (var alert in alerts)
         {
-            var (title, body) = ToastText.For(alert, report, settings);
+            // 文の組み立ても 1 件ごとの try の中で行う (名前の無い列挙値などで組み立てが投げても、残りの通知は出す)。
+            string? title = null;
             try
             {
+                (title, var body) = ToastText.For(alert, report, settings);
                 _sender.Show(title, body);
                 // 表示されたかは確かめられないので「要求しました」と書く。
                 _log.Info(Module, $"通知の表示を要求しました ({alert.Kind}): {title}");
@@ -66,7 +68,9 @@ internal sealed class ToastObserver : IRunObserver
             catch (Exception ex)
             {
                 // 1 件出せなくても、残りの通知は出す (詳細はログにだけ)。
-                _log.Error(Module, $"通知を出せませんでした ({alert.Kind}): {title}", ex);
+                _log.Error(Module, title is null
+                    ? $"通知の文を組み立てられませんでした ({alert.Kind})"
+                    : $"通知を出せませんでした ({alert.Kind}): {title}", ex);
             }
         }
     }
