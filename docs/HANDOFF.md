@@ -1,6 +1,6 @@
 # HANDOFF — TND Backup (次のセッションが最初に読む)
 
-更新: 2026-11-02 (計画 2 の Task 1〜16 完了。最終の全体レビューの後の修正波 C (Part 1 / Part 2) まで完了。受け入れ確認の結果は `docs/manual-test-checklist.md`)
+更新: 2026-11-02 (計画 2 の Task 1〜16 完了。最終の全体レビュー → 修正波 C (Part 1 / 1b / 2 / 2b) → 再レビューまで完了。配布物を作り直し SHA-256 を記入済み。次は受け入れの取り直し。受け入れ確認の結果は `docs/manual-test-checklist.md`)
 
 ## いまの状態
 
@@ -12,10 +12,11 @@
   - **Task 15 完了・レビュー済み**: `installer/setup.iss` (Inno Setup 7、AppId = `AppIdentity.Guid`、`AppMutex` に画面と画面なしの実行の 2 つの錠、`[UninstallRun]` で予約と通知の登録を解除、`[UninstallDelete]` なし、LICENSE と THIRD-PARTY-NOTICES.txt もインストール先に入れる)、`installer/build.ps1` (publish → 必要なファイルの確認 → ISCC)、`THIRD-PARTY-NOTICES.txt`、README (利用者向けに書き直し)、`docs/releases/v1.0.0.md` (SHA-256 は Task 16 で記入)、`docs/manual-test-checklist.md`、版 `1.0.0`。開発機でインストール → 初回の案内 → 予約 (空白を含むインストール先から起動) → 実行中の上書きインストールで「実行中を検出」→ アンインストール (予約・通知の登録が消え、データの置き場と保存先は残る) を確かめた (結果は手動テスト一覧の 1 章)。画面のボタンからの予約登録は未確認 (保存先が要るため、同じ Core の関数で代替した)。
   - **Task 16 (受け入れ確認) 完了 (2026-11-02)**: 手動テスト一覧 46 項目のうち OK 28、一部 OK 4 (2-7 / 5-3 / 5-4 / 6-1)、NG 2 (4-3 / 5-5。4-3 は修正波 C で README を直して解決、5-5 は修正波 C でピッカーを替えて対処し受け入れで取り直す)、未確認 12 (1-9 / 1-10 / 2-2 / 2-8 / 3-1 / 3-2 / 3-3 / 4-1 / 4-2 / 4-8 / 5-12 / 6-2)。NG と未確認の中身は下の「人の目で確かめる項目 / NG」。2.6.4 のインストーラーでインストール → 初回の案内 → 予約 → 実行 → アンインストールの通し (1-2〜1-8) も取り直した。利用者の環境が要る項目 (NAS、外付けの抜き差し、OneDrive、OS の配色とアニメーション、トーストの目視とクリック、B1 の撮り直し) は利用者に依頼中で、報告があれば同じ行を書き換える。開発機のアプリはアンインストール済み (架空のフォルダー・予約・データの置き場の settings / state も片付け済み。logs だけ残る)。
   - 最終の全体レビュー (Claude + Codex) を実施し、指摘は修正波 C (`.superpowers/sdd/2026-10-24-tnd-backup-app/fixwave-C-brief.md`、作者のローカル) にまとめた。**Part 1 (Core / Headless / installer / docs、C1〜C12) 完了** (報告は同じフォルダーの `fixwave-C-part1-report.md`)。**Part 2 (App、A1〜A13) 完了** (報告は `fixwave-C-part2-report.md`): 閉じる判断の拒否と時間切れ、画面の中の実行・整理の削除・復元の排他と「元の場所に戻す」の `RunLock`、整理の候補の世代から更新時刻を外す、文言の対応表の削除、Windows App SDK のフォルダー ピッカー、`WM_DPICHANGED` の推奨矩形の書き換え、復元の画面の縦の配置、単独起動の待ち、復元の確認の文の言い分けなど。
-  - **`dist\TNDBackup-Setup-1.0.0.exe` は修正波 C の前の publish 出力で作り直したもの (C10 の ISCC 確認のため)。配布前に必ず `installer\build.ps1` で publish から作り直す。**
-  - 残り: 修正波 C の再レビュー → `installer\build.ps1` で作り直し → SHA-256 → 受け入れの取り直し → main への仕上げ。
+  - **修正波 C の再レビュー完了** (Part 1 と Part 2 をそれぞれ独立にレビューし、指摘は Part 1b (Core の後始末 5 件、`fixwave-C-part1b-report.md`) と Part 2b (App 10 件、`fixwave-C-part2b-report.md`) で対処。修正波 C は 4860ccf..8ea0c70 の 36 コミット)。繰り越した Minor (別の保存先を開いた Compact の復元画面で InfoBar を開くと一覧が約 2 行 / `OperationGate.TryEnter` の中の通知が投げると錠が残る / 実行中に復元の画面を開くと空の一覧が残る / `Cancel()` が錠の中) は台帳の `Fix wave C Part 2b:` 行にある。
+  - **`dist\TNDBackup-Setup-1.0.0.exe` は 8ea0c70 の時点で `installer\build.ps1` により publish から作り直した** (2026-11-02、66,549,967 バイト、SHA-256 はリリース ノートに記入)。コードを変えたらもう一度作り直して SHA-256 を書き換える。
+  - 残り: 受け入れの取り直し (下の行) → NG があれば直して作り直し → main への仕上げ。
   - **取り直しが要る手動テストの行**: 1-4 / 1-5 / 1-6 / 5-6 (結果欄の OK は旧タスク名「TND Backup」で取ったもの。予約の名前は `TND Backup (<利用者名>)` になった)、2-10 (修正波 C で新設)、5-5 (ピッカーを替えた)、6-2 (閉じる判断を変えた)、6-3 (DPI 変更の処理を変えた)、修正波 C Part 2 で足した 2-11 / 2-12 / 5-13 / 6-4 / 6-5。
-- テスト: 787 件 (単体、統合を含む) 合格 (修正波 C Part 2 の後、2026-11-02 の実測。Part 1 の後は 781 件、それ以前は 756 件)。ビルドは `dotnet build TNDBackup.sln -c Debug -p:Platform=x64` と指定なしの両方で 0 警告。インストーラーは `dist\TNDBackup-Setup-1.0.0.exe` (約 63 MB、ISCC 警告 0、publish 524 ファイル)。
+- テスト: 792 件 (単体、統合 29 件を含む) 合格 (修正波 C Part 2b の後、2026-11-02 の実測。修正波 C の前は 756 件)。ビルドは `dotnet build TNDBackup.sln -c Debug -p:Platform=x64` と指定なしの両方で 0 警告。インストーラーは `dist\TNDBackup-Setup-1.0.0.exe` (63.5 MB、ISCC 警告 0、publish 524 ファイル)。
 - 台帳 (ledger): `.superpowers/sdd/2026-10-24-tnd-backup-app/progress.md` (作者のローカル、git 管理外)。`Task N: complete` の行があるタスクは再実行しない。**裁定 (`Ruling:`)、deferred minor、人の目で確かめる項目、受け入れ確認への申し送りはすべてここにある。** 再開時は最初に読む。
 - GitHub: 公開リポジトリ `https://github.com/HTanoda/TND-Backup` (空。利用者が作成し、綴りの誤りを 2026-11-01 に改名して修正)。`origin` を追加済み、**push は未実施** (利用者の明示の指示があるまで行わない)。README / リリース ノートの URL はこの名前に合わせる。
 - 旧スクリプトの予約「TND Profile Backup」(作者のローカルの PowerShell 版スクリプト、毎日 12:00。場所は台帳に記録) は 2026-11-01 に利用者の指示で**無効化**した (削除はしていない。アプリの予約が安定したら削除を検討)。
@@ -36,7 +37,7 @@
 
 ## 次にやること (この順)
 
-1. 修正波 C Part 2 の後: 修正波 C の再レビュー → `installer\build.ps1` で publish から作り直す → 最終ビルドの SHA-256 を `docs/releases/v1.0.0.md` に書く (いまは「最終ビルドで記入」のまま) → 受け入れの取り直し (上の「取り直しが要る手動テストの行」)。
+1. 受け入れの取り直し (上の「取り直しが要る手動テストの行」。Task 16 と同じく別セッションで、`dist\TNDBackup-Setup-1.0.0.exe` をインストールして行う。終わったらアンインストールし、予約「TND Backup (<利用者名>)」が消えていることと、データの置き場が logs だけになることを確かめる)。利用者の環境が要る 12 項目は利用者に依頼したまま。
 2. 取り直しで NG が出たら直してから同じ行を確かめ直す (NG の内容はこの文書の「人の目で確かめる項目 / NG」にも書く)。
 3. main への仕上げ (マージ) と push、タグ `v1.0.0`、Releases への添付は**利用者の明示の指示があったときだけ**。push の前に `git log --all -p | grep` で作者の環境固有の値 (ユーザー名、ドライブ構成、共有名) が無いことを確かめる。
 
