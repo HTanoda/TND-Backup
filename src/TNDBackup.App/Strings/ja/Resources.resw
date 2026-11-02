@@ -136,7 +136,7 @@
     <value>やめる</value>
   </data>
   <data name="Picker_Failed" xml:space="preserve">
-    <value>フォルダーを選ぶ画面を開けませんでした。詳細はログ ({0}) を確認してください。</value>
+    <value>フォルダーを選択できませんでした。別の場所を選び直してください。詳細はログ ({0}) を確認してください。</value>
   </data>
   <data name="Picker_NoPath" xml:space="preserve">
     <value>このフォルダーは選べません。ドライブやネットワークの場所にあるフォルダーを選んでください。</value>

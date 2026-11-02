@@ -74,6 +74,7 @@ public sealed class SettingsViewModel : ObservableObject
     private bool _isScheduleBusy;
     private string _scheduleBusyText = string.Empty;
     private bool _isDestinationBusy;
+    private bool _isPickingFolder;
     private bool _knownFoldersRequested;
     private int _sourcesActivations;
 
@@ -973,34 +974,60 @@ public sealed class SettingsViewModel : ObservableObject
 
     // ---- 選択と保存の共通部分 ----
 
-    /// <summary>フォルダーを選ばせる。やめた・選べないフォルダー・ダイアログを開けないときは null (後の 2 つは案内を出す)。</summary>
+    /// <summary>
+    /// フォルダーを選ばせる。やめた・選べないフォルダー・選択できなかったときは null (後の 2 つは案内を出す。失敗の理由は UiHost がログに書く)。
+    /// 選択の画面を開いている間は <see cref="IsPickingFolder"/> を立て、二度押しで 2 つ目の画面を開かない (null を返す)。
+    /// </summary>
     private async Task<string?> PickFolderAsync(InfoMessage area)
     {
-        string? path;
+        if (_isPickingFolder)
+        {
+            return null;
+        }
+
+        IsPickingFolder = true;
+        PickOutcome outcome;
         try
         {
-            path = await _ui.PickFolderAsync();
+            outcome = await _ui.PickFolderAsync();
         }
-        catch (Exception ex)
+        finally
         {
-            _services.Log.Error(Module, "フォルダーの選択ダイアログを開けませんでした。", ex);
-            area.Show(StatusLevel.Error, string.Format(CultureInfo.CurrentCulture, Strings.Get("Picker_Failed"), _services.Paths.LogDir));
-            return null;
+            IsPickingFolder = false;
         }
 
-        if (path is null)
+        switch (outcome.Kind)
         {
-            return null;
+            case PickOutcomeKind.Picked:
+                return outcome.Path;
+            case PickOutcomeKind.Cancelled:
+                return null;
+            case PickOutcomeKind.NoPath:
+                area.Show(StatusLevel.Warning, Strings.Get("Picker_NoPath"));
+                return null;
+            case PickOutcomeKind.Failed:
+                area.Show(StatusLevel.Error, string.Format(CultureInfo.CurrentCulture, Strings.Get("Picker_Failed"), _services.Paths.LogDir));
+                return null;
         }
 
-        if (path.Length == 0)
-        {
-            area.Show(StatusLevel.Warning, Strings.Get("Picker_NoPath"));
-            return null;
-        }
-
-        return path;
+        return null;
     }
+
+    /// <summary>フォルダーの選択の画面を開いている (「フォルダーを追加」と除外の「選ぶ」を押せない)。</summary>
+    public bool IsPickingFolder
+    {
+        get => _isPickingFolder;
+        private set
+        {
+            if (SetProperty(ref _isPickingFolder, value))
+            {
+                OnPropertyChanged(nameof(CanPickFolder));
+            }
+        }
+    }
+
+    /// <summary>「フォルダーを追加」を押せる (フォルダーの選択の画面を開いていない)。</summary>
+    public bool CanPickFolder => !_isPickingFolder;
 
     /// <summary>
     /// 変更 1 回分。change が null を返したら変更なし (保存しない)。<c>Clamp(next)</c> を保存し、保存できたときだけ

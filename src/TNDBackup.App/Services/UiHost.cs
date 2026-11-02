@@ -1,7 +1,6 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using TNDBackup.Core.Logging;
-using WinRT.Interop;
 
 namespace TNDBackup.App.Services;
 
@@ -11,8 +10,11 @@ namespace TNDBackup.App.Services;
 /// </summary>
 public interface IUiHost
 {
-    /// <summary>フォルダーを選ばせる。やめたら null、パスの無い仮想フォルダーなら空文字。開けなければ例外。</summary>
-    Task<string?> PickFolderAsync();
+    /// <summary>
+    /// フォルダーを選ばせる。選べた / やめた / パスの無い仮想フォルダー / 失敗 (開けない・受け取れない) のどれか。
+    /// 例外は投げない (失敗の理由はログに書く)。
+    /// </summary>
+    Task<PickOutcome> PickFolderAsync();
 
     /// <summary>
     /// 確認のダイアログ。主ボタンが押されたときだけ true。出せなかったときも false (ログに残す)。
@@ -43,7 +45,22 @@ internal sealed class UiHost(Window window, ThemeService theme, ILogger log) : I
 {
     private const string Module = "ui";
 
-    public Task<string?> PickFolderAsync() => FolderPickers.PickFolderAsync(WindowNative.GetWindowHandle(window));
+    public async Task<PickOutcome> PickFolderAsync()
+    {
+        try
+        {
+            var path = await FolderPickers.PickFolderAsync(window.AppWindow.Id);
+            return path is null ? PickOutcome.Cancelled
+                : path.Length == 0 ? PickOutcome.NoPath
+                : PickOutcome.Picked(path);
+        }
+        catch (Exception ex)
+        {
+            // 開けなかったのか、選んだあとに受け取れなかったのかは例外からは確かに分けられないので、1 つにまとめる。
+            log.Error(Module, "フォルダーを選択できませんでした。", ex);
+            return PickOutcome.Failed;
+        }
+    }
 
     public async Task<bool> ConfirmAsync(string title, string message, string primaryText, string closeText, bool destructive = false)
     {

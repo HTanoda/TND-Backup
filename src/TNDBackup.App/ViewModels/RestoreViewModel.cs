@@ -334,32 +334,38 @@ public sealed class RestoreViewModel : ObservableObject, IDisposable
 
         Message.Clear();
         ResultMessage.Clear();
-        string? path;
-        try
-        {
-            path = await _ui.PickFolderAsync();
-        }
-        catch (Exception ex)
-        {
-            _services.Log.Error(Module, "フォルダーの選択ダイアログを開けませんでした。", ex);
-            Message.Show(StatusLevel.Error, string.Format(CultureInfo.CurrentCulture, Strings.Get("Picker_Failed"), _services.Paths.LogDir));
-            return;
-        }
 
-        if (path is null || _disposed)
-        {
-            return;
-        }
-
-        if (path.Length == 0)
-        {
-            Message.Show(StatusLevel.Warning, Strings.Get("Picker_NoPath"));
-            return;
-        }
-
+        // 選択の画面を開いている間から「開いている途中」にする (二度押しで 2 つ目の画面を開かない。走査元を変えるボタンも押せない)。
         _isOpeningOther = true;
         NotifySource();
         NotifyRestore();
+        var outcome = await _ui.PickFolderAsync();
+        if (outcome.Kind != PickOutcomeKind.Picked || outcome.Path is not { } path || _disposed)
+        {
+            _isOpeningOther = false;
+            if (!_disposed)
+            {
+                NotifySource();
+                NotifyRestore();
+                switch (outcome.Kind)
+                {
+                    case PickOutcomeKind.NoPath:
+                        Message.Show(StatusLevel.Warning, Strings.Get("Picker_NoPath"));
+                        break;
+                    case PickOutcomeKind.Failed:
+                        // 理由は UiHost がログに書いた。
+                        Message.Show(StatusLevel.Error,
+                            string.Format(CultureInfo.CurrentCulture, Strings.Get("Picker_Failed"), _services.Paths.LogDir));
+                        break;
+                    case PickOutcomeKind.Picked:
+                    case PickOutcomeKind.Cancelled:
+                        break;
+                }
+            }
+
+            return;
+        }
+
         OtherInspection inspection;
         try
         {

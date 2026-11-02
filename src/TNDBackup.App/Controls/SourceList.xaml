@@ -41,7 +41,11 @@
                         </DataTemplate>
                     </ItemsRepeater.ItemTemplate>
                 </ItemsRepeater>
-                <Button x:Uid="Sources_Add" Click="OnAddClick" />
+                <!-- フォルダーの選択の画面を開いている間は押せない (二度押しで 2 つ目の画面を開かない)。 -->
+                <Button
+                    x:Uid="Sources_Add"
+                    Click="OnAddClick"
+                    IsEnabled="{x:Bind ViewModel.CanPickFolder, Mode=OneWay}" />
             </StackPanel>
         </Border>
 
