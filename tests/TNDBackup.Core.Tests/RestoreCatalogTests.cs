@@ -190,7 +190,7 @@ public class RestoreCatalogTests
 
     /// <summary>
     /// PC 名フォルダーそのものがジャンクションなら、その先 (保存先の外) を一覧に混ぜず、空も返さずに IOException
-    /// (BackupRunner.CanPurgeDeleted と SourcePipeline.FindChainProblem が MachineRoot に課す規則と同じ)。
+    /// (判定は一覧のほかの箇所と同じ IsRealLink。BackupRunner.CanPurgeDeleted は再解析ポイント属性だけで拒むので、より厳しい)。
     /// </summary>
     [Fact]
     public async Task Scan_MachineRootIsJunction_Throws_AndListsNothingOutside()
@@ -213,6 +213,36 @@ public class RestoreCatalogTests
             Junction.Remove(machine);
         }
         Assert.True(File.Exists(Path.Combine(outside, "Documents", "outside.txt")));
+    }
+
+    /// <summary>
+    /// MachineRoot 直下の _deleted がジャンクションなら、黙って飛ばして旧版を 0 件に見せず、MachineRoot と同じく IOException。
+    /// 現在の複製は在っても一覧を返さない (旧版の欠けた一覧を「全部」と見せない)。
+    /// </summary>
+    [Fact]
+    public async Task Scan_DeletedRootIsJunction_Throws_AndListsNothingOutside()
+    {
+        var dest = TestDir.New();
+        var outside = TestDir.New();
+        Write(Path.Combine(outside, "20261022", "Documents", "outside.txt"));     // 先が退避の形に見えても入らない
+        var layout = new DestinationLayout(dest, "PC-A");
+        var machine = Path.Combine(dest, "PC-A");
+        Write(Path.Combine(machine, "Documents", "keep.txt"));
+        var deleted = Path.Combine(machine, "_deleted");
+        Junction.Create(deleted, outside);
+        try
+        {
+            var e = await Assert.ThrowsAsync<IOException>(
+                () => new RestoreCatalog(new NullLogger()).ScanAsync(layout, null, CancellationToken.None));
+            Assert.Contains("_deleted", e.Message);
+            Assert.Contains("再解析ポイント", e.Message);
+            Assert.Contains(deleted, e.Message);
+        }
+        finally
+        {
+            Junction.Remove(deleted);
+        }
+        Assert.True(File.Exists(Path.Combine(outside, "20261022", "Documents", "outside.txt")));
     }
 
     [Fact]
