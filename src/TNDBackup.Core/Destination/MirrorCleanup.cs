@@ -12,6 +12,13 @@ namespace TNDBackup.Core.Destination;
 public sealed record CleanupResult(int Deleted, IReadOnlyList<(string Path, string Error)> Failures);
 
 /// <summary>
+/// FindExcludedRemnants の結果。Paths は見つけた残り (\\?\ なし、名前順)。
+/// Unverified は確かめられなかったフォルダーの数 (一覧を取れなかった、属性を見に行けなかった、
+/// 複製のフォルダーがフォルダーでない・再解析ポイントで探さなかった)。0 でないとき、Paths が空でも「残りは無い」とは言えない。
+/// </summary>
+public sealed record RemnantScan(IReadOnlyList<string> Paths, int Unverified);
+
+/// <summary>
 /// 設定から外したバックアップ元の複製 (孤立した複製) と、後から除外したフォルダーの複製の残りを探して消す。
 /// 消してよいのは保存先の PC 名フォルダー (layout.MachineRoot) の配下だけで、_deleted と .tndbackup は対象外。
 /// Delete は、パスの検証の後、削除を始める直前に保存先の目印を settings.MarkerId と照合し、一致しなければ何も消さない。
@@ -32,13 +39,16 @@ public sealed class MirrorCleanup(ILogger log)
     /// mirrorRoot (1 つの元の複製) の中で、除外の設定に当たるのに残っているフォルダーの完全パス (\\?\ なし、名前順)。
     /// excludePaths: sourceRoot の配下のものだけを、sourceRoot の部分を mirrorRoot に置き換えて写し、属性で有ることを確かめたもの
     /// (途中に再解析ポイントがあるものは返さない)。
-    /// excludeDirNames: mirrorRoot を自前で再帰し (\\?\、見に行けないフォルダーは飛ばす、再解析ポイントには入らない)、
+    /// excludeDirNames: mirrorRoot を自前で再帰し (\\?\、一覧できないフォルダーは飛ばして Unverified に数える、再解析ポイントには入らない)、
     /// 名前が一致 (大文字小文字は区別しない) したフォルダーを返して、その下には入らない。
-    /// 返すものが入れ子になったときは外側だけを返す (外側を消せば内側も消える)。mirrorRoot が無ければ空。
+    /// 返すものが入れ子になったときは外側だけを返す (外側を消せば内側も消える)。
+    /// mirrorRoot が無ければ Paths 空・Unverified 0 (まだ複製していない)。フォルダーでない・再解析ポイントなら探さずに Unverified 1。
     /// </summary>
     /// <exception cref="ArgumentException">sourceRoot / mirrorRoot が完全修飾でない。</exception>
     /// <exception cref="OperationCanceledException">取り消された。</exception>
-    public IReadOnlyList<string> FindExcludedRemnants(
+    /// <exception cref="IOException">mirrorRoot そのものを見に行けない・一覧できない (切断など。元の例外のまま)。</exception>
+    /// <exception cref="UnauthorizedAccessException">mirrorRoot そのものへのアクセスが拒否された (元の例外のまま)。</exception>
+    public RemnantScan FindExcludedRemnants(
         string sourceRoot,
         string mirrorRoot,
         IReadOnlyList<string> excludeDirNames,
@@ -53,21 +63,19 @@ public sealed class MirrorCleanup(ILogger log)
             var attributes = File.GetAttributes(LongPath.Extend(mirror));
             if ((attributes & FileAttributes.Directory) == 0 || (attributes & FileAttributes.ReparsePoint) != 0)
             {
+                // 「残りは無い」ではなく「探さない」。確かめていないので 1 に数える。
                 log.Warn(Module, $"複製のフォルダーがフォルダーではないか再解析ポイントなので、除外の残りを探しません: {mirror}");
-                return [];
+                return new RemnantScan([], 1);
             }
         }
         catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException)
         {
-            return [];   // まだ複製していない: 残りは無い
+            return new RemnantScan([], 0);   // まだ複製していない: 残りは無い
         }
-        catch (Exception e)
-        {
-            log.Warn(Module, $"複製のフォルダーを見に行けないので、除外の残りを探しません: {mirror} ({e.Message})");
-            return [];
-        }
+        // それ以外の例外 (アクセス拒否・切断など) は空にせず、そのまま呼び出し側へ出す (「確かめられない」として扱わせる)。
 
         var found = new List<string>();
+        var unverified = 0;
 
         // 元のパスの前方一致は末尾に区切りを付けて比べる (C:\a\bc を C:\a\b の配下と読まない)
         var sourcePrefix = source.EndsWith('\\') ? source : source + "\\";
@@ -83,12 +91,14 @@ public sealed class MirrorCleanup(ILogger log)
             if (!full.StartsWith(sourcePrefix, StringComparison.OrdinalIgnoreCase) || full.Length == sourcePrefix.Length)
                 continue;   // この元の外、または元の根そのもの (複製全体は返さない)
             var segments = full[sourcePrefix.Length..].Split('\\');
-            if (IsReachableDirectory(mirror, segments))
+            if (IsReachableDirectory(mirror, segments, out var unreadable))
                 found.Add(Path.Combine(mirror, Path.Combine(segments)));
+            else if (unreadable)
+                unverified++;
         }
 
         if (excludeDirNames.Count > 0)
-            FindByName(mirror, new HashSet<string>(excludeDirNames, StringComparer.OrdinalIgnoreCase), found, ct);
+            unverified += FindByName(mirror, new HashSet<string>(excludeDirNames, StringComparer.OrdinalIgnoreCase), found, ct);
 
         // _deleted / .tndbackup を含むパスは Delete の検証が拒む (一覧全体が消せなくなる) ので、候補に出さずログに残す。
         var result = new List<string>();
@@ -99,7 +109,7 @@ public sealed class MirrorCleanup(ILogger log)
             else
                 result.Add(path);
         }
-        return result;
+        return new RemnantScan(result, unverified);
     }
 
     /// <summary>mirror の名前と、mirror から path までの階層に _deleted / .tndbackup があるか (Delete の検証と同じ比べ方)。</summary>
@@ -120,10 +130,11 @@ public sealed class MirrorCleanup(ILogger log)
 
     /// <summary>
     /// mirror の下の segments をたどって、最後がフォルダーとして有るか。途中に再解析ポイントがあれば false (先に入らない)。
-    /// 無いと言われたら false。見に行けなかったときも false だが、「無い」とは扱わずログに残す。
+    /// 無いと言われたら false。見に行けなかったときも false だが、「無い」とは扱わずログに残し unreadable = true。
     /// </summary>
-    bool IsReachableDirectory(string mirror, string[] segments)
+    bool IsReachableDirectory(string mirror, string[] segments, out bool unreadable)
     {
+        unreadable = false;
         var current = mirror;
         for (var i = 0; i < segments.Length; i++)
         {
@@ -140,6 +151,7 @@ public sealed class MirrorCleanup(ILogger log)
             catch (Exception e)
             {
                 log.Warn(Module, $"除外の残りを確かめられませんでした: {current} ({e.Message})");
+                unreadable = true;
                 return false;
             }
             if ((attributes & FileAttributes.Directory) == 0)
@@ -153,15 +165,20 @@ public sealed class MirrorCleanup(ILogger log)
         return true;
     }
 
-    /// <summary>名前が一致するフォルダーを深さによらず探す。一致したフォルダーと再解析ポイントの中には入らない。</summary>
-    void FindByName(string mirror, HashSet<string> names, List<string> found, CancellationToken ct)
+    /// <summary>
+    /// 名前が一致するフォルダーを深さによらず探す。一致したフォルダーと再解析ポイントの中には入らない。
+    /// 戻り値は一覧を取れなかったフォルダーの数 (その中は確かめていない)。mirror そのものを一覧できないときは元の例外のまま投げる。
+    /// </summary>
+    int FindByName(string mirror, HashSet<string> names, List<string> found, CancellationToken ct)
     {
         var options = new EnumerationOptions
         {
             RecurseSubdirectories = false,
             AttributesToSkip = 0,          // 隠し・システム属性のフォルダーの中も見る
-            IgnoreInaccessible = true,
+            // 一覧できないフォルダーを黙って空として読まない (true だと、アクセス拒否のフォルダーが例外なしで空になる)
+            IgnoreInaccessible = false,
         };
+        var unlisted = 0;
         var pending = new Stack<string>();
         pending.Push(mirror);
         while (pending.Count > 0)
@@ -176,9 +193,10 @@ public sealed class MirrorCleanup(ILogger log)
                     .Select(d => (d.Name, d.Attributes))
                     .ToList();
             }
-            catch (Exception e)
+            catch (Exception e) when (!ReferenceEquals(dir, mirror) && e is not OperationCanceledException)
             {
-                log.Warn(Module, $"一覧を取得できませんでした: {dir} ({e.Message})");
+                log.Warn(Module, $"一覧を取得できませんでした (この中は確かめていません): {dir} ({e.Message})");
+                unlisted++;
                 continue;
             }
             foreach (var (name, attributes) in children)
@@ -190,6 +208,7 @@ public sealed class MirrorCleanup(ILogger log)
                     pending.Push(path);
             }
         }
+        return unlisted;
     }
 
     /// <summary>重複を除き、ほかの結果の配下にあるものを落として名前順に並べる。</summary>

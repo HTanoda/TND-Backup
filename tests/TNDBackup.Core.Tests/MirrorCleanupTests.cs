@@ -75,8 +75,10 @@ public class MirrorCleanupTests
                 src,                                                                                 // 元の根そのもの (ミラー全体) は返さない
             };
 
-            var found = new MirrorCleanup(new NullLogger()).FindExcludedRemnants(src, mirror, ["node_modules"], excludePaths);
+            var scan = new MirrorCleanup(new NullLogger()).FindExcludedRemnants(src, mirror, ["node_modules"], excludePaths);
+            var found = scan.Paths;
 
+            Assert.Equal(0, scan.Unverified);
             var expected = new[]
             {
                 Path.Combine(hidden, "node_modules"),
@@ -103,7 +105,7 @@ public class MirrorCleanupTests
         var mirror = layout.MirrorPath("Docs");
         Directory.CreateDirectory(Path.Combine(mirror, "a", "node_modules"));
 
-        var found = new MirrorCleanup(new NullLogger()).FindExcludedRemnants(src, mirror, ["node_modules"], [Path.Combine(src, "a")]);
+        var found = new MirrorCleanup(new NullLogger()).FindExcludedRemnants(src, mirror, ["node_modules"], [Path.Combine(src, "a")]).Paths;
 
         Assert.Equal(new[] { Path.Combine(mirror, "a") }, found);
     }
@@ -120,7 +122,7 @@ public class MirrorCleanupTests
         Directory.CreateDirectory(Path.Combine(mirror, "node_modules"));
         var log = new RecordingLogger();
 
-        var found = new MirrorCleanup(log).FindExcludedRemnants(src, mirror, [".tndbackup", "node_modules"], [Path.Combine(src, "x", "_deleted", "y")]);
+        var found = new MirrorCleanup(log).FindExcludedRemnants(src, mirror, [".tndbackup", "node_modules"], [Path.Combine(src, "x", "_deleted", "y")]).Paths;
 
         Assert.Equal(new[] { Path.Combine(mirror, "node_modules") }, found);
         var warns = log.Entries.Where(e => e.Level == "WARN").Select(e => e.Message).ToList();
@@ -137,7 +139,91 @@ public class MirrorCleanupTests
 
         var found = new MirrorCleanup(new NullLogger()).FindExcludedRemnants(src, layout.MirrorPath("Docs"), ["node_modules"], [Path.Combine(src, "a")]);
 
-        Assert.Empty(found);
+        Assert.Empty(found.Paths);
+        Assert.Equal(0, found.Unverified);   // まだ複製していない: 残りは無い (確かめた)
+    }
+
+    /// <summary>ListDirectory を拒否した ACL を path に付けて action を実行し、必ず外す。</summary>
+    static void WithListDenied(string path, Action action)
+    {
+        var info = new DirectoryInfo(path);
+        var me = System.Security.Principal.WindowsIdentity.GetCurrent().User!;
+        var deny = new System.Security.AccessControl.FileSystemAccessRule(
+            me, System.Security.AccessControl.FileSystemRights.ListDirectory, System.Security.AccessControl.AccessControlType.Deny);
+        var acl = info.GetAccessControl();
+        acl.AddAccessRule(deny);
+        info.SetAccessControl(acl);
+        try
+        {
+            action();
+        }
+        finally
+        {
+            var restore = info.GetAccessControl();
+            restore.RemoveAccessRule(deny);
+            info.SetAccessControl(restore);
+        }
+    }
+
+    /// <summary>
+    /// 複製の中のサブフォルダーを一覧できないときは、その中を「残りは無い」と読まず Unverified に数える
+    /// (見つかった分は返す)。
+    /// </summary>
+    [Fact]
+    public void FindExcludedRemnants_UnlistableSubfolder_IsCountedAsUnverified()
+    {
+        var layout = NewLayout(out var baseDir);
+        var src = Path.Combine(baseDir, "src");
+        var mirror = layout.MirrorPath("Docs");
+        Directory.CreateDirectory(Path.Combine(mirror, "node_modules"));
+        var locked = Path.Combine(mirror, "locked");
+        Directory.CreateDirectory(Path.Combine(locked, "node_modules"));
+        RemnantScan? scan = null;
+
+        WithListDenied(locked, () =>
+            scan = new MirrorCleanup(new NullLogger()).FindExcludedRemnants(src, mirror, ["node_modules"], []));
+
+        Assert.Equal(new[] { Path.Combine(mirror, "node_modules") }, scan!.Paths);
+        Assert.Equal(1, scan.Unverified);
+    }
+
+    /// <summary>複製のフォルダーそのものを一覧できないときは、空 (= 残りは無い) を返さず元の例外を投げる。</summary>
+    [Fact]
+    public void FindExcludedRemnants_UnlistableMirror_Throws()
+    {
+        var layout = NewLayout(out var baseDir);
+        var src = Path.Combine(baseDir, "src");
+        var mirror = layout.MirrorPath("Docs");
+        Directory.CreateDirectory(Path.Combine(mirror, "node_modules"));
+        Exception? thrown = null;
+
+        WithListDenied(mirror, () =>
+            thrown = Record.Exception(() => new MirrorCleanup(new NullLogger()).FindExcludedRemnants(src, mirror, ["node_modules"], [])));
+
+        Assert.IsType<UnauthorizedAccessException>(thrown);
+    }
+
+    /// <summary>複製のフォルダーが再解析ポイントなら探さない。「残りは無い」ではないので Unverified = 1。</summary>
+    [Fact]
+    public void FindExcludedRemnants_MirrorIsJunction_IsNotSearched_AndCountedAsUnverified()
+    {
+        var layout = NewLayout(out var baseDir);
+        var src = Path.Combine(baseDir, "src");
+        var outside = Path.Combine(baseDir, "outside");
+        Directory.CreateDirectory(Path.Combine(outside, "node_modules"));
+        var mirror = layout.MirrorPath("Docs");
+        Junction.Create(mirror, outside);
+        try
+        {
+            var scan = new MirrorCleanup(new NullLogger()).FindExcludedRemnants(src, mirror, ["node_modules"], []);
+
+            Assert.Empty(scan.Paths);
+            Assert.Equal(1, scan.Unverified);
+        }
+        finally
+        {
+            Junction.Remove(mirror);
+        }
     }
 
     [Fact]

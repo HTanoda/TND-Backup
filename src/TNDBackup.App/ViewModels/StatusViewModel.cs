@@ -1289,8 +1289,11 @@ public sealed class StatusViewModel : ObservableObject, IDisposable
                     try
                     {
                         var mirror = layout.MirrorPath(source.DisplayName);
-                        all.AddRange(_cleanup.FindExcludedRemnants(
-                            source.Path, mirror, source.ExcludeDirNames ?? [], source.ExcludePaths ?? [], ct));
+                        // 修正波 C5 の最小の追従: 確かめられなかったフォルダーの数は一旦「確かめていない対象」に足す (受け方は A12 で直す)。
+                        var scan = _cleanup.FindExcludedRemnants(
+                            source.Path, mirror, source.ExcludeDirNames ?? [], source.ExcludePaths ?? [], ct);
+                        all.AddRange(scan.Paths);
+                        skippedSources += scan.Unverified;
                     }
                     catch (ArgumentException e)
                     {
