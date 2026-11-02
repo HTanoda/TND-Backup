@@ -95,6 +95,45 @@ public class ProcessRobocopyRunnerTests
         Assert.Contains(log.Entries, e => e.Level == "ERROR" && e.Module == "robocopy" && e.Exception is null);
     }
 
+    [Fact]
+    public async Task RunAsync_ProcessAlreadyExitedBeforeJob_DoesNotWarn()
+    {
+        // 起動の差し込み口で、すぐ終わるプロセスを終わってから返す (Job に入れる時点で既に終わっている)
+        var log = new RecordingLogger();
+        var r = new ProcessRobocopyRunner(p => p.Kill(true), TimeSpan.FromSeconds(1), log, _ =>
+        {
+            var p = Process.Start(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "cmd.exe"), "/c exit 0")
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardOutput = true,
+            })!;
+            p.WaitForExit();
+            return p;
+        });
+
+        Assert.Equal(0, await r.RunAsync([@"C:\a", @"C:\b", "/L"], CancellationToken.None));
+
+        Assert.DoesNotContain(log.Entries, e => e.Level == "WARN");
+    }
+
+    [Fact]
+    public async Task RunAsync_JobAssignFails_WarnsOnlyOncePerRunner()
+    {
+        // プロセスに結び付いていない Process を返すと、Job への割り当て (process.Handle) が失敗し、
+        // 終わったかどうかも確かめられない (= 警告する側)。その後の標準出力の読み捨てで RunAsync 自体は投げる。
+        var log = new RecordingLogger();
+        var r = new ProcessRobocopyRunner(p => p.Kill(true), TimeSpan.FromSeconds(1), log, _ => new Process());
+
+        for (var i = 0; i < 3; i++)
+            await Assert.ThrowsAsync<InvalidOperationException>(() => r.RunAsync([@"C:\a", @"C:\b", "/L"], CancellationToken.None));
+
+        var warns = log.Entries.Where(e => e.Level == "WARN").ToList();
+        Assert.Single(warns);
+        Assert.Equal("robocopy", warns[0].Module);
+        Assert.Contains("Job に入れられませんでした", warns[0].Message);
+    }
+
     static bool HasExited(int pid)
     {
         try

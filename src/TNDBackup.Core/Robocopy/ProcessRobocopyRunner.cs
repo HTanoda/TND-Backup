@@ -17,6 +17,9 @@ public sealed class ProcessRobocopyRunner : IRobocopyRunner
     readonly ILogger _log;
     readonly Func<ProcessStartInfo, Process?> _start;
 
+    /// <summary>「Job に入れられませんでした」を書いたら 1 (このインスタンスでは 2 回目以降を書かない)。</summary>
+    int _jobWarned;
+
     /// <summary>ログなしで起動する (計画 1 の公開シグネチャ)。</summary>
     public ProcessRobocopyRunner()
         : this(log: null)
@@ -125,7 +128,26 @@ public sealed class ProcessRobocopyRunner : IRobocopyRunner
         }
         catch (Exception e)
         {
-            _log.Warn("robocopy", $"robocopy を Job に入れられませんでした (強制終了時に残ることがあります): {e.Message}");
+            // 起動から Job に入れるまでの間に robocopy が終わっていると、割り当ては失敗する (AssignProcessToJobObject が
+            // 終わったプロセスを拒む。2026-11-02 にテストで確認)。終わったものは残りようがないので警告しない。
+            if (HasExitedOrUnknown(p) == true)
+                return null;
+            // 失敗は起動のたびに同じ理由で起きうる (対象ごとの /L と本番で 1 回の実行に十数回)。警告は 1 回にとどめる。
+            if (Interlocked.Exchange(ref _jobWarned, 1) == 0)
+                _log.Warn("robocopy", $"robocopy を Job に入れられませんでした (強制終了時に残ることがあります。以降の起動では書きません): {e.Message}");
+            return null;
+        }
+    }
+
+    /// <summary>終わっていれば true、動いていれば false、確かめられなければ null (警告する側に倒す)。</summary>
+    static bool? HasExitedOrUnknown(Process p)
+    {
+        try
+        {
+            return p.HasExited;
+        }
+        catch (Exception)
+        {
             return null;
         }
     }
