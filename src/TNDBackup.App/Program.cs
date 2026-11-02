@@ -47,7 +47,8 @@ public static class Program
 
         if (args.Contains("--unregister-notifications"))
         {
-            return NotificationRegistration.UnregisterAll();
+            using var log = CreateUninstallLog();
+            return NotificationRegistration.UnregisterAll(log);
         }
 
         // アプリが閉じているときにトーストがクリックされると、Windows は exe を通知の引数 (と COM の -Embedding) で起動する。
@@ -100,17 +101,39 @@ public static class Program
 
     private static int UnregisterTask()
     {
+        using var log = CreateUninstallLog();
         try
         {
-            new ComTaskScheduler(new NullLogger()).Unregister();
+            new ComTaskScheduler((ILogger?)log ?? new NullLogger()).Unregister();
         }
         catch (Exception ex)
         {
-            // この時点ではログを持たない。解除できなくてもアンインストールを止めない (終了コードは 0 のまま)。
+            // 解除できなくてもアンインストールを止めない (終了コードは 0 のまま)。理由はログに残す (README の案内)。
             Debug.WriteLine("[unregister-task] " + ex.Message);
+            log?.TryError(UninstallModule,
+                $"予約「{TaskXml.TaskNameFor(Environment.UserName)}」を解除できませんでした。タスク スケジューラに残っていたら手で削除してください。", ex);
         }
 
         return 0;
+    }
+
+    private const string UninstallModule = "uninstall";
+
+    /// <summary>
+    /// アンインストーラーから呼ばれる解除 (<c>--unregister-task</c> / <c>--unregister-notifications</c>) のログ。
+    /// 既定のデータの置き場のログに書く (アンインストールでも置き場は消さない)。作れなければ null (Debug 出力だけ)。
+    /// </summary>
+    private static DailyFileLogger? CreateUninstallLog()
+    {
+        try
+        {
+            return new DailyFileLogger(AppPaths.Default.LogDir);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            Debug.WriteLine("[uninstall-log] " + ex.Message);
+            return null;
+        }
     }
 
     private static int RunWindow()
