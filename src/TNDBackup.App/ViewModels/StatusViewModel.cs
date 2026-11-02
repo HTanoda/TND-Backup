@@ -513,31 +513,35 @@ public sealed class StatusViewModel : ObservableObject, IDisposable
             return;
         }
 
-        Message.Clear();
-        ProgressLines.Clear();
-        var cts = new CancellationTokenSource();
-        _runCts = cts;
-        _isRunning = true;
-        _isDryRunning = dryRun;
-        _isCancelling = false;
-        _runCommitted = false;
-        NotifyRun();
-
-        var progress = new Progress<string>(AppendProgress);
+        // 錠を取った直後から try に入る: 下の準備 (一覧の消去・通知の購読側) が投げても finally で必ず放す
+        // (放さないと、以後は実行・整理の削除・復元のどれも押せなくなる)。
+        CancellationTokenSource? cts = null;
         RunResult result;
         try
         {
-            result = await Task.Run(() => ExecuteAsync(dryRun, overrideGuard, progress, cts.Token));
+            Message.Clear();
+            ProgressLines.Clear();
+            cts = new CancellationTokenSource();
+            _runCts = cts;
+            _isRunning = true;
+            _isDryRunning = dryRun;
+            _isCancelling = false;
+            _runCommitted = false;
+            NotifyRun();
+
+            var progress = new Progress<string>(AppendProgress);
+            var token = cts.Token;
+            result = await Task.Run(() => ExecuteAsync(dryRun, overrideGuard, progress, token));
         }
         catch (Exception ex)
         {
-            // ExecuteAsync は例外を結果に変える。ここに来るのはそれより外の失敗だけ。
+            // ExecuteAsync は例外を結果に変える。ここに来るのはそれより外の失敗 (上の準備を含む) だけ。
             result = RunResult.Failure(RunEnd.Failed, _services.FileLog.TryError(Module, "処理に失敗しました。", ex));
         }
         finally
         {
             _runCts = null;
-            cts.Dispose();
+            cts?.Dispose();
             _isRunning = false;
             _isDryRunning = false;
             _isCancelling = false;
@@ -1414,11 +1418,13 @@ public sealed class StatusViewModel : ObservableObject, IDisposable
             return;
         }
 
-        _isCleanupBusy = true;
-        NotifyRun();
+        // 錠を取った直後から try に入る: 通知の購読側が投げても finally で必ず放す。
         var stopped = false;
         try
         {
+            _isCleanupBusy = true;
+            NotifyRun();
+
             var choice = await _ui.ConfirmAsync(
                 Strings.Get(remnants ? "Status_DeleteRemnants_Title" : "Status_DeleteOrphans_Title"),
                 message, Strings.Get("Status_Delete_Primary"), Strings.Get("Dialog_Cancel"), destructive: true);

@@ -42,8 +42,12 @@ public sealed partial class MainWindow : Window
     /// <summary>
     /// 設定の保存・予約の操作の待ちが上限 (10 秒) で時間切れになった。以後の <see cref="DeferCloseWhileBusy"/> は設定の待ちを見ない
     /// (見ると、終わらない操作のために待ちを始め直して永久に閉じないため)。実行・復元・整理の削除の待ちはこれまでどおり見る。
+    /// 閉じるボタンが押されるたびに (<see cref="OnAppWindowClosing"/> の先頭で) <see cref="_closeVetoed"/> と一緒に下ろす。
     /// </summary>
     private bool _forceClose;
+
+    /// <summary>閉じると判断してアプリ自身が <see cref="Window.Close"/> を呼んだ (その後の閉じる通知では待ちを見直さない)。</summary>
+    private bool _closingByApp;
 
     public MainWindow(AppServices services)
     {
@@ -160,8 +164,18 @@ public sealed partial class MainWindow : Window
     /// </summary>
     private void OnAppWindowClosing(AppWindow sender, AppWindowClosingEventArgs args)
     {
-        // 利用者がもう一度閉じるを押した: 前の拒否は下ろす (案内を見たうえでの閉じる)。
+        // アプリ自身の Close() (CloseWhenIdle) は判断済み: ここで印を下ろして待ちを始め直さない
+        // (Close() がこの通知を出すかに頼らない。出すなら、時間切れの印を下ろしたせいで同じ待ちを繰り返し閉じなくなる)。
+        if (_closingByApp)
+        {
+            return;
+        }
+
+        // 利用者がもう一度閉じるを押した: 前の拒否と時間切れの印は下ろす (案内を見たうえでの閉じる)。
+        // 時間切れの印は、その閉じる要求の中だけで効かせる。残すと、後で設定を変えた直後の閉じるが保存の待ちを見ずに閉じ、
+        // 変更が案内なしに失われる (停止失敗の拒否の後に設定の待ちが時間切れになった場合)。
         _closeVetoed = false;
+        _forceClose = false;
         if (!_closed && DeferCloseWhileBusy())
         {
             args.Cancel = true;
@@ -200,6 +214,7 @@ public sealed partial class MainWindow : Window
     {
         if (!_closed && !_closeVetoed && !DeferCloseWhileBusy())
         {
+            _closingByApp = true;
             Close();
         }
     }
