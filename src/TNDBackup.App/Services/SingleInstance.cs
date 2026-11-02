@@ -16,7 +16,7 @@ namespace TNDBackup.App.Services;
 /// <para>
 /// 仕組みは名前付きミューテックス 1 本と、前面化を頼むための名前付きイベント 1 本だけ。
 /// <b>「名前が在るか」ではなく「錠を持てたか」で決める</b> (理由は
-/// <see cref="TryAcquire(string, string, out bool)"/>)。
+/// <see cref="TryAcquire(string, string, out bool, out Waiter)"/>)。
 /// <c>Local\</c> 名前空間はログオン セッションごとに分かれるので、別の利用者が同じ PC で
 /// 同時に使っても互いを止めない (データの置き場も利用者ごとに分かれている)。
 /// </para>
@@ -36,7 +36,7 @@ internal sealed class SingleInstance
     /// <c>ReleaseMutex</c> は<b>どこからも呼ばない</b>。
     /// <para>
     /// ミューテックスの所有権は<b>スレッド単位</b>で、持ち主のスレッドが終わった時点で
-    /// 「見捨てられた錠」になる。だから <see cref="TryAcquire(out bool)"/> は
+    /// 「見捨てられた錠」になる。だから <see cref="TryAcquire(out bool, out Waiter)"/> と <see cref="Waiter.WaitForTurn"/> は
     /// <b>UI スレッド</b> (= <c>Main</c> のスレッド。プロセスと同じだけ生きる) から呼ぶこと。
     /// </para>
     /// </summary>
@@ -67,11 +67,16 @@ internal sealed class SingleInstance
     /// 名前付きの錠を作れない環境では <paramref name="alreadyRunning"/> を false にしたまま
     /// null を返す。単独起動の保証だけを諦め、起動そのものは妨げない。
     /// </returns>
-    public static SingleInstance? TryAcquire(out bool alreadyRunning) =>
-        TryAcquire(MutexName, ActivateEventName, out alreadyRunning);
+    /// <param name="waiter">
+    /// 生きた持ち主が居て取れなかったとき (alreadyRunning が true で、錠のハンドルは開けたとき) の待ち。2 つ目は前面化を頼んだあと
+    /// <see cref="Waiter.WaitForTurn"/> で少しだけ待つ (1 つ目が閉じかけで受け口を止めていると、頼んでも何も開かないため)。
+    /// それ以外は null。
+    /// </param>
+    public static SingleInstance? TryAcquire(out bool alreadyRunning, out Waiter? waiter) =>
+        TryAcquire(MutexName, ActivateEventName, out alreadyRunning, out waiter);
 
     /// <summary>
-    /// <see cref="TryAcquire(out bool)"/> の中身。
+    /// <see cref="TryAcquire(out bool, out Waiter)"/> の中身。
     /// <para>
     /// 決め手は「名前が在るか」<b>ではなく「錠を持てたか」</b>。名前は 1 つ目が死んだあとも
     /// 別の誰かがハンドルを開いていれば残るし、1 つ目を kill した直後の一瞬も残る。
@@ -81,15 +86,17 @@ internal sealed class SingleInstance
     /// <item>作れた (<c>createdNew</c>) — <c>initiallyOwned</c> でこちらが持っている。唯一。</item>
     /// <item>在ったが <c>WaitOne(0)</c> で取れた / <c>AbandonedMutexException</c> になった —
     /// <b>所有できた = 前の持ち主は死んでいる</b>。唯一として続ける。</item>
-    /// <item>在って取れない — 生きた持ち主が居る。2 つ目として終わる。</item>
+    /// <item>在って取れない — 生きた持ち主が居る。2 つ目 (ハンドルは <paramref name="waiter"/> に渡す。前面化を頼んだあと
+    /// 少しだけ待ち、取れなければ 2 つ目として終わる)。</item>
     /// <item>構築で <see cref="UnauthorizedAccessException"/> — <b>在るのに開けない = 誰かが持っている</b>
     /// (1 つ目が管理者権限で動いている等)。安全側 (2 つ目として終わる) に倒す。</item>
     /// <item>構築でそれ以外の例外 — 名前付きオブジェクトを作れない環境。単独起動の保証だけを諦め、起動は通す。</item>
     /// </list>
     /// </summary>
-    internal static SingleInstance? TryAcquire(string mutexName, string activateEventName, out bool alreadyRunning)
+    internal static SingleInstance? TryAcquire(string mutexName, string activateEventName, out bool alreadyRunning, out Waiter? waiter)
     {
         alreadyRunning = false;
+        waiter = null;
 
         Mutex mutex;
         bool createdNew;
@@ -111,12 +118,19 @@ internal sealed class SingleInstance
 
         if (!createdNew && !TryTakeOwnership(mutex))
         {
-            // 所有していないハンドルを残さない (残すと、1 つ目が終わっても名前が生き続ける)。
-            mutex.Dispose();
+            // 所有していないハンドルは待ちに渡す。待ちが終わったら (取れなければ) 必ず閉じる
+            // (残すと、1 つ目が終わっても名前が生き続ける)。
             alreadyRunning = true;
+            waiter = new Waiter(mutex, activateEventName);
             return null;
         }
 
+        return Create(mutex, activateEventName);
+    }
+
+    /// <summary>錠を持てたあとで、前面化の受け口を作って見張りにする。</summary>
+    private static SingleInstance Create(Mutex mutex, string activateEventName)
+    {
         EventWaitHandle? activate = null;
         try
         {
@@ -128,6 +142,60 @@ internal sealed class SingleInstance
         }
 
         return new SingleInstance(mutex, activate);
+    }
+
+    /// <summary>
+    /// 2 つ目の起動の待ち。1 つ目がウインドウを閉じてからプロセスが終わるまでの間は、前面化の受け口が止まっているのに錠は
+    /// 握られたままなので、頼んでも何も開かない。そこで 2 つ目は前面化を頼んだあと、錠のハンドルを持ったまま少しだけ待ち、
+    /// 取れたら (1 つ目が終わった) 1 つ目として起動を続ける。取れなければ従来どおり 2 つ目として終わる。
+    /// <b>UI スレッド (Main のスレッド) から</b>呼ぶこと (取れた錠はこのスレッドに属する)。
+    /// </summary>
+    internal sealed class Waiter
+    {
+        private readonly Mutex _mutex;
+        private readonly string _activateEventName;
+        private bool _done;
+
+        internal Waiter(Mutex mutex, string activateEventName)
+        {
+            _mutex = mutex;
+            _activateEventName = activateEventName;
+        }
+
+        /// <summary>
+        /// timeout まで待つ。取れた (または前の持ち主が手放さずに消えた) ら唯一の見張りを返す。取れなければハンドルを閉じて null。
+        /// 1 回だけ呼ぶ。
+        /// </summary>
+        public SingleInstance? WaitForTurn(TimeSpan timeout)
+        {
+            if (_done)
+            {
+                throw new InvalidOperationException("WaitForTurn は 1 回だけ呼ぶ。");
+            }
+
+            _done = true;
+            bool acquired;
+            try
+            {
+                acquired = _mutex.WaitOne(timeout);
+            }
+            catch (AbandonedMutexException)
+            {
+                acquired = true; // 所有権はこちらに移っている
+            }
+            catch (Exception)
+            {
+                acquired = false;
+            }
+
+            if (!acquired)
+            {
+                _mutex.Dispose();
+                return null;
+            }
+
+            return Create(_mutex, _activateEventName);
+        }
     }
 
     /// <summary>

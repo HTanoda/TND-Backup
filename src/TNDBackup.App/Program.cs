@@ -32,6 +32,9 @@ public static class Program
 {
     private const string ExeName = "TNDBackup.exe";
 
+    /// <summary>2 つ目の起動が、閉じかけの 1 つ目の終わりを待つ上限。</summary>
+    private static readonly TimeSpan SecondInstanceWait = TimeSpan.FromSeconds(3);
+
     [STAThread]
     public static int Main(string[] args)
     {
@@ -140,11 +143,18 @@ public static class Program
     {
         // 単独起動の錠は、この Main のスレッド (= UI スレッド。プロセスと同じだけ生きる) で取る。
         // 2 つ目は XAML もログも設定も触らずに、1 つ目に「前に出て」と頼んで終わる。
-        var guard = SingleInstance.TryAcquire(out var alreadyRunning);
+        var guard = SingleInstance.TryAcquire(out var alreadyRunning, out var waiter);
         if (alreadyRunning)
         {
             SingleInstance.RequestActivation();
-            return 0;
+
+            // 1 つ目が閉じかけ (ウインドウは閉じたがプロセスはまだ) だと、頼んでも何も開かない。錠を持ったまま少しだけ待ち、
+            // 1 つ目が終わって錠が取れたら、こちらが 1 つ目として画面を出す。取れなければ 2 つ目として終わる (1 つ目が前に出ている)。
+            guard = waiter?.WaitForTurn(SecondInstanceWait);
+            if (guard is null)
+            {
+                return 0;
+            }
         }
 
         if (guard is not null)
