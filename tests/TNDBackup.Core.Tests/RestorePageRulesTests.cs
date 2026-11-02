@@ -92,6 +92,64 @@ public class RestorePageRulesTests
         Assert.Equal(ConflictPolicy.SkipExisting, none.Policy);
     }
 
+    // ---- 同名の確認の文 (在ると確かめた数と、確かめられなかった数を言い分ける) ----
+
+    static string JaValue(string key)
+        => System.Xml.Linq.XDocument.Load(StringsReswParityTests.ReswPath("ja")).Root!.Elements("data")
+            .Single(e => e.Attribute("name")!.Value == key).Element("value")!.Value;
+
+    static string Format(TextPart part)
+    {
+        var text = JaValue(part.Key);
+        var placeholders = System.Text.RegularExpressions.Regex.Matches(text, @"\{(\d+)\}")
+            .Select(m => int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture) + 1).DefaultIfEmpty(0).Max();
+        Assert.True(part.Args.Length == placeholders, $"{part.Key}: 引数 {part.Args.Length} 個、文の {{n}} {placeholders} 個");
+        return string.Format(CultureInfo.InvariantCulture, text, part.Args);
+    }
+
+    [Fact]
+    public void DescribeConflicts_says_only_the_count_it_confirmed_when_everything_was_checked()
+    {
+        var prompt = RestorePageRules.DescribeConflicts(existing: 2, unverified: 0);
+        Assert.NotNull(prompt);
+        Assert.Equal("Restore_Conflict_Title", prompt!.Title.Key);
+        Assert.Contains("2", Format(prompt.Title));
+        var part = Assert.Single(prompt.Parts);
+        Assert.Equal("Restore_Conflict_Message", part.Key);
+        Assert.Contains("2", Format(part));
+    }
+
+    [Fact]
+    public void DescribeConflicts_adds_the_unverified_count_and_that_skipping_fails_them()
+    {
+        var prompt = RestorePageRules.DescribeConflicts(existing: 2, unverified: 1);
+        Assert.NotNull(prompt);
+        Assert.Equal(["Restore_Conflict_Message", "Restore_Conflict_Unverified"], prompt!.Parts.Select(p => p.Key).ToArray());
+        Assert.Contains("2", Format(prompt.Parts[0]));
+        var unverified = Format(prompt.Parts[1]);
+        Assert.Contains("1", unverified);
+        Assert.Contains("確かめられませんでした", unverified);
+        Assert.Contains("飛ばす", unverified);
+        Assert.Contains("場合も、これらは失敗になります", unverified);
+    }
+
+    [Fact]
+    public void DescribeConflicts_with_only_unverified_files_does_not_claim_any_same_name_file_exists()
+    {
+        var prompt = RestorePageRules.DescribeConflicts(existing: 0, unverified: 3);
+        Assert.NotNull(prompt);
+        Assert.Equal("Restore_Conflict_TitleUnverified", prompt!.Title.Key);
+        Format(prompt.Title);
+        var part = Assert.Single(prompt.Parts);
+        Assert.Equal("Restore_Conflict_MessageUnverifiedOnly", part.Key);
+        var text = Format(part);
+        Assert.Contains("3", text);
+        Assert.Contains("確かめられませんでした", text);
+        Assert.DoesNotContain("件あります", text); // 在ると確かめていない数を「あります」と言わない
+
+        Assert.Null(RestorePageRules.DescribeConflicts(0, 0));
+    }
+
     // ---- 元の場所の重なり (入れ子の対象) ----
 
     [Fact]
@@ -285,6 +343,12 @@ public class RestorePageRulesTests
     public void Rule_keys_exist_in_ja_resw()
     {
         var keys = new List<string?> { RestorePageRules.EmptyKey(0, 0), RestorePageRules.EmptyKey(1, 0) };
+        foreach (var (existing, unverified) in new[] { (2, 0), (2, 1), (0, 3) })
+        {
+            var prompt = RestorePageRules.DescribeConflicts(existing, unverified)!;
+            keys.Add(prompt.Title.Key);
+            keys.AddRange(prompt.Parts.Select(p => p.Key));
+        }
         keys.AddRange(Enum.GetValues<DestinationStatus>().Select(RestorePageRules.DestinationKey));
         keys.AddRange(Enum.GetValues<DestinationInspection>().Select(RestorePageRules.InspectKey));
 

@@ -388,6 +388,8 @@ public sealed class SettingsViewModel : ObservableObject
 
         // 中身のあるフォルダーの中に「TND Backup」が既に在れば、そのフォルダーで同じ判定をやり直す
         // (毎回、利用者の確認を挟むので、確認なしに深く潜ることはない)。
+        // 目印を作る直前に別の誰かが目印を作っていた (MarkerExistsException) ときも、1 回だけ判定をやり直す。
+        var markerRetries = 0;
         while (true)
         {
             switch (SettingsPageRules.CheckDestinationPath(_services.Paths.DataRoot, path))
@@ -448,7 +450,24 @@ public sealed class SettingsViewModel : ObservableObject
                 case DestinationAction.CreateHere:
                 {
                     var target = path;
-                    var created = await CreateDestinationAsync(() => DestinationSetup.CreateHere(target, machine, version), target);
+                    DestinationSettings? created;
+                    try
+                    {
+                        created = await CreateDestinationAsync(() => DestinationSetup.CreateHere(target, machine, version), target);
+                    }
+                    catch (MarkerExistsException ex) when (markerRetries++ == 0)
+                    {
+                        // 確かめた後に目印が作られていた (別の PC が同時に用意したなど)。上書きせず、判定をやり直して
+                        // 「以前使った保存先です」の確認に流す (やり直しは 1 回だけ。続けば下の catch で失敗として案内する)。
+                        _services.Log.Info(Module, $"保存先を用意する間に目印が作られていたため、判定をやり直します: {ex.MarkerPath}");
+                        continue;
+                    }
+                    catch (MarkerExistsException ex)
+                    {
+                        ShowCreateFailed(target, ex);
+                        return;
+                    }
+
                     if (created is not null)
                     {
                         await SaveDestinationAsync(created,
@@ -487,7 +506,24 @@ public sealed class SettingsViewModel : ObservableObject
                         continue;
                     }
 
-                    var created = await CreateDestinationAsync(() => DestinationSetup.CreateSubfolder(parent, machine, version), sub);
+                    DestinationSettings? created;
+                    try
+                    {
+                        created = await CreateDestinationAsync(() => DestinationSetup.CreateSubfolder(parent, machine, version), sub);
+                    }
+                    catch (MarkerExistsException ex) when (markerRetries++ == 0)
+                    {
+                        // 中の「TND Backup」に目印が先に作られていた。そのフォルダーで判定をやり直す (上と同じく 1 回だけ)。
+                        _services.Log.Info(Module, $"保存先を用意する間に目印が作られていたため、判定をやり直します: {ex.MarkerPath}");
+                        path = sub;
+                        continue;
+                    }
+                    catch (MarkerExistsException ex)
+                    {
+                        ShowCreateFailed(sub, ex);
+                        return;
+                    }
+
                     if (created is not null)
                     {
                         await SaveDestinationAsync(created,
@@ -551,21 +587,30 @@ public sealed class SettingsViewModel : ObservableObject
         }
     }
 
-    /// <summary>目印を作る (バックグラウンド)。失敗したらログと案内を出して null。</summary>
+    /// <summary>
+    /// 目印を作る (バックグラウンド)。失敗したらログと案内を出して null。目印が先に作られていた (<see cref="MarkerExistsException"/>)
+    /// ときだけは投げ直す (呼び出し側が判定をやり直し、「以前使った保存先です」の確認に流す)。
+    /// </summary>
     private async Task<DestinationSettings?> CreateDestinationAsync(Func<DestinationSettings> create, string target)
     {
         try
         {
             return await Task.Run(create);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not MarkerExistsException)
         {
-            // 目印が先に作られていた (MarkerExistsException)、書き込めない、切断されたなど。目印は上書きしない。
-            _services.Log.Error(Module, $"保存先を用意できませんでした: {target}", ex);
-            DestinationMessage.Show(StatusLevel.Error,
-                string.Format(CultureInfo.CurrentCulture, Strings.Get("Destination_CreateFailed"), _services.Paths.LogDir));
+            // 書き込めない、切断されたなど。目印は上書きしない。
+            ShowCreateFailed(target, ex);
             return null;
         }
+    }
+
+    /// <summary>保存先を用意できなかった: ログに理由を書き、固定文で案内する。</summary>
+    private void ShowCreateFailed(string target, Exception ex)
+    {
+        _services.Log.Error(Module, $"保存先を用意できませんでした: {target}", ex);
+        DestinationMessage.Show(StatusLevel.Error,
+            string.Format(CultureInfo.CurrentCulture, Strings.Get("Destination_CreateFailed"), _services.Paths.LogDir));
     }
 
     private async Task SaveDestinationAsync(DestinationSettings destination, string successText)

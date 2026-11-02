@@ -24,6 +24,12 @@ public sealed record VersionFilter(VersionFilterKind Kind, DateOnly? Day = null)
 /// <summary>「元の場所に戻す」の進め方。AskUser なら確認のダイアログを出す (Policy は null)。そうでなければ Policy でそのまま実行する。</summary>
 public sealed record ToOriginalPlan(bool AskUser, ConflictPolicy? Policy);
 
+/// <summary>resw のキーと、その文の Format の引数 (画面は string.Format(Strings.Get(Key), Args) とする)。</summary>
+public sealed record TextPart(string Key, object[] Args);
+
+/// <summary>「元の場所に戻す」の確認のダイアログの見出しと本文 (本文は Parts を空白でつなぐ)。</summary>
+public sealed record ConflictPrompt(TextPart Title, IReadOnlyList<TextPart> Parts);
+
 /// <summary>
 /// 復元画面の判断のうち、画面 (WinUI) に依存しないもの。画面のプロジェクトはテストから参照できないため、
 /// 分岐と文言キーの対応をここに置いて単体テストで固定する (SettingsPageRules / StatusPageRules と同じ方針)。
@@ -152,6 +158,27 @@ public static class RestorePageRules
     /// </summary>
     public static ToOriginalPlan PlanToOriginal(int conflicts)
         => conflicts > 0 ? new ToOriginalPlan(true, null) : new ToOriginalPlan(false, ConflictPolicy.SkipExisting);
+
+    /// <summary>
+    /// 「元の場所に戻す」の確認のダイアログの文 (RestoreRunner.CountConflicts の結果から)。existing = 元の場所に在ると確かめた数、
+    /// unverified = 在るかどうかを見に行けなかった数。言い切るのは確かめた数だけ: 見に行けなかったものは「確かめられなかった」と
+    /// 別に言い、「既にあるものは飛ばす」を選んでもそれらは失敗になることを添える (SkipExisting は読めない先を飛ばさない)。
+    /// 在ると確かめたものが 0 件なら「同じ名前のファイルがあります」とは言わない。どちらも 0 なら null (確認を出さない)。
+    /// </summary>
+    public static ConflictPrompt? DescribeConflicts(int existing, int unverified)
+    {
+        if (existing <= 0 && unverified <= 0)
+            return null;
+        if (existing <= 0)
+            return new ConflictPrompt(
+                new TextPart("Restore_Conflict_TitleUnverified", []),
+                [new TextPart("Restore_Conflict_MessageUnverifiedOnly", [unverified])]);
+
+        var parts = new List<TextPart> { new("Restore_Conflict_Message", [existing]) };
+        if (unverified > 0)
+            parts.Add(new TextPart("Restore_Conflict_Unverified", [unverified]));
+        return new ConflictPrompt(new TextPart("Restore_Conflict_Title", [existing]), parts);
+    }
 
     /// <summary>
     /// 「別の保存先を開く」で選べる PC 名: 目印の Machines と、保存先の直下のフォルダー名 (_deleted と . 始まりを除く) の和集合。

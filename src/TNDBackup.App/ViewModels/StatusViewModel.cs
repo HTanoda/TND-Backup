@@ -1289,16 +1289,28 @@ public sealed class StatusViewModel : ObservableObject, IDisposable
                     try
                     {
                         var mirror = layout.MirrorPath(source.DisplayName);
-                        // 修正波 C5 の最小の追従: 確かめられなかったフォルダーの数は一旦「確かめていない対象」に足す (受け方は A12 で直す)。
                         var scan = _cleanup.FindExcludedRemnants(
                             source.Path, mirror, source.ExcludeDirNames ?? [], source.ExcludePaths ?? [], ct);
                         all.AddRange(scan.Paths);
-                        skippedSources += scan.Unverified;
+
+                        // Unverified は一覧できなかった「フォルダー」の数。画面が言うのは「確かめきれなかった対象」の数なので、
+                        // 対象ごとに 1 と数える (フォルダーの数を足すと、利用者が見に行く場所の数と合わない)。
+                        if (scan.Unverified > 0)
+                        {
+                            skippedSources++;
+                        }
                     }
                     catch (ArgumentException e)
                     {
                         // 表示名をフォルダー名に使えない・元のパスが完全でない対象 (実行でも飛ばされる)。この対象は確かめていない。
                         _services.Log.Warn(Module, $"除外の残りを確かめられない対象を飛ばしました: {source.DisplayName}: {e.Message}");
+                        skippedSources++;
+                    }
+                    catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+                    {
+                        // 複製のフォルダーそのものを見に行けなかった (Core は「無い」と言わずに投げる)。この対象だけを
+                        // 「確かめられなかった」に数え、ほかの対象は続けて調べる。
+                        _services.Log.Warn(Module, $"除外の残りを確かめられませんでした: {source.DisplayName}: {e.GetType().Name}: {e.Message}");
                         skippedSources++;
                     }
                 }

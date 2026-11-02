@@ -820,8 +820,11 @@ public sealed class RestoreViewModel : ObservableObject, IDisposable
             root = await Task.Run(() => RestorePageRules.UniqueExtractRoot(baseRoot, FolderEntryMayExist), ct)
                 ?? throw new IOException($"取り出し先のフォルダーを決められませんでした (同じ名前が続いています): {baseRoot}");
             _services.Log.Info(Module, $"取り出します: {selected.Count} 件 → {root}");
+
+            // 新しいフォルダーなので普段は上書きするものが無い (動きは Overwrite と同じ)。確かめた後に先へ現れたものがあっても、
+            // 確認なしには上書きしない。
             var result = await _runner.RestoreAsync(selected, RestoreMode.Extract, root,
-                new Dictionary<string, string>(), ConflictPolicy.Overwrite, progress, ct);
+                new Dictionary<string, string>(), ConflictPolicy.SkipExisting, progress, ct);
             var opens = RestorePageRules.OpensExtractFolder(result);
             var text = ResultLine(Strings.Get("Restore_Result_Extract"), result);
             if (opens)
@@ -835,9 +838,10 @@ public sealed class RestoreViewModel : ObservableObject, IDisposable
                 ResultMessage.Show(StatusLevel.Warning, text + " " + string.Format(CultureInfo.CurrentCulture,
                     Strings.Get("Restore_OpenFailed"), _services.Paths.LogDir));
             }
-        }, cancelledNote: () => root is null
-            ? null
-            : string.Format(CultureInfo.CurrentCulture, Strings.Get("Restore_Result_Folder"), root));
+        }, cancelledNote: () => root is not null && FolderEntryMayExist(root)
+            // 取り出し先は作った後 (在る、または見に行けないので在りうる) だけ案内する (まだ無いフォルダーを指さない)。
+            ? string.Format(CultureInfo.CurrentCulture, Strings.Get("Restore_Result_Folder"), root)
+            : null);
     }
 
     /// <summary>
@@ -876,14 +880,22 @@ public sealed class RestoreViewModel : ObservableObject, IDisposable
 
         await RunAsync(selected.Count, async (progress, ct) =>
         {
+            // 書く先の保存先 (一覧を作った保存先と同じであること。走査の後に設定の保存先が変わっていれば何も書かない)。
+            var sourceKey = SettingsSourceKey();
+            if (_settings.Current.Destination is not { } destination
+                || !string.Equals(sourceKey, _shownSourceKey, StringComparison.OrdinalIgnoreCase))
+            {
+                _services.Log.Warn(Module, "一覧を作った後で設定の保存先が変わったため、元の場所に戻しませんでした。");
+                ResultMessage.Show(StatusLevel.Warning, Strings.Get("Restore_DestinationChanged"));
+                return;
+            }
+
             _isCountingConflicts = true;
             NotifyRestore();
-            int conflicts;
+            ConflictCount count;
             try
             {
-                // 修正波 C7 の最小の追従: 見に行けなかった数も従来どおり件数に含める (文言の言い分けは A12 で)。
-                var count = await Task.Run(() => _runner.CountConflicts(selected, sources, ct), ct);
-                conflicts = count.Existing + count.Unverified;
+                count = await Task.Run(() => _runner.CountConflicts(selected, sources, ct), ct);
             }
             finally
             {
@@ -892,13 +904,15 @@ public sealed class RestoreViewModel : ObservableObject, IDisposable
             }
 
             ct.ThrowIfCancellationRequested();
+            var conflicts = count.Existing + count.Unverified;
             var plan = RestorePageRules.PlanToOriginal(conflicts);
             ConflictPolicy policy;
-            if (plan.AskUser)
+            if (plan.AskUser && RestorePageRules.DescribeConflicts(count.Existing, count.Unverified) is { } prompt)
             {
+                // 言い切るのは在ると確かめた数だけ。見に行けなかった数は別に言う (「飛ばす」でも失敗になる)。
                 var choice = await _ui.ChooseAsync(
-                    string.Format(CultureInfo.CurrentCulture, Strings.Get("Restore_Conflict_Title"), conflicts),
-                    string.Format(CultureInfo.CurrentCulture, Strings.Get("Restore_Conflict_Message"), conflicts),
+                    FormatPart(prompt.Title),
+                    string.Join(" ", prompt.Parts.Select(FormatPart)),
                     Strings.Get("Restore_Conflict_Overwrite"),
                     Strings.Get("Restore_Conflict_Skip"),
                     Strings.Get("Restore_Conflict_Cancel"));
@@ -919,7 +933,7 @@ public sealed class RestoreViewModel : ObservableObject, IDisposable
                 };
                 if (chosen is not { } picked)
                 {
-                    _services.Log.Info(Module, $"元の場所に戻すのをやめました (同名 {conflicts} 件)。");
+                    _services.Log.Info(Module, $"元の場所に戻すのをやめました (同名 {count.Existing} 件、確かめられなかった {count.Unverified} 件)。");
                     return;
                 }
 
@@ -935,12 +949,6 @@ public sealed class RestoreViewModel : ObservableObject, IDisposable
 
             // 予約の実行 (別のプロセス) と並ばないよう、書く直前に実行の排他を取る (取れなければ何も書かない)。
             // 錠は復元の終わり (この本体を抜けるとき) に放す。
-            if (_settings.Current.Destination is not { } destination)
-            {
-                ResultMessage.Show(StatusLevel.Warning, Strings.Get("Restore_DestinationChanged"));
-                return;
-            }
-
             var machineRoot = new DestinationLayout(destination.Path, Environment.MachineName).MachineRoot;
             using var runLock = await Task.Run(() => RunLock.TryAcquire(machineRoot, _services.Log), ct);
             if (runLock is null)
@@ -950,7 +958,32 @@ public sealed class RestoreViewModel : ObservableObject, IDisposable
                 return;
             }
 
-            _services.Log.Info(Module, $"元の場所に戻します: {selected.Count} 件 (同名 {conflicts} 件、{policy})");
+            // 錠を取ったあと、書く直前に保存先と目印をもう一度確かめる (走査の後・確認の間に差し替わった保存先の中身を、
+            // 元のファイルの上に書かない)。
+            DestinationCheck check;
+            try
+            {
+                check = await Task.Run(() => new DestinationProbe(new RealFileSystemProbe()).Check(destination), ct);
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                _services.Log.Warn(Module, $"保存先を確かめ直せませんでした: {destination.Path}: {ex.GetType().Name}: {ex.Message}");
+                check = new DestinationCheck(DestinationStatus.Unreachable, null, DestinationCheck.UnknownFreeBytes);
+            }
+
+            if (check.Status != DestinationStatus.Ok)
+            {
+                _services.Log.Warn(Module, $"保存先を確かめ直せなかったため、元の場所に戻しませんでした ({check.Status}): {destination.Path}");
+                ResultMessage.Show(StatusLevel.Warning, Strings.Get("Restore_DestinationChanged"));
+                return;
+            }
+
+            ct.ThrowIfCancellationRequested();
+            _services.Log.Info(Module, $"元の場所に戻します: {selected.Count} 件 (同名 {count.Existing} 件、確かめられなかった {count.Unverified} 件、{policy})");
             var result = await _runner.RestoreAsync(selected, RestoreMode.ToOriginal, null, sources, policy, progress, ct);
             ShowResult(result, ResultLine(Strings.Get("Restore_Result_ToOriginal"), result));
         });
@@ -1000,19 +1033,32 @@ public sealed class RestoreViewModel : ObservableObject, IDisposable
             }
         });
 
+        // 1 件でも処理したか (Core が項目を処理するたびに、その場で印を立てる)。Progress<T> の知らせは UI スレッドへ後から届くので、
+        // 中止の案内を決めるときにはまだ届いていないことがある。そこで知らせとは別に、報告の呼び出しそのもので数える。
+        var tracking = new ReportedProgress(progress);
+
         try
         {
-            await body(progress, cts.Token);
+            await body(tracking, cts.Token);
         }
         catch (OperationCanceledException)
         {
             if (!_disposed)
             {
-                // 項目の境目で止めた。それまでに復元したものは残る (件数は Core がログに書く)。取り出しなら、その場所も案内する。
-                var text = string.Format(CultureInfo.CurrentCulture, Strings.Get("Restore_Cancelled"), _services.Paths.LogDir);
-                if (cancelledNote?.Invoke() is { Length: > 0 } note)
+                // 項目の境目で止めた。1 件でも処理していれば、それまでに復元したものは残る (件数は Core がログに書く)。取り出しなら、
+                // その場所も案内する。1 件も処理していなければ (数え上げ中・確認の後・最初の項目の前)、何も書いていないと言う。
+                string text;
+                if (tracking.Reported)
                 {
-                    text += " " + note;
+                    text = string.Format(CultureInfo.CurrentCulture, Strings.Get("Restore_Cancelled"), _services.Paths.LogDir);
+                    if (cancelledNote?.Invoke() is { Length: > 0 } note)
+                    {
+                        text += " " + note;
+                    }
+                }
+                else
+                {
+                    text = Strings.Get("Restore_CancelledNothingWritten");
                 }
 
                 ResultMessage.Show(StatusLevel.Warning, text);
@@ -1119,6 +1165,10 @@ public sealed class RestoreViewModel : ObservableObject, IDisposable
 
     private static string InspectText(string key) => Strings.Get(key);
 
+    /// <summary>Rules が返した文の部品 (キーと引数) を画面の文にする。</summary>
+    private static string FormatPart(TextPart part)
+        => string.Format(CultureInfo.CurrentCulture, Strings.Get(part.Key), part.Args);
+
     // ---- 変更の通知 ----
 
     private void NotifySource()
@@ -1198,5 +1248,19 @@ public sealed class RestoreViewModel : ObservableObject, IDisposable
     {
         Settings,
         Other,
+    }
+
+    /// <summary>報告を受けたらその場で印を立て、画面の Progress に渡す (中止の案内で「1 件でも処理したか」を確かに知るため)。</summary>
+    private sealed class ReportedProgress(IProgress<int> inner) : IProgress<int>
+    {
+        private volatile bool _reported;
+
+        public bool Reported => _reported;
+
+        public void Report(int value)
+        {
+            _reported = true;
+            inner.Report(value);
+        }
     }
 }

@@ -437,6 +437,12 @@ public class StatusPageRulesTests
         Assert.DoesNotContain("見つかりませんでした", JaValue("Status_Remnants_ScanFailed"));
         Assert.Contains("確かめられませんでした", JaValue("Status_Remnants_PartialNone"));
         Assert.Contains("確かめられませんでした", JaValue("Status_Remnants_PartialCount"));
+
+        // 数は「確かめきれなかった対象」の数 (対象の一部のフォルダーだけを一覧できなかった場合も 1 件と数える)。
+        // 一部だけ確かめた対象にも当たる言い方にする (「確かめられた対象には…」と対象単位で言い切らない)。
+        Assert.Contains("一部または全部", JaValue("Status_Remnants_PartialNone"));
+        Assert.Contains("一部または全部", JaValue("Status_Remnants_PartialCount"));
+        Assert.DoesNotContain("確かめられた対象には", JaValue("Status_Remnants_PartialNone"));
     }
 
     // ---- ウインドウの大きさ ----

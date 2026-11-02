@@ -604,10 +604,10 @@
     <value>設定が変わったため、前に調べた結果を消しました。もう一度調べてください。</value>
   </data>
   <data name="Status_Remnants_PartialNone" xml:space="preserve">
-    <value>確かめられた対象には除外の残りはありませんでした。{0} 件の対象は確かめられませんでした。詳細はログ ({1}) を確認してください。</value>
+    <value>確かめられた範囲には除外の残りはありませんでした。ただし {0} 件の対象は、一部または全部を確かめられませんでした。詳細はログ ({1}) を確認してください。</value>
   </data>
   <data name="Status_Remnants_PartialCount" xml:space="preserve">
-    <value>除外の残り: {0} 個 (ほかに {1} 件の対象は確かめられませんでした。詳細はログ ({2}) を確認してください)</value>
+    <value>除外の残り: {0} 個 (ほかに、{1} 件の対象は一部または全部を確かめられませんでした。詳細はログ ({2}) を確認してください)</value>
   </data>
   <data name="Status_DeleteOrphans_Title" xml:space="preserve">
     <value>対象から外れた複製を削除しますか?</value>
@@ -897,5 +897,17 @@
   </data>
   <data name="Settings_DialogFailed" xml:space="preserve">
     <value>確認の画面を出せなかったため、保存先を変えていません。もう一度お試しください。詳細はログ ({0}) を確認してください。</value>
+  </data>
+  <data name="Restore_Conflict_Unverified" xml:space="preserve">
+    <value>(ほかに {0} 件は、元の場所にあるかどうかを確かめられませんでした。「既にあるものは飛ばす」を選んだ場合も、これらは失敗になります)</value>
+  </data>
+  <data name="Restore_Conflict_TitleUnverified" xml:space="preserve">
+    <value>元の場所を確かめられなかったファイルがあります</value>
+  </data>
+  <data name="Restore_Conflict_MessageUnverifiedOnly" xml:space="preserve">
+    <value>元の場所に同じ名前のファイルがあるかどうかを、{0} 件について確かめられませんでした。上書きすると、あった場合は保存先の版で置き換わり、元に戻せません。「既にあるものは飛ばす」を選んだ場合も、これらは失敗になります。</value>
+  </data>
+  <data name="Restore_CancelledNothingWritten" xml:space="preserve">
+    <value>何も書かずに復元を中止しました。</value>
   </data>
 </root>
