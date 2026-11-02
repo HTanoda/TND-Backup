@@ -857,7 +857,9 @@ public sealed class RestoreViewModel : ObservableObject, IDisposable
             int conflicts;
             try
             {
-                conflicts = await Task.Run(() => _runner.CountConflicts(selected, sources), ct);
+                // 修正波 C7 の最小の追従: 見に行けなかった数も従来どおり件数に含める (文言の言い分けは A12 で)。
+                var count = await Task.Run(() => _runner.CountConflicts(selected, sources, ct), ct);
+                conflicts = count.Existing + count.Unverified;
             }
             finally
             {

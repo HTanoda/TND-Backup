@@ -17,6 +17,12 @@ public enum ConflictPolicy { Overwrite, SkipExisting }
 public sealed record RestoreResult(int Restored, int Skipped, IReadOnlyList<(RestoreEntry Entry, string Error)> Failures);
 
 /// <summary>
+/// CountConflicts の結果。Existing は元の場所に在ると確かめた数、Unverified は見に行けなかった数
+/// (FileNotFound / DirectoryNotFound 以外の例外。在るかもしれない)。合計が「確認を出す」件数。
+/// </summary>
+public readonly record struct ConflictCount(int Existing, int Unverified);
+
+/// <summary>
 /// 選んだ項目 (RestoreCatalog の一覧) を、取り出し用のフォルダー、または元フォルダーへコピーする。
 /// 製品の中で元フォルダーへ書くのはここだけなので、書く側に倒さない:
 /// - 先のパスは根 (extractRoot / 元の根) の下に留まる形のものだけ (相対パスの . / .. / : / 空の区切りは不可)。
@@ -24,6 +30,8 @@ public sealed record RestoreResult(int Restored, int Skipped, IReadOnlyList<(Res
 ///   上の 2 つのどちらかが実リンクならその実行の全項目を書かない。ToOriginal の元の根そのものは利用者が
 ///   設定したフォルダーなので含めない) と、先のファイル本体が実リンク (FolderSizeEstimator.IsRealLink の規則) なら書かない。
 /// - ToOriginal で元の根が無い・フォルダーでない・見に行けないときは、その表示名の項目をすべて失敗にし、何も作らない。
+///   根は初回の判定に加えて、各項目のフォルダーを作る直前にも確かめ直す (途中で外れた根を作り直さない)。
+/// - 上書きの途中の注記 (PartialOverwriteNote) は、書き始めた後に失敗しうるときだけ付ける (アクセス拒否には付けない)。
 /// - 先のファイル本体を見に行けないときは、上書きの方針によらずその項目を失敗にして書かない (Skipped には数えない)。
 /// - 復元元 (保存先の中のファイル) が実リンクならコピーしない (リンクの先を読まない)。
 /// - SkipExisting は上書き禁止でコピーする。確かめた後に先へ現れたファイルは「既に在る」で失敗し、Skipped に数える。
@@ -84,22 +92,39 @@ public sealed class RestoreRunner
         => Path.Combine(desktopPath, ExtractFolderName, now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture));
 
     /// <summary>
-    /// 元の場所に既に在るファイルの数 (上書きの確認を出すかどうか)。File.GetAttributes が投げなければ在る。
-    /// 見に行けないもの (FileNotFound / DirectoryNotFound 以外の例外) も「在る」に数える (確認を出す側に倒す)。
+    /// 元の場所に既に在るファイルの数 (上書きの確認を出すかどうか)。File.GetAttributes が投げなければ在る (Existing)。
+    /// 見に行けないもの (FileNotFound / DirectoryNotFound 以外の例外) は Unverified に数える (確認を出す側に倒す。
+    /// 実行すると、方針によらずその項目は「復元先を見に行けません」で失敗する)。
     /// 表示名が設定に無い項目と、先のパスが正しくない項目は数えない (実行すると失敗になる)。
     /// </summary>
-    public int CountConflicts(IReadOnlyList<RestoreEntry> entries, IReadOnlyDictionary<string, string> sourcePathsByDisplayName)
+    /// <exception cref="OperationCanceledException">ct が取り消された (項目ごとに確かめる)。</exception>
+    public ConflictCount CountConflicts(IReadOnlyList<RestoreEntry> entries, IReadOnlyDictionary<string, string> sourcePathsByDisplayName,
+        CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(entries);
         ArgumentNullException.ThrowIfNull(sourcePathsByDisplayName);
-        var count = 0;
+        var existing = 0;
+        var unverified = 0;
         foreach (var entry in entries)
         {
+            ct.ThrowIfCancellationRequested();
             var target = ResolveOriginal(entry, sourcePathsByDisplayName);
-            if (target.Error is null && Probe(LongPath.Extend(target.FilePath!), _targetAttributes).State != EntryState.Missing)
-                count++;
+            if (target.Error is not null)
+                continue;
+            switch (Probe(LongPath.Extend(target.FilePath!), _targetAttributes).State)
+            {
+                case EntryState.Missing:
+                    break;
+                case EntryState.Unreadable:
+                    unverified++;
+                    break;
+                case EntryState.Plain:
+                case EntryState.Link:
+                    existing++;
+                    break;
+            }
         }
-        return count;
+        return new ConflictCount(existing, unverified);
     }
 
     /// <summary>
@@ -190,7 +215,12 @@ public sealed class RestoreRunner
                 }
             }
 
-            var outcome = error is null ? RestoreOne(entry, target, conflicts, plainFolders) : Outcome.Failed(error);
+            // ToOriginal: 書く直前に元の根を確かめ直す (初回の判定の後に外付けが外れた・差し替えられたとき、
+            // CreateDirectory が根ごと作り直して元のつもりで別の場所へ書かないため)。失敗は以後の項目にも使う。
+            Func<string?>? recheckRoot = mode == RestoreMode.ToOriginal
+                ? () => rootChecks[target.Root] = CheckSourceRoot(target.Root)
+                : null;
+            var outcome = error is null ? RestoreOne(entry, target, conflicts, plainFolders, recheckRoot) : Outcome.Failed(error);
             switch (outcome.Kind)
             {
                 case OutcomeKind.Restored:
@@ -214,8 +244,12 @@ public sealed class RestoreRunner
         return new RestoreResult(restored, skipped, failures);
     }
 
-    /// <summary>1 件をコピーして確かめる。先の親フォルダーの鎖と先のファイル本体を見てから書く。</summary>
-    private Outcome RestoreOne(RestoreEntry entry, Target target, ConflictPolicy conflicts, HashSet<string> plainFolders)
+    /// <summary>
+    /// 1 件をコピーして確かめる。先の親フォルダーの鎖と先のファイル本体を見てから書く。
+    /// recheckRoot (ToOriginal) はフォルダーを作る直前に元の根を確かめ直し、問題があればその理由を返す。
+    /// </summary>
+    private Outcome RestoreOne(RestoreEntry entry, Target target, ConflictPolicy conflicts, HashSet<string> plainFolders,
+        Func<string?>? recheckRoot)
     {
         var chainFailure = CheckChain(target.Chain, plainFolders);
         if (chainFailure is not null)
@@ -262,6 +296,9 @@ public sealed class RestoreRunner
             return Outcome.Failed(SourceUnreadable, e.Message);
         }
 
+        if (recheckRoot?.Invoke() is { } rootError)
+            return Outcome.Failed(rootError);
+
         try
         {
             Directory.CreateDirectory(LongPath.Extend(file[..file.LastIndexOf('\\')]));
@@ -288,6 +325,11 @@ public sealed class RestoreRunner
         {
             _log.Info(Module, $"確かめた後に復元先へ現れたので飛ばしました: {entry.DisplayName}\\{entry.RelativePath}");
             return Outcome.Skip;
+        }
+        catch (UnauthorizedAccessException e)
+        {
+            // アクセス拒否は CopyFileEx が書き始める前に拒む (先を開けない) ので、元の場所のファイルは上書き途中ではない。
+            return Outcome.Failed(DescribeFailure(e), e.Message);
         }
         catch (Exception e)
         {

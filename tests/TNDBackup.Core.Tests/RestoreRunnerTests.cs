@@ -493,8 +493,118 @@ public class RestoreRunnerTests
             ["Pictures"] = Path.Combine(parent, "no-such-root"),
         };
 
-        Assert.Equal(2, new RestoreRunner(new NullLogger()).CountConflicts(entries, sources));
+        Assert.Equal(new ConflictCount(2, 0), new RestoreRunner(new NullLogger()).CountConflicts(entries, sources, CancellationToken.None));
         AssertAbsent(Path.Combine(parent, "no-such-root"));
+    }
+
+    /// <summary>
+    /// 見に行けなかった先は「在る」と言わず Unverified に分けて数える (合計は従来の件数)。
+    /// 差し込みは先のファイル本体の属性の読み取りだけ (ACL で 1 ファイルだけを確実に読めなくする手段が無いため)。
+    /// </summary>
+    [Fact]
+    public void CountConflicts_SeparatesUnverifiedFromExisting()
+    {
+        var dest = TestDir.New();
+        var src = TestDir.New();
+        Write(Path.Combine(src, "a.txt"), "old");
+        Write(Path.Combine(src, "sub", "c.txt"), "old");
+        var entries = new[]
+        {
+            Backup(dest, "Documents", "a.txt", "1"),          // 在る
+            Backup(dest, "Documents", @"sub\c.txt", "1"),     // 在る
+            Backup(dest, "Documents", "cut.txt", "1"),        // 見に行けない
+            Backup(dest, "Documents", "b.txt", "1"),          // 無い
+        };
+        var sources = new Dictionary<string, string> { ["Documents"] = src };
+        static FileAttributes TargetAttributes(string path)
+            => Path.GetFileName(path) == "cut.txt" ? throw new IOException("ネットワーク名が見つかりません (差し込み)") : File.GetAttributes(path);
+        static void Copy(string from, string to, bool overwrite) => File.Copy(from, to, overwrite);
+
+        var count = new RestoreRunner(new NullLogger(), Copy, TargetAttributes).CountConflicts(entries, sources, CancellationToken.None);
+
+        Assert.Equal(new ConflictCount(2, 1), count);
+    }
+
+    [Fact]
+    public void CountConflicts_Cancelled_Throws()
+    {
+        var dest = TestDir.New();
+        var src = TestDir.New();
+        var entries = new[] { Backup(dest, "Documents", "a.txt", "1") };
+        var sources = new Dictionary<string, string> { ["Documents"] = src };
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+
+        Assert.ThrowsAny<OperationCanceledException>(() => new RestoreRunner(new NullLogger()).CountConflicts(entries, sources, cts.Token));
+    }
+
+    /// <summary>
+    /// アクセス拒否 (UnauthorizedAccessException) は CopyFileEx が書き始める前に拒むので、元の場所のファイルは
+    /// 上書き途中ではない。注記を付けない。それ以外の IOException (ディスクがいっぱい等) は書き始めた後でありうるので付ける。
+    /// </summary>
+    [Theory]
+    [InlineData("unauthorized", "読み取り専用か、書き込みの権限がありません")]
+    [InlineData("otherIo", "復元に失敗しました (元の場所のファイルは上書き途中の可能性があります)")]
+    public async Task Overwrite_ExistingTarget_CopyFails_NoteOnlyWhenCopyMayHaveStarted(string kind, string expected)
+    {
+        var dest = TestDir.New();
+        var src = TestDir.New();
+        Write(Path.Combine(src, "a.txt"), "old");
+        var a = Backup(dest, "Documents", "a.txt", "new content");
+        var sources = new Dictionary<string, string> { ["Documents"] = src };
+        void Fail(string from, string to, bool overwrite)
+            => throw (kind == "unauthorized"
+                ? new UnauthorizedAccessException("Access is denied (差し込み)")
+                : new IOException("There is not enough space on the disk (差し込み)", unchecked((int)0x80070070)));
+
+        var r = await new RestoreRunner(new NullLogger(), Fail)
+            .RestoreAsync([a], RestoreMode.ToOriginal, null, sources, ConflictPolicy.Overwrite, null, CancellationToken.None);
+
+        Assert.Equal(expected, Assert.Single(r.Failures).Error);
+        Assert.Equal("old", File.ReadAllText(Path.Combine(src, "a.txt")));
+    }
+
+    /// <summary>
+    /// 元の場所に戻す: 1 件目の後に元の根が消えた (外付けが外れた) ら、2 件目は書く直前の確かめ直しで
+    /// 「元フォルダーが見つかりません」になり、根を作り直さない (CreateDirectory が根ごと作らないこと)。
+    /// </summary>
+    [Fact]
+    public async Task ToOriginal_SourceRootRemovedMidway_NextItemFails_AndRootIsNotRecreated()
+    {
+        var dest = TestDir.New();
+        var parent = TestDir.New();
+        var src = Path.Combine(parent, "Docs");
+        Directory.CreateDirectory(src);
+        var a = Backup(dest, "Documents", "a.txt", "1");
+        var b = Backup(dest, "Documents", @"deep\b.txt", "2");
+        var c = Backup(dest, "Documents", @"deep\c.txt", "3");
+        var sources = new Dictionary<string, string> { ["Documents"] = src };
+        var copied = new List<string>();
+        void Copy(string from, string to, bool overwrite)
+        {
+            copied.Add(Path.GetFileName(to));
+            File.Copy(from, to, overwrite);
+        }
+        var progress = new DeleteRootAfterFirst(src);
+
+        var r = await new RestoreRunner(new NullLogger(), Copy)
+            .RestoreAsync([a, b, c], RestoreMode.ToOriginal, null, sources, ConflictPolicy.SkipExisting, progress, CancellationToken.None);
+
+        Assert.Equal(1, r.Restored);
+        Assert.Equal(new[] { b, c }, r.Failures.Select(f => f.Entry));
+        Assert.All(r.Failures, f => Assert.Equal("元フォルダーが見つかりません", f.Error));
+        Assert.Equal(new[] { "a.txt" }, copied);
+        AssertAbsent(src);
+    }
+
+    /// <summary>1 件目の報告 (1 件目を終えた直後) で元の根を中身ごと消す。</summary>
+    sealed class DeleteRootAfterFirst(string root) : IProgress<int>
+    {
+        public void Report(int value)
+        {
+            if (value == 1)
+                Directory.Delete(root, recursive: true);
+        }
     }
 
     [Fact]
