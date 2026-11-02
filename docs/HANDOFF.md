@@ -28,6 +28,7 @@
 - `FolderSizeEstimator` と `RestoreCatalog` は実リンク (ReparsePoint かつ LinkTarget != null) だけを除外し、OneDrive のプレースホルダーは数える・一覧に入れる。Staging / Retention / SafeDelete は従来どおり ReparsePoint 属性で判定 (README の制限事項)。
 - `DailyFileLogger` は 1 行ごとに開いて追記して閉じる (FileShare.ReadWrite + 名前付き Mutex `Global\TNDBackup.Log`)。画面を開いたままでも予約の実行がログを書ける。
 - 復元: 同じ先 (表示名 + 相対パス) を指す項目が選択に複数あれば Core は全件失敗し、画面は事前に弾く。`CountConflicts` が 0 でも `SkipExisting` で実行 (数えた後に現れたファイルを上書きしない)。`Failures.Error` は分類済みの固定文。
+- 復元の一覧 (`RestoreCatalog`) は、PC 名フォルダーそのもの、またはその直下の `_deleted` が実リンクなら黙って空・旧版 0 件にせず `IOException` を投げる (画面は「一覧を作れませんでした」)。それ以外の実リンクのフォルダーには黙って入らない (修正波 C2 / Part 1b)。
 - 「このまま実行」はお試し実行の報告には出さない。
 - トーストのクリック起動は COM が付ける `-Embedding` 引数を受け付ける (`HeadlessArguments.IsNotificationLaunch`)。
 - 予約のタスク名は利用者ごとの `TND Backup (<利用者名>)` (`TaskXml.TaskNameFor(Environment.UserName)`。計画・設計の当初は `TND Backup` 1 つ)。タスク スケジューラのルートの名前空間は PC で 1 つなので、同じ PC の別の利用者の予約を上書き・削除しないため (修正波 C4、1.0.0 配布前に変更)。
