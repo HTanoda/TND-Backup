@@ -293,6 +293,14 @@
                         </StackPanel>
                     </StackPanel>
                 </Border>
+                <!-- 復元の画面で復元が進んでいる間は、整理の削除を押せない理由を出す。 -->
+                <TextBlock
+                    AutomationProperties.LiveSetting="Polite"
+                    Foreground="{ThemeResource SystemFillColorCautionBrush}"
+                    Style="{StaticResource CaptionTextBlockStyle}"
+                    Text="{x:Bind ViewModel.BlockedByRestoreText}"
+                    TextWrapping="Wrap"
+                    Visibility="{x:Bind ViewModel.ShowCleanupBlockedReason, Mode=OneWay}" />
                 <InfoBar
                     IsOpen="{x:Bind ViewModel.CleanupMessage.IsOpen, Mode=TwoWay}"
                     Message="{x:Bind ViewModel.CleanupMessage.Text, Mode=OneWay}"

@@ -71,6 +71,9 @@ public sealed class AppServices : IDisposable
 
     public RunState State { get; private set; } = RunState.Empty;
 
+    /// <summary>画面の中の実行・整理の削除・復元を同時に 1 つにする錠 (状態の画面と復元の画面が共有する)。</summary>
+    public OperationGate Operations { get; } = new();
+
     public ThemeService Theme { get; private set; } = new(null);
 
     public static string Version

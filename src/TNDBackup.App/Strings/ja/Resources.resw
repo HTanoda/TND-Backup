@@ -877,4 +877,19 @@
   <data name="Restore_DialogFailed" xml:space="preserve">
     <value>確認のダイアログを出せなかったため、元の場所に戻していません。もう一度お試しください。詳細はログ ({0}) を確認してください。</value>
   </data>
+  <data name="Status_BlockedByRestore" xml:space="preserve">
+    <value>復元の実行中は始められません。</value>
+  </data>
+  <data name="Restore_BlockedByRun" xml:space="preserve">
+    <value>バックアップの実行中は復元できません。</value>
+  </data>
+  <data name="Restore_BlockedByCleanup" xml:space="preserve">
+    <value>整理の削除の実行中は復元できません。</value>
+  </data>
+  <data name="Restore_BlockedByScheduledRun" xml:space="preserve">
+    <value>バックアップ (予約の実行) が進行中のため、元の場所に戻せません。終わってからもう一度お試しください。</value>
+  </data>
+  <data name="Restore_DestinationChanged" xml:space="preserve">
+    <value>保存先を確かめ直せなかったため、元の場所に戻しませんでした。一覧を読み直してからもう一度お試しください。</value>
+  </data>
 </root>

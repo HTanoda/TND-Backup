@@ -5,6 +5,7 @@ using Microsoft.UI.Dispatching;
 using TNDBackup.App.Services;
 using TNDBackup.Core.Destination;
 using TNDBackup.Core.Restore;
+using TNDBackup.Core.Run;
 using TNDBackup.Core.Sources;
 using TNDBackup.Headless;
 
@@ -35,6 +36,9 @@ public sealed class RestoreViewModel : ObservableObject, IDisposable
     private readonly RestoreRunner _runner;
     private readonly DispatcherQueueTimer _searchTimer;
     private readonly CancellationTokenSource _lifetime = new();
+
+    /// <summary>画面の中の実行・整理の削除・復元の排他 (状態の画面と共有)。</summary>
+    private readonly OperationGate _gate;
     private bool _disposed;
 
     // 走査元
@@ -82,6 +86,8 @@ public sealed class RestoreViewModel : ObservableObject, IDisposable
         _ui = ui ?? throw new ArgumentNullException(nameof(ui));
         _catalog = new RestoreCatalog(services.Log);
         _runner = new RestoreRunner(services.Log);
+        _gate = services.Operations;
+        _gate.Changed += OnGateChanged;
 
         _searchTimer = DispatcherQueue.GetForCurrentThread().CreateTimer();
         _searchTimer.Interval = SearchDelay;
@@ -230,13 +236,29 @@ public sealed class RestoreViewModel : ObservableObject, IDisposable
 
     public bool IsRestoring => _isRestoring;
 
-    public bool CanExtract => !_isRestoring && !_isScanning && !_isOpeningOther && _selectionCount > 0;
+    public bool CanExtract => !_isRestoring && !_isScanning && !_isOpeningOther && !IsBlockedByBackup && _selectionCount > 0;
 
     /// <summary>元の場所に戻せる: 設定の保存先から作った一覧で、選んだものがある。</summary>
     public bool CanRestoreToOriginal => CanExtract && IsSettingsSource && _shownFromSettings;
 
-    /// <summary>「元の場所に戻す」が使えない理由 (設定なし) をボタンの横に出すか。</summary>
-    public bool ShowToOriginalReason => IsOtherSource;
+    /// <summary>状態の画面で実行か整理の削除が進んでいる (復元は始められない。理由をボタンの横に出す)。</summary>
+    private bool IsBlockedByBackup => _gate.Busy is OperationKind.Run or OperationKind.Cleanup;
+
+    /// <summary>復元を始められない理由 (実行中 / 整理の削除中) をボタンの横に出すか。</summary>
+    public bool ShowBlockedReason => IsBlockedByBackup;
+
+    public string BlockedReasonText => _gate.Busy switch
+    {
+        OperationKind.Run => Strings.Get("Restore_BlockedByRun"),
+        OperationKind.Cleanup => Strings.Get("Restore_BlockedByCleanup"),
+        OperationKind.None or OperationKind.Restore => string.Empty,
+    };
+
+    /// <summary>「元の場所に戻す」が使えない理由 (設定なし) をボタンの横に出すか (始められない理由を出しているときは出さない)。</summary>
+    public bool ShowToOriginalReason => IsOtherSource && !IsBlockedByBackup;
+
+    /// <summary>操作の説明をボタンの横に出すか (設定の保存先で、始められない理由を出していないとき)。</summary>
+    public bool ShowActionsHint => IsSettingsSource && !IsBlockedByBackup;
 
     public bool CanCancelRestore => _isRestoring && !_isCancellingRestore && !_isCountingConflicts;
 
@@ -909,6 +931,23 @@ public sealed class RestoreViewModel : ObservableObject, IDisposable
                 policy = plan.Policy ?? ConflictPolicy.SkipExisting;
             }
 
+            // 予約の実行 (別のプロセス) と並ばないよう、書く直前に実行の排他を取る (取れなければ何も書かない)。
+            // 錠は復元の終わり (この本体を抜けるとき) に放す。
+            if (_settings.Current.Destination is not { } destination)
+            {
+                ResultMessage.Show(StatusLevel.Warning, Strings.Get("Restore_DestinationChanged"));
+                return;
+            }
+
+            var machineRoot = new DestinationLayout(destination.Path, Environment.MachineName).MachineRoot;
+            using var runLock = await Task.Run(() => RunLock.TryAcquire(machineRoot, _services.Log), ct);
+            if (runLock is null)
+            {
+                _services.Log.Warn(Module, $"バックアップの実行が進行中のため、元の場所に戻しませんでした: {machineRoot}");
+                ResultMessage.Show(StatusLevel.Warning, Strings.Get("Restore_BlockedByScheduledRun"));
+                return;
+            }
+
             _services.Log.Info(Module, $"元の場所に戻します: {selected.Count} 件 (同名 {conflicts} 件、{policy})");
             var result = await _runner.RestoreAsync(selected, RestoreMode.ToOriginal, null, sources, policy, progress, ct);
             ShowResult(result, ResultLine(Strings.Get("Restore_Result_ToOriginal"), result));
@@ -933,7 +972,8 @@ public sealed class RestoreViewModel : ObservableObject, IDisposable
     /// <param name="cancelledNote">中止したときの案内に添える 1 文 (取り出し先の場所など)。無ければ null を返す。</param>
     private async Task RunAsync(int total, Func<IProgress<int>, CancellationToken, Task> body, Func<string?>? cancelledNote = null)
     {
-        if (_disposed || _isRestoring)
+        // 画面の中の排他は押した瞬間に (同期で) 取る。実行・整理の削除が進んでいれば始めない (ボタンは無効で、理由が横に出ている)。
+        if (_disposed || _isRestoring || !_gate.TryEnter(OperationKind.Restore))
         {
             return;
         }
@@ -992,6 +1032,7 @@ public sealed class RestoreViewModel : ObservableObject, IDisposable
             _isRestoring = false;
             _isCountingConflicts = false;
             _isCancellingRestore = false;
+            _gate.Exit();
             if (!_disposed)
             {
                 NotifySource();
@@ -1100,6 +1141,7 @@ public sealed class RestoreViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(CanChangeSource));
         OnPropertyChanged(nameof(CanRescan));
         OnPropertyChanged(nameof(ShowToOriginalReason));
+        OnPropertyChanged(nameof(ShowActionsHint));
     }
 
     private void NotifyScan()
@@ -1120,6 +1162,19 @@ public sealed class RestoreViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(RestoreProgressValue));
         OnPropertyChanged(nameof(IsRestoreProgressIndeterminate));
         OnPropertyChanged(nameof(RestoreText));
+        OnPropertyChanged(nameof(ShowBlockedReason));
+        OnPropertyChanged(nameof(BlockedReasonText));
+        OnPropertyChanged(nameof(ShowToOriginalReason));
+        OnPropertyChanged(nameof(ShowActionsHint));
+    }
+
+    /// <summary>画面の中の排他が変わった (状態の画面で実行・整理の削除が始まった・終わった): ボタンと理由を合わせ直す。</summary>
+    private void OnGateChanged(object? sender, EventArgs e)
+    {
+        if (!_disposed)
+        {
+            NotifyRestore();
+        }
     }
 
     public void Dispose()
@@ -1130,6 +1185,7 @@ public sealed class RestoreViewModel : ObservableObject, IDisposable
         }
 
         _disposed = true;
+        _gate.Changed -= OnGateChanged;
         _searchTimer.Stop();
         _searchTimer.Tick -= OnSearchTimerTick;
         try

@@ -357,7 +357,17 @@
                     Grid.Column="2"
                     VerticalAlignment="Center"
                     Style="{StaticResource SettingsDetailStyle}"
-                    Visibility="{x:Bind ViewModel.IsSettingsSource, Mode=OneWay}" />
+                    Visibility="{x:Bind ViewModel.ShowActionsHint, Mode=OneWay}" />
+                <!-- 状態の画面で実行・整理の削除が進んでいる間は、押せない理由をボタンの横に出す (説明の代わりに)。 -->
+                <TextBlock
+                    Grid.Column="2"
+                    VerticalAlignment="Center"
+                    AutomationProperties.LiveSetting="Polite"
+                    Foreground="{ThemeResource SystemFillColorCautionBrush}"
+                    Style="{StaticResource CaptionTextBlockStyle}"
+                    Text="{x:Bind ViewModel.BlockedReasonText, Mode=OneWay}"
+                    TextWrapping="Wrap"
+                    Visibility="{x:Bind ViewModel.ShowBlockedReason, Mode=OneWay}" />
             </Grid>
         </StackPanel>
     </Grid>

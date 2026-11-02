@@ -19,8 +19,11 @@ namespace TNDBackup.Core.Run;
 /// Mutex はそれを取ったスレッドに属し、別のスレッドからは解放できない。RunAsync は await をまたいで別のスレッドで
 /// 続くので、取得と解放は専用のスレッドで行う。放棄された Mutex (前の実行のプロセスが異常終了した) は取得できたものとする。
 /// </para>
+/// <para>
+/// 画面の「元の場所に戻す」も、書く直前にこの錠を取る (予約の実行と並ばないため。public なのはそのため)。
+/// </para>
 /// </summary>
-internal sealed class RunLock : IDisposable
+public sealed class RunLock : IDisposable
 {
     const string GlobalPrefix = @"Global\";
 

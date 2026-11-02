@@ -62,6 +62,9 @@ public sealed class StatusViewModel : ObservableObject, IDisposable
     private readonly DispatcherQueueTimer _clock;
     private readonly CancellationTokenSource _lifetime = new();
 
+    /// <summary>画面の中の実行・整理の削除・復元の排他 (復元の画面と共有)。</summary>
+    private readonly OperationGate _gate;
+
     private RunState _state;
     private RunReport? _shownReport;
     private bool _disposed;
@@ -168,6 +171,8 @@ public sealed class StatusViewModel : ObservableObject, IDisposable
 
         _lastSettings = settings.Current;
         _settings.PropertyChanged += OnSettingsChanged;
+        _gate = services.Operations;
+        _gate.Changed += OnGateChanged;
 
         ShowReport(_state.LastReport, null);
         RebuildSourceRows();
@@ -200,7 +205,15 @@ public sealed class StatusViewModel : ObservableObject, IDisposable
     public bool IsRunning => _isRunning;
 
     /// <summary>「今すぐバックアップ」「お試し実行」を押せる (実行中・整理中でなく、設定に実行を止める問題が無い)。</summary>
-    public bool CanStart => !_isRunning && !_isCleanupBusy && _settings.CanRun;
+    public bool CanStart => !_isRunning && !_isCleanupBusy && !IsBlockedByRestore && _settings.CanRun;
+
+    /// <summary>復元の画面で復元が進んでいる (実行と整理の削除は始められない。理由をボタンの横に出す)。</summary>
+    private bool IsBlockedByRestore => _gate.Busy == OperationKind.Restore;
+
+    /// <summary>整理の削除のボタンの近くに「復元の実行中は始められません」を出すか。</summary>
+    public bool ShowCleanupBlockedReason => IsBlockedByRestore;
+
+    public string BlockedByRestoreText => Strings.Get("Status_BlockedByRestore");
 
     /// <summary>中止を押せる (実行中で、まだ中止していない。Runner が返ったあとは記録まで進むので押せない)。</summary>
     public bool CanCancel => _isRunning && !_isCancelling && !_runCommitted;
@@ -209,12 +222,18 @@ public sealed class StatusViewModel : ObservableObject, IDisposable
         ? Strings.Get("Status_Cancelling")
         : _isDryRunning ? Strings.Get("Status_DryRunning") : Strings.Get("Status_Running");
 
-    /// <summary>実行できない理由をボタンの横に出すか (保存先が未設定のときは上の案内が言うので出さない)。</summary>
-    public bool ShowRunBlockedReason => !_settings.CanRun && DestinationConfig == Headless.DestinationConfig.Ok;
+    /// <summary>
+    /// 実行できない理由をボタンの横に出すか (復元の実行中、または設定に実行を止める問題があるとき。
+    /// 保存先が未設定のときは上の案内が言うので出さない)。
+    /// </summary>
+    public bool ShowRunBlockedReason => IsBlockedByRestore
+                                        || (!_settings.CanRun && DestinationConfig == Headless.DestinationConfig.Ok);
 
-    public string RunBlockedText => _settings.CanRun
-        ? string.Empty
-        : string.Format(CultureInfo.CurrentCulture, Strings.Get("Status_RunBlocked"), _settings.RunBlockedReason);
+    public string RunBlockedText => IsBlockedByRestore
+        ? Strings.Get("Status_BlockedByRestore")
+        : _settings.CanRun
+            ? string.Empty
+            : string.Format(CultureInfo.CurrentCulture, Strings.Get("Status_RunBlocked"), _settings.RunBlockedReason);
 
     /// <summary>進捗の行 (最後の <see cref="MaxProgressLines"/> 行だけを残す)。</summary>
     public ObservableCollection<string> ProgressLines { get; } = [];
@@ -345,7 +364,7 @@ public sealed class StatusViewModel : ObservableObject, IDisposable
         }
     }
 
-    public bool CanDeleteOrphans => _orphanPaths.Count > 0 && !_isCleanupBusy && !_isRunning && IsDestinationVerified;
+    public bool CanDeleteOrphans => _orphanPaths.Count > 0 && !_isCleanupBusy && !_isRunning && !IsBlockedByRestore && IsDestinationVerified;
 
     /// <summary>除外の残り (保存先の PC 名フォルダーからの相対パス)。</summary>
     public ObservableCollection<string> RemnantNames { get; } = [];
@@ -377,7 +396,8 @@ public sealed class StatusViewModel : ObservableObject, IDisposable
 
     public bool CanScanRemnants => !_isScanningRemnants && !_isCleanupBusy && !_isRunning && IsDestinationVerified;
 
-    public bool CanDeleteRemnants => _remnantPaths.Count > 0 && !_isScanningRemnants && !_isCleanupBusy && !_isRunning && IsDestinationVerified;
+    public bool CanDeleteRemnants => _remnantPaths.Count > 0 && !_isScanningRemnants && !_isCleanupBusy && !_isRunning
+                                     && !IsBlockedByRestore && IsDestinationVerified;
 
     public bool IsCleanupBusy => _isCleanupBusy;
 
@@ -499,7 +519,8 @@ public sealed class StatusViewModel : ObservableObject, IDisposable
 
     private async Task RunAsync(bool dryRun, bool overrideGuard)
     {
-        if (_disposed || _isRunning || _isCleanupBusy || !_settings.CanRun)
+        // 画面の中の排他は押した瞬間に (同期で) 取る。復元が進んでいれば始めない (ボタンは無効で、理由が横に出ている)。
+        if (_disposed || _isRunning || _isCleanupBusy || !_settings.CanRun || !_gate.TryEnter(OperationKind.Run))
         {
             return;
         }
@@ -533,6 +554,7 @@ public sealed class StatusViewModel : ObservableObject, IDisposable
             _isDryRunning = false;
             _isCancelling = false;
             _runCommitted = false;
+            _gate.Exit();
         }
 
         var after = _afterRun;
@@ -837,6 +859,15 @@ public sealed class StatusViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(IsLastSuccessStale));
         OnPropertyChanged(nameof(IsLastSuccessNotStale));
         RebuildSourceRows();
+    }
+
+    /// <summary>画面の中の排他が変わった (復元が始まった・終わった): ボタンの押せる・押せないと理由を合わせ直す。</summary>
+    private void OnGateChanged(object? sender, EventArgs e)
+    {
+        if (!_disposed)
+        {
+            NotifyRun();
+        }
     }
 
     private void OnSettingsChanged(object? sender, PropertyChangedEventArgs e)
@@ -1405,6 +1436,12 @@ public sealed class StatusViewModel : ObservableObject, IDisposable
         var candidateVersion = remnants ? _remnantVersion : _refreshVersion;
         var settingsAtStart = _settings.Current;
 
+        // 画面の中の排他 (復元が進んでいれば始めない。ボタンは無効で、理由が出ている)。放すのは下の finally。
+        if (!_gate.TryEnter(OperationKind.Cleanup))
+        {
+            return;
+        }
+
         _isCleanupBusy = true;
         NotifyRun();
         var stopped = false;
@@ -1501,6 +1538,7 @@ public sealed class StatusViewModel : ObservableObject, IDisposable
         finally
         {
             _isCleanupBusy = false;
+            _gate.Exit();
             if (!_disposed)
             {
                 NotifyRun();
@@ -1664,6 +1702,7 @@ public sealed class StatusViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(CanScanRemnants));
         OnPropertyChanged(nameof(CanDeleteRemnants));
         OnPropertyChanged(nameof(IsCleanupBusy));
+        OnPropertyChanged(nameof(ShowCleanupBlockedReason));
     }
 
     /// <summary>ウインドウを閉じたとき (UI スレッド)。見張り・時計・バックグラウンドの確認を止める。実行中なら取り消す。</summary>
@@ -1676,6 +1715,7 @@ public sealed class StatusViewModel : ObservableObject, IDisposable
 
         _disposed = true;
         _settings.PropertyChanged -= OnSettingsChanged;
+        _gate.Changed -= OnGateChanged;
         _watcher?.Dispose();
         _clock.Stop();
         _clock.Tick -= OnClockTick;
