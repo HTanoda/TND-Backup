@@ -36,8 +36,8 @@ powershell -File installer\build.ps1
 ```
 
 - ビルドは `-p:Platform=x64` 付きと指定なしの両方で 0 警告を保つ。
-- テストは現在 756 件合格 (統合 29 件を含む、2026-11-01 の実測)。統合テストは実 `robocopy.exe` を使う (`[Trait("Category","Integration")]`)。
-- 配布物のビルドは `powershell -File installer\build.ps1` だけ (`Directory.Build.props` の `Version` を読み、`dotnet publish src\TNDBackup.App -c Release -r win-x64 --self-contained -p:Platform=x64 -o dist\publish` → 必要なファイル (`TNDBackup.exe` / `TNDBackup.pri` / `Assets\app.ico`) があり `TNDBackup.Cli` が無いことを確かめる → ISCC → `dist\TNDBackup-Setup-<版>.exe`)。**`PublishTrimmed` を使わない** (予約の COM を `dynamic` で呼んでいるため trimming で壊れる)。
+- テストは現在 787 件合格 (統合 29 件を含む、2026-11-02 の修正波 C Part 2 の後の実測)。統合テストは実 `robocopy.exe` を使う (`[Trait("Category","Integration")]`)。
+- 配布物のビルドは `powershell -File installer\build.ps1` だけ (`Directory.Build.props` の `Version` を読み、`dotnet publish src\TNDBackup.App -c Release -r win-x64 --self-contained -p:Platform=x64 -o dist\publish` → 必要なファイル (`TNDBackup.exe` / `TNDBackup.pri` / `Assets\app.ico` と、self-contained の印の `coreclr.dll` / `Microsoft.UI.Xaml.dll` / `Microsoft.WindowsAppRuntime.dll`) があり `TNDBackup.Cli` が無いことを確かめる → ISCC → `dist\TNDBackup-Setup-<版>.exe`)。**`PublishTrimmed` を使わない** (予約の COM を `dynamic` で呼んでいるため trimming で壊れる)。
 - **Windows App SDK は 2.6.4 以上を保つ。** 2.5.1 以前の self-contained では `Microsoft.WindowsAppRuntime.Insights.Resource.dll` が publish に入らず通知の登録が 0x8007007E で失敗した (microsoft/WindowsAppSDK #6071 / #6774)。2.6.4 では同じ条件で成功する (2026-11-02 に 2.5.1 と並べて実機で確認)。以前はランタイムから抜き出した DLL を `Vendor\` に同梱して回避していたが、再配布の根拠が曖昧だったので外した。版を上げるときは、この DLL なしで通知の登録が通ることを `--run` のログ (`toast: 通知の表示を要求しました`) で確かめる。
 - `setup.iss` の `AppMutex` は画面の錠 (`SingleInstance.MutexName`) と画面なしの実行の錠 (`HeadlessLock.MutexName`) の実値。`AppIdentity.Guid` を変えるなら両方とも変わるので、変えない。
 - enum の switch 式は既定の腕 (`_`) を書かずに全部の値を並べる (`Directory.Build.props` で CS8509 をエラー、CS8524 を抑止)。`NotRunReason` / `SkipReason` / `SettingsIssue` に値を足すと、文言 (Headless の `ReportText`) と `StateStore` の書き忘れがビルドで止まる。
