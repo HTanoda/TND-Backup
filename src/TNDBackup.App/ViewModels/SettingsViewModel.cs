@@ -434,8 +434,8 @@ public sealed class SettingsViewModel : ObservableObject
                         message += Environment.NewLine + Environment.NewLine + Strings.Get("Destination_AdoptThisMachine");
                     }
 
-                    if (!await _ui.ConfirmAsync(Strings.Get("Destination_AdoptTitle"), message,
-                            Strings.Get("Destination_AdoptPrimary"), Strings.Get("Dialog_Cancel")))
+                    if (!Confirmed(await _ui.ConfirmAsync(Strings.Get("Destination_AdoptTitle"), message,
+                            Strings.Get("Destination_AdoptPrimary"), Strings.Get("Dialog_Cancel"))))
                     {
                         return;
                     }
@@ -463,8 +463,8 @@ public sealed class SettingsViewModel : ObservableObject
                     var parent = path;
                     var sub = System.IO.Path.Combine(parent, DestinationSetup.SubfolderName);
                     var message = string.Format(CultureInfo.CurrentCulture, Strings.Get("Destination_SubfolderMessage"), parent, sub);
-                    if (!await _ui.ConfirmAsync(Strings.Get("Destination_SubfolderTitle"), message,
-                            Strings.Get("Dialog_Ok"), Strings.Get("Dialog_Cancel")))
+                    if (!Confirmed(await _ui.ConfirmAsync(Strings.Get("Destination_SubfolderTitle"), message,
+                            Strings.Get("Dialog_Ok"), Strings.Get("Dialog_Cancel"))))
                     {
                         return;
                     }
@@ -513,6 +513,21 @@ public sealed class SettingsViewModel : ObservableObject
 
             return;
         }
+    }
+
+    /// <summary>
+    /// 確認のダイアログの答え。主ボタンのときだけ true。出せなかったとき (Failed) は保存先の欄に案内を出す
+    /// (「やめる」と区別できずに無反応に見えないため。理由は UiHost がログに書いた)。
+    /// </summary>
+    private bool Confirmed(DialogChoice choice)
+    {
+        if (choice == DialogChoice.Failed)
+        {
+            DestinationMessage.Show(StatusLevel.Warning,
+                string.Format(CultureInfo.CurrentCulture, Strings.Get("Settings_DialogFailed"), _services.Paths.LogDir));
+        }
+
+        return choice == DialogChoice.Primary;
     }
 
     private void ShowUnreachable(string path)

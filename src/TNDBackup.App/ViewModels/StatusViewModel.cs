@@ -1407,10 +1407,18 @@ public sealed class StatusViewModel : ObservableObject, IDisposable
         var stopped = false;
         try
         {
-            if (!await _ui.ConfirmAsync(
-                    Strings.Get(remnants ? "Status_DeleteRemnants_Title" : "Status_DeleteOrphans_Title"),
-                    message, Strings.Get("Status_Delete_Primary"), Strings.Get("Dialog_Cancel"), destructive: true))
+            var choice = await _ui.ConfirmAsync(
+                Strings.Get(remnants ? "Status_DeleteRemnants_Title" : "Status_DeleteOrphans_Title"),
+                message, Strings.Get("Status_Delete_Primary"), Strings.Get("Dialog_Cancel"), destructive: true);
+            if (choice != DialogChoice.Primary)
             {
+                if (choice == DialogChoice.Failed && !_disposed)
+                {
+                    // ダイアログを出せなかった (理由は UiHost がログに書いた)。何も削除していないことを、無反応にせず案内する。
+                    CleanupMessage.Show(StatusLevel.Warning,
+                        string.Format(CultureInfo.CurrentCulture, Strings.Get("Status_DialogFailed"), _services.Paths.LogDir));
+                }
+
                 return;
             }
 

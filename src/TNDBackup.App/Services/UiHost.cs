@@ -17,10 +17,11 @@ public interface IUiHost
     Task<PickOutcome> PickFolderAsync();
 
     /// <summary>
-    /// 確認のダイアログ。主ボタンが押されたときだけ true。出せなかったときも false (ログに残す)。
+    /// 確認のダイアログ。主ボタンなら Primary、閉じる (やめる) なら Close。出せなかったときは Failed (ログに残す。呼び出し側が
+    /// 「出せなかった」と案内する。やめると同じく何もしない)。Secondary は返さない。
     /// destructive のときは既定のボタン (Enter) を「やめる」側にする (削除の確認)。
     /// </summary>
-    Task<bool> ConfirmAsync(string title, string message, string primaryText, string closeText, bool destructive = false);
+    Task<DialogChoice> ConfirmAsync(string title, string message, string primaryText, string closeText, bool destructive = false);
 
     /// <summary>
     /// 3 択のダイアログ (主 / 副 / 閉じる)。既定のボタン (Enter) は「閉じる」(やめる側)。
@@ -62,7 +63,7 @@ internal sealed class UiHost(Window window, ThemeService theme, ILogger log) : I
         }
     }
 
-    public async Task<bool> ConfirmAsync(string title, string message, string primaryText, string closeText, bool destructive = false)
+    public async Task<DialogChoice> ConfirmAsync(string title, string message, string primaryText, string closeText, bool destructive = false)
     {
         try
         {
@@ -77,13 +78,13 @@ internal sealed class UiHost(Window window, ThemeService theme, ILogger log) : I
                 CloseButtonText = closeText,
                 DefaultButton = destructive ? ContentDialogButton.Close : ContentDialogButton.Primary,
             };
-            return await dialog.ShowAsync() == ContentDialogResult.Primary;
+            return await dialog.ShowAsync() == ContentDialogResult.Primary ? DialogChoice.Primary : DialogChoice.Close;
         }
         catch (Exception ex)
         {
-            // 別のダイアログが開いているなど。確かめられなかったので「やめる」と同じ扱いにする (何も書き込まない)。
+            // 別のダイアログが開いているなど。確かめられなかったので何も書き込まない。呼び出し側が「出せなかった」と案内する。
             log.Warn(Module, $"確認のダイアログを出せませんでした: {ex.GetType().Name}: {ex.Message}");
-            return false;
+            return DialogChoice.Failed;
         }
     }
 

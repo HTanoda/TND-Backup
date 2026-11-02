@@ -892,4 +892,10 @@
   <data name="Restore_DestinationChanged" xml:space="preserve">
     <value>保存先を確かめ直せなかったため、元の場所に戻しませんでした。一覧を読み直してからもう一度お試しください。</value>
   </data>
+  <data name="Status_DialogFailed" xml:space="preserve">
+    <value>確認の画面を出せなかったため、何も削除していません。もう一度お試しください。詳細はログ ({0}) を確認してください。</value>
+  </data>
+  <data name="Settings_DialogFailed" xml:space="preserve">
+    <value>確認の画面を出せなかったため、保存先を変えていません。もう一度お試しください。詳細はログ ({0}) を確認してください。</value>
+  </data>
 </root>
