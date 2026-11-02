@@ -721,6 +721,18 @@
   <data name="Restore_TargetFilter.Header" xml:space="preserve">
     <value>対象</value>
   </data>
+  <data name="Restore_Machine.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>PC 名</value>
+  </data>
+  <data name="Restore_Search.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>検索</value>
+  </data>
+  <data name="Restore_VersionFilter.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>版</value>
+  </data>
+  <data name="Restore_TargetFilter.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>対象</value>
+  </data>
   <data name="Restore_ScanCancel.Content" xml:space="preserve">
     <value>中止</value>
   </data>

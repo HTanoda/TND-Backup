@@ -12,6 +12,10 @@
         一覧が無限の高さで測られて仮想化が効かなくなる)。
         操作と結果は外側の Grid の Auto の行に置く: Auto の行は * の行より先に測られるので、窓が低くても (1366x768・150% など)
         最下段のボタンと結果の InfoBar は窓の下端に必ず見える。足りない分は上の * の行 (一覧) が縮んで受け持つ。
+        窓が低いとき (論理 700 未満。1366x768・150% の作業領域は論理約 910x464) は、Compact の状態で上の部分を詰める:
+        余白と行間を縮め、ページの見出しを隠し (左のナビで復元の画面と分かる)、走査元のカードを 1 行にし (PC 名の行は隠す。
+        別の保存先の PC 名の選択だけは 2 行目に残る)、絞り込みの見出しを隠す (読み上げの名前は AutomationProperties.Name で残す)、
+        一覧の見出しと件数の行の上下の余白を縮める。InfoBar を開いた状態でも一覧が 3 行以上見えることを狙う。
         列の幅は見出しと行で同じ値を使う (ColumnDefinition を揃える)。
     -->
     <Page.Resources>
@@ -35,14 +39,74 @@
         </Style>
     </Page.Resources>
 
-    <Grid Padding="40,28,40,24" RowSpacing="16">
+    <Grid
+        x:Name="PageRoot"
+        Padding="40,28,40,24"
+        RowSpacing="16">
         <Grid.RowDefinitions>
             <RowDefinition Height="*" />
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
+        <!--
+            窓の高さで 2 つの状態を切り替える (幅は変えない)。Normal は既定の見た目 (下の各要素の値そのもの)。
+            Compact の値は、窓が論理 910x464 で結果の InfoBar が開いていても一覧が 3 行 (行の MinHeight 36) 以上見えるように決めた。
+            状態の切り替えは配置だけで、動きは付けない (窓の大きさを変える操作にそのまま追従させる)。
+        -->
+        <VisualStateManager.VisualStateGroups>
+            <VisualStateGroup x:Name="HeightStates">
+                <VisualState x:Name="Normal">
+                    <VisualState.StateTriggers>
+                        <AdaptiveTrigger MinWindowHeight="700" />
+                    </VisualState.StateTriggers>
+                </VisualState>
+                <VisualState x:Name="Compact">
+                    <VisualState.StateTriggers>
+                        <AdaptiveTrigger MinWindowHeight="0" />
+                    </VisualState.StateTriggers>
+                    <VisualState.Setters>
+                        <Setter Target="PageRoot.Padding" Value="24,8,24,12" />
+                        <Setter Target="PageRoot.RowSpacing" Value="8" />
+                        <Setter Target="UpperGrid.RowSpacing" Value="8" />
+                        <Setter Target="PageTitle.Visibility" Value="Collapsed" />
+
+                        <!--
+                            走査元のカードを 1 行に: 見出しとパスを横に並べ、PC 名の行は隠す。別の保存先の PC 名の選択だけは
+                            2 行目に残す (右のボタンが 3 つになり、同じ行には選択とパスの幅が残らないため)。
+                        -->
+                        <Setter Target="SourceCard.Padding" Value="16,8,16,8" />
+                        <Setter Target="SourceIcon.VerticalAlignment" Value="Center" />
+                        <Setter Target="SourceButtons.VerticalAlignment" Value="Center" />
+                        <Setter Target="SourceInfo.VerticalAlignment" Value="Center" />
+                        <Setter Target="SourceTitle.(Grid.ColumnSpan)" Value="1" />
+                        <Setter Target="SourceTitle.VerticalAlignment" Value="Center" />
+                        <Setter Target="SourceTitle.TextWrapping" Value="NoWrap" />
+                        <Setter Target="SourcePath.(Grid.Row)" Value="0" />
+                        <Setter Target="SourcePath.(Grid.Column)" Value="1" />
+                        <Setter Target="SourcePath.(Grid.ColumnSpan)" Value="1" />
+                        <Setter Target="SourcePath.VerticalAlignment" Value="Center" />
+                        <Setter Target="SourcePath.Margin" Value="0" />
+                        <Setter Target="SourcePath.TextWrapping" Value="NoWrap" />
+                        <Setter Target="SourcePath.TextTrimming" Value="CharacterEllipsis" />
+                        <Setter Target="SourceMachineHost.Visibility" Value="Collapsed" />
+                        <Setter Target="MachineCombo.Margin" Value="0,4,0,0" />
+                        <Setter Target="MachineCombo.Header" Value="{x:Null}" />
+
+                        <!-- 絞り込みの見出しを隠す (検索欄には薄い字の例が、版と対象には選んだ値が出ている)。 -->
+                        <Setter Target="SearchBox.Header" Value="{x:Null}" />
+                        <Setter Target="VersionCombo.Header" Value="{x:Null}" />
+                        <Setter Target="TargetCombo.Header" Value="{x:Null}" />
+
+                        <Setter Target="ListHeader.Padding" Value="16,6,28,6" />
+                        <Setter Target="ListFooter.Padding" Value="16,4,16,4" />
+                        <Setter Target="BottomPanel.Spacing" Value="8" />
+                    </VisualState.Setters>
+                </VisualState>
+            </VisualStateGroup>
+        </VisualStateManager.VisualStateGroups>
+
         <!-- 上の部分 (見出しから一覧まで)。窓が低いときは一覧の行が縮む。 -->
-        <Grid RowSpacing="16">
+        <Grid x:Name="UpperGrid" RowSpacing="16">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
@@ -52,12 +116,16 @@
             </Grid.RowDefinitions>
 
             <TextBlock
+                x:Name="PageTitle"
                 x:Uid="Restore_Title"
                 AutomationProperties.HeadingLevel="Level1"
                 Style="{StaticResource TitleTextBlockStyle}" />
 
             <!-- 走査元 -->
-            <Border Grid.Row="1" Style="{StaticResource SettingsCardStyle}">
+            <Border
+                x:Name="SourceCard"
+                Grid.Row="1"
+                Style="{StaticResource SettingsCardStyle}">
                 <Grid ColumnSpacing="16">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto" />
@@ -65,34 +133,76 @@
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
                     <FontIcon
+                        x:Name="SourceIcon"
                         VerticalAlignment="Top"
                         AutomationProperties.AccessibilityView="Raw"
                         FontSize="20"
                         Glyph="&#xEDA2;" />
-                    <StackPanel Grid.Column="1" Spacing="4">
+                    <!--
+                        Normal は縦に 4 行 (見出し・パス・PC 名・PC 名の選択)。Compact は見出しとパスを 1 行目に横に並べ、
+                        PC 名の行を隠す (上の状態を参照)。行の間は RowSpacing ではなく各要素の上の余白で空ける
+                        (隠れた行の分の間隔を残さないため)。
+                    -->
+                    <Grid
+                        x:Name="SourceInfo"
+                        Grid.Column="1"
+                        ColumnSpacing="12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
                         <TextBlock
+                            x:Name="SourceTitle"
+                            Grid.ColumnSpan="3"
                             Style="{StaticResource BodyStrongTextBlockStyle}"
                             Text="{x:Bind ViewModel.SourceTitleText, Mode=OneWay}"
                             TextWrapping="Wrap" />
                         <TextBlock
+                            x:Name="SourcePath"
+                            Grid.Row="1"
+                            Grid.ColumnSpan="3"
+                            MinWidth="0"
+                            Margin="0,4,0,0"
                             IsTextSelectionEnabled="True"
                             Text="{x:Bind ViewModel.SourcePathText, Mode=OneWay}"
-                            TextWrapping="Wrap" />
-                        <TextBlock
-                            Style="{StaticResource SettingsDetailStyle}"
-                            Text="{x:Bind ViewModel.MachineText, Mode=OneWay}"
                             TextWrapping="Wrap"
-                            Visibility="{x:Bind ViewModel.IsSettingsSource, Mode=OneWay}" />
+                            ToolTipService.ToolTip="{x:Bind ViewModel.SourcePathText, Mode=OneWay}" />
+                        <!--
+                            Compact で隠すのは外側の枠 (中の文の Visibility は x:Bind が設定するので、状態の Setter で
+                            同じプロパティを上書きしても、次の通知で x:Bind に戻されることがある)。
+                        -->
+                        <Border
+                            x:Name="SourceMachineHost"
+                            Grid.Row="2"
+                            Grid.ColumnSpan="3">
+                            <TextBlock
+                                Margin="0,4,0,0"
+                                Style="{StaticResource SettingsDetailStyle}"
+                                Text="{x:Bind ViewModel.MachineText, Mode=OneWay}"
+                                TextWrapping="Wrap"
+                                Visibility="{x:Bind ViewModel.IsSettingsSource, Mode=OneWay}" />
+                        </Border>
                         <ComboBox
+                            x:Name="MachineCombo"
                             x:Uid="Restore_Machine"
+                            Grid.Row="3"
+                            Grid.ColumnSpan="3"
                             MinWidth="220"
-                            Margin="0,4,0,0"
+                            Margin="0,8,0,0"
                             IsEnabled="{x:Bind ViewModel.CanChangeSource, Mode=OneWay}"
                             ItemsSource="{x:Bind ViewModel.MachineNames, Mode=OneWay}"
                             SelectedIndex="{x:Bind ViewModel.MachineIndex, Mode=TwoWay}"
                             Visibility="{x:Bind ViewModel.IsOtherSource, Mode=OneWay}" />
-                    </StackPanel>
+                    </Grid>
                     <StackPanel
+                        x:Name="SourceButtons"
                         Grid.Column="2"
                         VerticalAlignment="Top"
                         Orientation="Horizontal"
@@ -122,10 +232,12 @@
                     <ColumnDefinition Width="200" />
                 </Grid.ColumnDefinitions>
                 <TextBox
+                    x:Name="SearchBox"
                     x:Uid="Restore_Search"
                     IsEnabled="{x:Bind ViewModel.CanFilter, Mode=OneWay}"
                     Text="{x:Bind ViewModel.SearchText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
                 <ComboBox
+                    x:Name="VersionCombo"
                     x:Uid="Restore_VersionFilter"
                     Grid.Column="1"
                     HorizontalAlignment="Stretch"
@@ -133,6 +245,7 @@
                     ItemsSource="{x:Bind ViewModel.VersionLabels, Mode=OneWay}"
                     SelectedIndex="{x:Bind ViewModel.VersionIndex, Mode=TwoWay}" />
                 <ComboBox
+                    x:Name="TargetCombo"
                     x:Uid="Restore_TargetFilter"
                     Grid.Column="2"
                     HorizontalAlignment="Stretch"
@@ -184,6 +297,7 @@
                     </Grid.RowDefinitions>
 
                     <Grid
+                        x:Name="ListHeader"
                         Padding="16,10,28,10"
                         BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                         BorderThickness="0,0,0,1"
@@ -285,6 +399,7 @@
                         Visibility="{x:Bind ViewModel.ShowEmpty, Mode=OneWay}" />
 
                     <Grid
+                        x:Name="ListFooter"
                         Grid.Row="2"
                         Padding="16,8,16,8"
                         BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
@@ -308,7 +423,10 @@
         </Grid>
 
         <!-- 操作と結果 (外側の Auto の行。窓が低くても下端に見える) -->
-        <StackPanel Grid.Row="1" Spacing="12">
+        <StackPanel
+            x:Name="BottomPanel"
+            Grid.Row="1"
+            Spacing="12">
             <Grid ColumnSpacing="12" Visibility="{x:Bind ViewModel.IsRestoring, Mode=OneWay}">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
