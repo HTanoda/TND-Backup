@@ -777,7 +777,7 @@ public sealed class StatusViewModel : ObservableObject, IDisposable
 
         // 保存先の確認は対象から外れた複製も調べ直す (今の設定の世代で)。除外の残りは世代が変わっていれば捨てる。
         _ = RefreshDestinationAsync();
-        _ = DiscardStaleRemnantsAsync();
+        DiscardStaleRemnants();
     }
 
     /// <summary>
@@ -890,13 +890,18 @@ public sealed class StatusViewModel : ObservableObject, IDisposable
             RebuildSourceRows();
         }
 
-        // 設定が保存し直された回数を数える。保存されなかった操作 (同じ値の書き戻しや失敗) でも知らせは来るので、
-        // Current が替わったときだけ数える (削除の直前の照合と、候補の入れ替えに使う)。
-        var saved = string.IsNullOrEmpty(e.PropertyName) && !ReferenceEquals(_lastSettings, _settings.Current);
-        if (saved)
+        // 整理の候補に関わる保存の回数を数える。保存されなかった操作 (同じ値の書き戻しや失敗) でも知らせは来るので、
+        // Current が替わったときだけ見る。さらに、世代 (保存先・対象・除外) が変わった保存だけを数える: 配色・保持日数・通知の
+        // 保存では候補を捨てず、保存先の確認と退避の容量の数え直しもしない (削除の直前の照合と、候補の入れ替えに使う)。
+        var saved = false;
+        if (string.IsNullOrEmpty(e.PropertyName) && !ReferenceEquals(_lastSettings, _settings.Current))
         {
+            saved = _lastSettings is null || StatusPageRules.CleanupAffecting(_lastSettings, _settings.Current);
             _lastSettings = _settings.Current;
-            _settingsVersion++;
+            if (saved)
+            {
+                _settingsVersion++;
+            }
         }
 
         // 保存先が変わったら確かめ直す (初回の案内で保存先を選んだときなど)。
@@ -918,47 +923,18 @@ public sealed class StatusViewModel : ObservableObject, IDisposable
 
     // ---- 整理の候補の世代 ----
 
-    /// <summary>settings の世代 (設定ファイルの最終更新時刻を読むので、バックグラウンドで呼ぶ)。</summary>
-    private string GenerationOf(BackupSettings settings)
-        => StatusPageRules.CleanupGeneration(settings, SettingsWriteTime(_services.Paths.SettingsPath));
-
-    /// <summary>設定ファイルの最終更新時刻 (UTC)。見に行けなければ null (世代には「分からない」として入る)。</summary>
-    private static DateTime? SettingsWriteTime(string path)
-    {
-        try
-        {
-            return File.GetLastWriteTimeUtc(path);
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
-        {
-            return null;
-        }
-    }
+    /// <summary>settings の世代 (ファイルは読まない。画面の設定だけから決まる)。</summary>
+    private static string GenerationOf(BackupSettings settings) => StatusPageRules.CleanupGeneration(settings);
 
     /// <summary>状態が変わったあと (ApplyState): 今の設定の世代と、除外の残りを調べた世代が違えば捨てる。</summary>
-    private async Task DiscardStaleRemnantsAsync()
+    private void DiscardStaleRemnants()
     {
-        if (_remnantGeneration is null)
+        if (_remnantGeneration is null || _disposed || _isCleanupBusy)
         {
             return;
         }
 
-        string current;
-        try
-        {
-            var settings = _settings.Current;
-            current = await Task.Run(() => GenerationOf(settings));
-        }
-        catch (Exception ex)
-        {
-            _services.Log.Warn(Module, $"設定の世代を確かめられませんでした: {ex.GetType().Name}: {ex.Message}");
-            return;
-        }
-
-        if (!_disposed && !_isCleanupBusy)
-        {
-            DiscardRemnantsIfStale(byVersion: false, current);
-        }
+        DiscardRemnantsIfStale(byVersion: false, GenerationOf(_settings.Current));
     }
 
     /// <summary>
@@ -1459,18 +1435,9 @@ public sealed class StatusViewModel : ObservableObject, IDisposable
                 return;
             }
 
-            // 削除の直前に、候補が今の設定のものかを照合する (対象・除外・保存先・設定ファイルの更新時刻)。
-            string? currentGeneration;
-            try
-            {
-                var settingsNow = _settings.Current;
-                currentGeneration = await Task.Run(() => GenerationOf(settingsNow));
-            }
-            catch (Exception ex)
-            {
-                _services.Log.Warn(Module, $"設定の世代を確かめられませんでした: {ex.GetType().Name}: {ex.Message}");
-                currentGeneration = null;
-            }
+            // 削除の直前に、候補が今の設定のものかを照合する: 世代 (保存先・対象・除外)、版 (世代が変わる保存の回数)、
+            // 設定の参照 (ダイアログの間の保存)。世代はファイルを読まずに決まるので、ここで待たない (閉じられた後に進まない)。
+            var currentGeneration = GenerationOf(_settings.Current);
 
             if (candidateGeneration is null || currentGeneration != candidateGeneration
                 || candidateVersion != _settingsVersion || !ReferenceEquals(settingsAtStart, _settings.Current))

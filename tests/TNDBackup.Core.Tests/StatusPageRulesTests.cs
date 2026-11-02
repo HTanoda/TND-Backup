@@ -307,35 +307,56 @@ public class StatusPageRulesTests
     public void CleanupGeneration_is_stable_for_the_same_settings_and_ignores_source_order_and_unrelated_items()
     {
         var s = CleanupSettings();
-        var t = new DateTime(2026, 11, 1, 3, 0, 0, DateTimeKind.Utc);
-        var g = StatusPageRules.CleanupGeneration(s, t);
+        var g = StatusPageRules.CleanupGeneration(s);
 
-        Assert.Equal(g, StatusPageRules.CleanupGeneration(s with { Sources = s.Sources.Reverse().ToList() }, t));
-        Assert.Equal(g, StatusPageRules.CleanupGeneration(s with { Theme = "dark", RetentionDays = 7 }, t));
+        Assert.Equal(g, StatusPageRules.CleanupGeneration(s with { Sources = s.Sources.Reverse().ToList() }));
+        Assert.Equal(g, StatusPageRules.CleanupGeneration(s with { Theme = "dark", RetentionDays = 7 }));
+        Assert.Equal(g, StatusPageRules.CleanupGeneration(s with { Theme = "light" }));
     }
 
     [Fact]
-    public void CleanupGeneration_changes_with_destination_sources_exclusions_and_file_time()
+    public void CleanupGeneration_changes_with_destination_sources_and_exclusions()
     {
         var s = CleanupSettings();
-        var t = new DateTime(2026, 11, 1, 3, 0, 0, DateTimeKind.Utc);
-        var g = StatusPageRules.CleanupGeneration(s, t);
+        var g = StatusPageRules.CleanupGeneration(s);
         var docs = s.Sources[0];
 
         string[] changed =
         [
-            StatusPageRules.CleanupGeneration(s with { Destination = new DestinationSettings(@"F:\Backup", Guid.NewGuid()) }, t),
-            StatusPageRules.CleanupGeneration(s with { Sources = [s.Sources[0]] }, t),
-            StatusPageRules.CleanupGeneration(s with { Sources = [docs with { DisplayName = "Docs2" }, s.Sources[1]] }, t),
-            StatusPageRules.CleanupGeneration(s with { Sources = [docs with { Path = @"C:\Docs2" }, s.Sources[1]] }, t),
-            StatusPageRules.CleanupGeneration(s with { Sources = [docs with { ExcludeDirNames = [] }, s.Sources[1]] }, t),
-            StatusPageRules.CleanupGeneration(s with { Sources = [docs with { ExcludePaths = [] }, s.Sources[1]] }, t),
-            StatusPageRules.CleanupGeneration(s, t.AddSeconds(1)),
-            StatusPageRules.CleanupGeneration(s, null),
+            StatusPageRules.CleanupGeneration(s with { Destination = new DestinationSettings(@"F:\Backup", Guid.NewGuid()) }),
+            StatusPageRules.CleanupGeneration(s with { Sources = [s.Sources[0]] }),
+            StatusPageRules.CleanupGeneration(s with { Sources = [docs with { DisplayName = "Docs2" }, s.Sources[1]] }),
+            StatusPageRules.CleanupGeneration(s with { Sources = [docs with { Path = @"C:\Docs2" }, s.Sources[1]] }),
+            StatusPageRules.CleanupGeneration(s with { Sources = [docs with { ExcludeDirNames = [] }, s.Sources[1]] }),
+            StatusPageRules.CleanupGeneration(s with { Sources = [docs with { ExcludePaths = [] }, s.Sources[1]] }),
         ];
 
         Assert.All(changed, c => Assert.NotEqual(g, c));
         Assert.Equal(changed.Length, changed.Distinct().Count());
+    }
+
+    [Fact]
+    public void CleanupAffecting_ignores_saves_of_theme_retention_and_notifications()
+    {
+        var s = CleanupSettings();
+        Assert.False(StatusPageRules.CleanupAffecting(s, s with { Theme = "dark" }));
+        Assert.False(StatusPageRules.CleanupAffecting(s, s with { RetentionDays = 7 }));
+        Assert.False(StatusPageRules.CleanupAffecting(s,
+            s with { Notifications = BackupSettings.Default.Notifications with { OnFailure = false, OnDestinationMissingDays = 9 } }));
+        Assert.False(StatusPageRules.CleanupAffecting(s, s with { Sources = s.Sources.Reverse().ToList() }));
+        Assert.False(StatusPageRules.CleanupAffecting(s, s with { Sources = [s.Sources[0] with { Enabled = false }, s.Sources[1]] }));
+    }
+
+    [Fact]
+    public void CleanupAffecting_is_true_when_destination_sources_or_exclusions_change()
+    {
+        var s = CleanupSettings();
+        var docs = s.Sources[0];
+        Assert.True(StatusPageRules.CleanupAffecting(s, s with { Destination = new DestinationSettings(@"F:\Backup", Guid.NewGuid()) }));
+        Assert.True(StatusPageRules.CleanupAffecting(s, s with { Sources = [s.Sources[0]] }));
+        Assert.True(StatusPageRules.CleanupAffecting(s, s with { Sources = [docs with { ExcludeDirNames = ["bin"] }, s.Sources[1]] }));
+        Assert.True(StatusPageRules.CleanupAffecting(s, s with { Sources = [docs with { ExcludePaths = [] }, s.Sources[1]] }));
+        Assert.True(StatusPageRules.CleanupAffecting(s, s with { Sources = [docs with { DisplayName = "Docs2" }, s.Sources[1]] }));
     }
 
     // ---- 除外の残りの欄 ----

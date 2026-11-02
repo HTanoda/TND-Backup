@@ -257,18 +257,17 @@ public static class StatusPageRules
 
     /// <summary>
     /// 整理の候補 (対象から外れた複製・除外の残り) を調べたときの設定の世代。保存先のパス、対象 (表示名・元のパス・除外の名前と
-    /// パス。対象の並びは問わない)、設定ファイルの最終更新時刻 (UTC。分からなければ null) から作る。
+    /// パス。対象の並びは問わない) から作る。配色・保持日数・通知・対象の有効/無効は含めない (候補の探し方に関わらない)。
+    /// 設定ファイルの更新時刻も含めない: 画面の候補は常に画面の設定 (SettingsViewModel.Current) から作り、画面の中の保存は
+    /// 版と参照で捕まえている (時刻を含めると、配色を保存しただけで候補が捨てられ、削除も断られる)。
     /// 候補を調べた世代と今の世代が違えば、候補はもう今の設定のものではない (捨てて調べ直す。削除もしない)。
     /// 大文字小文字は区別する (表示名の綴りの変更でも調べ直す側に倒す)。
     /// </summary>
-    public static string CleanupGeneration(BackupSettings settings, DateTime? settingsWriteTimeUtc)
+    public static string CleanupGeneration(BackupSettings settings)
     {
         ArgumentNullException.ThrowIfNull(settings);
         var text = new System.Text.StringBuilder();
         text.Append("dest\u001f").Append(settings.Destination?.Path ?? "\u0000").Append('\u001e');
-        text.Append("time\u001f").Append(settingsWriteTimeUtc is { } t
-            ? t.Ticks.ToString(CultureInfo.InvariantCulture)
-            : "?").Append('\u001e');
         var sources = (settings.Sources ?? [])
             .Where(s => s is not null)
             .Select(s => string.Join('\u001f',
@@ -283,6 +282,13 @@ public static class StatusPageRules
         var hash = System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(text.ToString()));
         return Convert.ToHexString(hash);
     }
+
+    /// <summary>
+    /// 設定の保存 (before → after) が整理の候補に関わるか (世代が変わったか)。関わらない保存 (配色・保持日数・通知など) では、
+    /// 状態の画面は候補を捨てず、保存先の確認と退避の容量の数え直しもしない。
+    /// </summary>
+    public static bool CleanupAffecting(BackupSettings before, BackupSettings after)
+        => CleanupGeneration(before) != CleanupGeneration(after);
 
     // ---- 除外の残りの走査の結果 ----
 
