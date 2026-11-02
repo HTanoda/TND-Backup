@@ -188,6 +188,33 @@ public class RestoreCatalogTests
         }
     }
 
+    /// <summary>
+    /// PC 名フォルダーそのものがジャンクションなら、その先 (保存先の外) を一覧に混ぜず、空も返さずに IOException
+    /// (BackupRunner.CanPurgeDeleted と SourcePipeline.FindChainProblem が MachineRoot に課す規則と同じ)。
+    /// </summary>
+    [Fact]
+    public async Task Scan_MachineRootIsJunction_Throws_AndListsNothingOutside()
+    {
+        var dest = TestDir.New();
+        var outside = TestDir.New();
+        Write(Path.Combine(outside, "Documents", "outside.txt"));
+        var layout = new DestinationLayout(dest, "PC-A");
+        var machine = Path.Combine(dest, "PC-A");
+        Junction.Create(machine, outside);
+        try
+        {
+            var e = await Assert.ThrowsAsync<IOException>(
+                () => new RestoreCatalog(new NullLogger()).ScanAsync(layout, null, CancellationToken.None));
+            Assert.Contains("再解析ポイント", e.Message);
+            Assert.Contains(machine, e.Message);
+        }
+        finally
+        {
+            Junction.Remove(machine);
+        }
+        Assert.True(File.Exists(Path.Combine(outside, "Documents", "outside.txt")));
+    }
+
     [Fact]
     public async Task Scan_MissingMachineRoot_IsEmpty()
     {

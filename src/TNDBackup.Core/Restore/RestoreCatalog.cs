@@ -13,7 +13,7 @@ public sealed record ScanProgress(int Entries, string CurrentRoot);
 /// 復元の一覧。保存先の自分の PC 名フォルダーを歩いて、現在の複製と退避された旧版のファイルを全部挙げる。読み取りだけを行う。
 /// MachineRoot 直下: _deleted と . で始まる名前以外のフォルダー = 現在の複製 (表示名 = フォルダー名)。
 /// _deleted\yyyyMMdd\&lt;表示名&gt; = その日に退避された旧版。. で始まる名前は黙って除き、日付として読めないフォルダーは Warn して飛ばす。
-/// MachineRoot と _deleted の直下を一覧できない (アクセス拒否など) ときは例外のまま出す。
+/// MachineRoot と _deleted の直下を一覧できない (アクセス拒否など) ときは例外のまま出す。MachineRoot そのものが実リンクなら IOException。
 /// ジャンクション等の実リンク (FolderSizeEstimator.IsRealLink) のフォルダーには入らない (保存先の外を一覧に混ぜない)。
 /// 実リンクのファイル (シンボリックリンク) も挙げない (復元するとリンクの先を読む。概算の FolderSizeEstimator と同じ扱い)。
 /// </summary>
@@ -56,6 +56,7 @@ public sealed class RestoreCatalog
     /// layout.MachineRoot を歩いて一覧を返す。歩く処理はスレッドプールで行う (UI のスレッドを止めない)。
     /// MachineRoot (または保存先) が無いとき (DirectoryNotFound / FileNotFound) は空。それ以外の例外はそのまま投げる。
     /// </summary>
+    /// <exception cref="IOException">MachineRoot そのものが実リンク (ジャンクションなど)。ほかに、見に行けないときの元の例外。</exception>
     /// <exception cref="OperationCanceledException">ct が取り消されたとき。</exception>
     public Task<IReadOnlyList<RestoreEntry>> ScanAsync(DestinationLayout layout, IProgress<ScanProgress>? progress, CancellationToken ct)
     {
@@ -77,6 +78,11 @@ public sealed class RestoreCatalog
         {
             return [];
         }
+
+        // PC 名フォルダーそのものが実リンクなら、その先 (保存先の外) を一覧に混ぜない。空も返さない (「旧版が無い」に見えるため)。
+        // BackupRunner.CanPurgeDeleted と SourcePipeline.FindChainProblem が MachineRoot に課している規則と同じ。
+        if (_isRealLink(new DirectoryInfo(machineRoot)))
+            throw new IOException($"保存先の PC 名フォルダーが再解析ポイント (ジャンクションなど) です: {StripPrefix(machineRoot)}");
 
         var walk = new Walk(progress, ct, StripPrefix(machineRoot));
 
