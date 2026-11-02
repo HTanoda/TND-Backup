@@ -1285,41 +1285,36 @@ public sealed class StatusViewModel : ObservableObject, IDisposable
             {
                 // 候補には、調べ始めたときの設定の世代を結び付ける (削除の直前に照合する)。
                 var gen = GenerationOf(settings);
-                var all = new List<string>();
-                var skippedSources = 0;
+
+                // 対象ごとの結果を集め、数え方 (確かめきれなかった対象を対象ごとに 1 と数える) は Rules に任せる。
+                // null = その対象を調べられなかった。
+                var perSource = new List<RemnantScan?>();
                 foreach (var source in sources)
                 {
                     ct.ThrowIfCancellationRequested();
                     try
                     {
                         var mirror = layout.MirrorPath(source.DisplayName);
-                        var scan = _cleanup.FindExcludedRemnants(
-                            source.Path, mirror, source.ExcludeDirNames ?? [], source.ExcludePaths ?? [], ct);
-                        all.AddRange(scan.Paths);
-
-                        // Unverified は一覧できなかった「フォルダー」の数。画面が言うのは「確かめきれなかった対象」の数なので、
-                        // 対象ごとに 1 と数える (フォルダーの数を足すと、利用者が見に行く場所の数と合わない)。
-                        if (scan.Unverified > 0)
-                        {
-                            skippedSources++;
-                        }
+                        perSource.Add(_cleanup.FindExcludedRemnants(
+                            source.Path, mirror, source.ExcludeDirNames ?? [], source.ExcludePaths ?? [], ct));
                     }
                     catch (ArgumentException e)
                     {
                         // 表示名をフォルダー名に使えない・元のパスが完全でない対象 (実行でも飛ばされる)。この対象は確かめていない。
                         _services.Log.Warn(Module, $"除外の残りを確かめられない対象を飛ばしました: {source.DisplayName}: {e.Message}");
-                        skippedSources++;
+                        perSource.Add(null);
                     }
                     catch (Exception e) when (e is IOException or UnauthorizedAccessException)
                     {
                         // 複製のフォルダーそのものを見に行けなかった (Core は「無い」と言わずに投げる)。この対象だけを
                         // 「確かめられなかった」に数え、ほかの対象は続けて調べる。
                         _services.Log.Warn(Module, $"除外の残りを確かめられませんでした: {source.DisplayName}: {e.GetType().Name}: {e.Message}");
-                        skippedSources++;
+                        perSource.Add(null);
                     }
                 }
 
-                return ((IReadOnlyList<string>)all, skippedSources, gen);
+                var tally = StatusPageRules.CountRemnantScan(perSource);
+                return (tally.Paths, tally.UncheckedSources, gen);
             }, ct);
         }
         catch (OperationCanceledException)

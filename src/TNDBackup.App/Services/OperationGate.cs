@@ -29,9 +29,6 @@ public sealed class OperationGate
     /// <summary>Busy が変わった (ボタンの押せる・押せないを合わせ直す)。</summary>
     public event EventHandler? Changed;
 
-    /// <summary>kind を始めてよいか (ほかの操作が進んでいない)。</summary>
-    public bool CanEnter(OperationKind kind) => Busy == OperationKind.None || Busy == kind;
-
     /// <summary>何も進んでいなければ kind を取って true。進んでいれば何もせず false (待たない)。</summary>
     public bool TryEnter(OperationKind kind)
     {

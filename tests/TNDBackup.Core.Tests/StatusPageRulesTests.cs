@@ -107,16 +107,24 @@ public class StatusPageRulesTests
         Assert.True(missing.Count == 0, "ja に無いキー: " + string.Join(", ", missing));
     }
 
-    /// <summary>除外の残りの欄の、文を出すすべての場合。</summary>
+    /// <summary>
+    /// 除外の残りの欄のすべての場合: <see cref="RemnantScanState"/> の全値 × (見つかった数, 確かめられなかった対象の数) の代表の組。
+    /// 手書きの一覧にしない (状態やキーを足したときに、ここへの足し忘れで FormatArgs の腕の抜けを見逃さないため)。
+    /// 件数は 4 と 2 (文に入ったことを見分けるため、ほかの数字と重ならない値)。
+    /// </summary>
     static IEnumerable<StatusPageRules.RemnantSummary> RemnantCases() =>
-    [
-        StatusPageRules.DescribeRemnants(RemnantScanState.Stale, 0, 0),
-        StatusPageRules.DescribeRemnants(RemnantScanState.Failed, 0, 0),
-        StatusPageRules.DescribeRemnants(RemnantScanState.Done, 0, 0),
-        StatusPageRules.DescribeRemnants(RemnantScanState.Done, 4, 0),
-        StatusPageRules.DescribeRemnants(RemnantScanState.Done, 0, 2),
-        StatusPageRules.DescribeRemnants(RemnantScanState.Done, 4, 2),
-    ];
+        from state in Enum.GetValues<RemnantScanState>()
+        from counts in new[] { (Found: 0, Unchecked: 0), (Found: 4, Unchecked: 0), (Found: 0, Unchecked: 2), (Found: 4, Unchecked: 2) }
+        select StatusPageRules.DescribeRemnants(state, counts.Found, counts.Unchecked);
+
+    [Fact]
+    public void RemnantCases_cover_every_key_DescribeRemnants_returns()
+    {
+        // 列挙が狭まっていないこと (文を出す 6 つのキーと、何も出さない null)。
+        var keys = RemnantCases().Select(c => c.Key).Distinct().ToHashSet();
+        Assert.Equal(7, keys.Count);
+        Assert.Contains(null, keys);
+    }
 
     /// <summary>ja の文の {n} の数 (いちばん大きい番号 + 1)。</summary>
     static int PlaceholderCount(string text)
@@ -130,7 +138,14 @@ public class StatusPageRulesTests
         const string log = @"C:\LOGDIR";
         foreach (var summary in RemnantCases())
         {
-            var text = JaValue(summary.Key!);
+            if (summary.Key is null)
+            {
+                // 何も出さない (まだ調べていない)。引数も無い。
+                Assert.Empty(summary.FormatArgs(log));
+                continue;
+            }
+
+            var text = JaValue(summary.Key);
             var args = summary.FormatArgs(log);
             Assert.True(args.Length == PlaceholderCount(text), $"{summary.Key}: 引数 {args.Length} 個、文の {{n}} {PlaceholderCount(text)} 個");
             var formatted = string.Format(CultureInfo.InvariantCulture, text, args);
@@ -424,6 +439,26 @@ public class StatusPageRulesTests
         Assert.Equal(new StatusPageRules.RemnantSummary("Status_Remnants_Count", 2, 0), StatusPageRules.DescribeRemnants(RemnantScanState.Done, 2, 0));
         Assert.Equal(new StatusPageRules.RemnantSummary("Status_Remnants_PartialNone", 0, 1), StatusPageRules.DescribeRemnants(RemnantScanState.Done, 0, 1));
         Assert.Equal(new StatusPageRules.RemnantSummary("Status_Remnants_PartialCount", 2, 1), StatusPageRules.DescribeRemnants(RemnantScanState.Done, 2, 1));
+    }
+
+    [Fact]
+    public void CountRemnantScan_counts_unchecked_per_source_not_per_folder_and_keeps_found_paths()
+    {
+        var tally = StatusPageRules.CountRemnantScan(
+        [
+            new RemnantScan([@"M\A\x", @"M\A\y"], 0), // すべて確かめた: 2 個
+            new RemnantScan([@"M\B\z"], 3),           // 3 つのフォルダーを確かめられなかった: 対象 1 件 (3 件ではない)。見つかった 1 個は数える
+            null,                                     // 対象そのものを調べられなかった: 対象 1 件
+            new RemnantScan([], 0),                   // すべて確かめて、残りは無い
+        ]);
+
+        Assert.Equal([@"M\A\x", @"M\A\y", @"M\B\z"], tally.Paths);
+        Assert.Equal(3, tally.Found);
+        Assert.Equal(2, tally.UncheckedSources);
+
+        var none = StatusPageRules.CountRemnantScan([]);
+        Assert.Empty(none.Paths);
+        Assert.Equal(0, none.UncheckedSources);
     }
 
     [Fact]

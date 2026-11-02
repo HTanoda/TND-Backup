@@ -308,15 +308,20 @@ public static class StatusPageRules
     {
         /// <summary>
         /// Key の文の Format の引数 (上の並び。画面は対応表を持たず、<c>string.Format(Strings.Get(Key), FormatArgs(ログの場所))</c> とする)。
-        /// Key が null のときは空。
+        /// Key が null のときは空。<see cref="DescribeRemnants"/> が返すキーはすべて腕に書き切る (引数の無いキーも)。
+        /// 腕の無いキーは投げる: キーを足して腕を足し忘れたとき、黙って空の引数で Format して FormatException になるより先に、
+        /// テスト (RemnantScanState の全値 × 件数の組を通す) で見つけるため。
         /// </summary>
         public object[] FormatArgs(string logDir) => Key switch
         {
+            null => [],
+            "Status_Remnants_Stale" => [],
+            "Status_Remnants_None" => [],
             "Status_Remnants_ScanFailed" => [logDir],
             "Status_Remnants_Count" => [Count],
             "Status_Remnants_PartialNone" => [Unchecked, logDir],
             "Status_Remnants_PartialCount" => [Count, Unchecked, logDir],
-            _ => [],
+            _ => throw new InvalidOperationException($"FormatArgs に腕の無いキーです: {Key}"),
         };
     }
 
@@ -340,6 +345,41 @@ public static class StatusPageRules
                 ? new RemnantSummary("Status_Remnants_Count", found, 0)
                 : new RemnantSummary("Status_Remnants_None", 0, 0),
         };
+
+    /// <summary>除外の残りの走査を対象ごとに集めた結果。Paths = 見つかった残り、UncheckedSources = 確かめきれなかった対象の数。</summary>
+    public sealed record RemnantTally(IReadOnlyList<string> Paths, int UncheckedSources)
+    {
+        /// <summary>見つかった残りの数 (<see cref="DescribeRemnants"/> の found)。</summary>
+        public int Found => Paths.Count;
+    }
+
+    /// <summary>
+    /// 除外の残りの走査 (対象ごとの <see cref="RemnantScan"/>) をまとめる。null は、その対象を調べられなかった
+    /// (表示名をフォルダー名に使えない・複製のフォルダーそのものを見に行けないなど)。
+    /// 画面が言うのは「確かめきれなかった対象」の数なので、一部のフォルダーを確かめられなかった対象 (Unverified &gt; 0) も、
+    /// 調べられなかった対象も、対象ごとに 1 と数える (Unverified のフォルダーの数を足すと、利用者が見に行く場所の数と合わない)。
+    /// 一部を確かめられなかった対象でも、見つかった残りは Paths に入れる。
+    /// </summary>
+    public static RemnantTally CountRemnantScan(IEnumerable<RemnantScan?> perSource)
+    {
+        ArgumentNullException.ThrowIfNull(perSource);
+        var paths = new List<string>();
+        var uncheckedSources = 0;
+        foreach (var scan in perSource)
+        {
+            if (scan is null)
+            {
+                uncheckedSources++;
+                continue;
+            }
+
+            paths.AddRange(scan.Paths);
+            if (scan.Unverified > 0)
+                uncheckedSources++;
+        }
+
+        return new RemnantTally(paths, uncheckedSources);
+    }
 
     // ---- メインウインドウの大きさ ----
 
