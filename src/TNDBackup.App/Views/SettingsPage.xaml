@@ -11,7 +11,7 @@
         HorizontalContentAlignment="Stretch"
         HorizontalScrollBarVisibility="Disabled"
         HorizontalScrollMode="Disabled">
-        <StackPanel
+        <controls:PageColumn
             MaxWidth="880"
             Padding="40,28,40,48"
             HorizontalAlignment="Stretch"
@@ -115,6 +115,6 @@
                 IsOpen="{x:Bind ViewModel.GeneralMessage.IsOpen, Mode=TwoWay}"
                 Message="{x:Bind ViewModel.GeneralMessage.Text, Mode=OneWay}"
                 Severity="{x:Bind v:InfoBarLevel.Severity(ViewModel.GeneralMessage.Level), Mode=OneWay}" />
-        </StackPanel>
+        </controls:PageColumn>
     </ScrollViewer>
 </Page>

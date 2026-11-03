@@ -33,7 +33,7 @@
         HorizontalContentAlignment="Stretch"
         HorizontalScrollBarVisibility="Disabled"
         HorizontalScrollMode="Disabled">
-        <StackPanel
+        <controls:PageColumn
             MaxWidth="880"
             Padding="40,28,40,48"
             HorizontalAlignment="Stretch"
@@ -163,6 +163,6 @@
                 HorizontalAlignment="Right"
                 Click="OnLaterClick"
                 Style="{StaticResource AccentButtonStyle}" />
-        </StackPanel>
+        </controls:PageColumn>
     </ScrollViewer>
 </Page>
