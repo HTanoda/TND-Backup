@@ -10,14 +10,16 @@
         状態の画面 (アプリの最初の画面)。上から: 最終成功と次回の予定と実行のボタン、進捗と今回の結果、保存先、
         対象ごとの前回の結果、保存先の整理 (対象から外れた複製と除外の残り)。
         色は Windows の配色の資源だけを使う (赤 = 48 時間を超えた最終成功と目印の違い、黄 = 見つからない保存先と飛ばしの積み重ね)。
-        配置: 横には巻かず (幅は窓に合わせる)、内容は最大 880 で中央に置く (Stretch と MaxWidth の組で中央に寄る)。
+        配置: 横には巻かず (幅は窓に合わせる)、内容は最大 880 で中央に置く。列は StackPanel ではなく PageColumn
+        (求める幅を与えられた幅いっぱいにする StackPanel。素の StackPanel だと、ScrollViewer が短い文字列ばかりの列を
+        求める幅で中央に寄せ、880 の列が右へずれて右端が切れた。詳しくは Controls/PageColumn.cs)。
         長い文字列は折り返す。
     -->
     <ScrollViewer
         HorizontalContentAlignment="Stretch"
         HorizontalScrollBarVisibility="Disabled"
         HorizontalScrollMode="Disabled">
-        <StackPanel
+        <controls:PageColumn
             MaxWidth="880"
             Padding="40,28,40,48"
             HorizontalAlignment="Stretch"
@@ -306,6 +308,6 @@
                     Message="{x:Bind ViewModel.CleanupMessage.Text, Mode=OneWay}"
                     Severity="{x:Bind v:InfoBarLevel.Severity(ViewModel.CleanupMessage.Level), Mode=OneWay}" />
             </StackPanel>
-        </StackPanel>
+        </controls:PageColumn>
     </ScrollViewer>
 </Page>
