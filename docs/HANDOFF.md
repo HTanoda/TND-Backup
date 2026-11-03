@@ -1,6 +1,6 @@
 # HANDOFF — TND Backup (次のセッションが最初に読む)
 
-更新: 2026-11-03 (計画 2 の Task 1〜17 完了。最終の全体レビュー → 修正波 C (Part 1 / 1b / 2 / 2b) → 再レビュー → 配布物の作り直し → 受け入れの取り直し (Task 17、NG 0) → **main へマージ (9058e84)、タグ v1.0.0、origin へ push 済み**。残りは GitHub Release の作成 (インストーラーの添付) だけ。受け入れ確認の結果は `docs/manual-test-checklist.md`)
+更新: 2026-11-03 (計画 2 の Task 1〜17 完了。最終の全体レビュー → 修正波 C (Part 1 / 1b / 2 / 2b) → 再レビュー → 配布物の作り直し → 受け入れの取り直し (Task 17、NG 0) → **main へマージ (9058e84)、タグ v1.0.0、origin へ push、GitHub Release v1.0.0 にインストーラーを添付済み = 1.0.0 を公開**。残るのは利用者の環境が要る手動テスト 12 項目の結果の記録だけ。受け入れ確認の結果は `docs/manual-test-checklist.md`)
 
 ## いまの状態
 
@@ -15,7 +15,7 @@
   - **修正波 C の再レビュー完了** (Part 1 と Part 2 をそれぞれ独立にレビューし、指摘は Part 1b (Core の後始末 5 件、`fixwave-C-part1b-report.md`) と Part 2b (App 10 件、`fixwave-C-part2b-report.md`) で対処。修正波 C は 4860ccf..8ea0c70 の 36 コミット)。繰り越した Minor (別の保存先を開いた Compact の復元画面で InfoBar を開くと一覧が約 2 行 / `OperationGate.TryEnter` の中の通知が投げると錠が残る / 実行中に復元の画面を開くと空の一覧が残る / `Cancel()` が錠の中) は台帳の `Fix wave C Part 2b:` 行にある。
   - **`dist\TNDBackup-Setup-1.0.0.exe` は 8ea0c70 の時点で `installer\build.ps1` により publish から作り直した** (2026-11-02、66,549,967 バイト、SHA-256 はリリース ノートに記入)。コードを変えたらもう一度作り直して SHA-256 を書き換える。
   - **Task 17 (受け入れの取り直し) 完了 (2026-11-03)**: `dist\TNDBackup-Setup-1.0.0.exe` の SHA-256 がリリース ノートの値と一致することを確かめてから、`/VERYSILENT` でインストールして、修正波 C で動きが変わった行と新設の行 13 行 (1-4 / 1-5 / 1-6 / 5-6 / 2-10 / 5-5 / 6-2 / 6-3 / 2-11 / 2-12 / 5-13 / 6-4 / 6-5) を取り直した。結果は **OK 12、一部 OK 1 (6-5: 設定の保存先は 3 行見えるが、別の保存先 + 案内では約 2 行 = 既知の繰り越し Minor。実際の 1366x768 の画面は未確認)、NG 0、未確認 0**。旧 NG 5-5 (Temp 配下のフォルダー選択) と旧未確認 6-2 (保存待ちの最中に閉じる)、旧観測 6-3 (外部の SetWindowPos で 150% へ飛ぶ) は解消を確認。予約は `TND Backup (<利用者名>)` で登録・自動の登録し直し・画面の「予約を解除」・アンインストールでの解除まで確かめた。人の操作で作れない状態は別のプロセスで作った (`settings.json` への batch oplock で保存を止める・失敗させる、アプリ バーで作業領域を論理 464 px に狭める)。観測 (NG にしていない) は下の「人の目で確かめる項目 / NG」の Task 17 の節。開始時に、修正波 C より前のビルド (2026-11-02 07:25 のインストール) が開発機に入ったままだったので、先にアンインストールしてから始めた。終了後はアンインストール済み: 予約 `TND Backup (<利用者名>)` なし、インストール先なし、データの置き場は logs だけ (settings / state と、5-13 で残った一時ファイルを削除)。`%TEMP%\tndb-acc17` は削除した。架空の保存先 `<ドライブ>:\tndb-acc17-dest` (約 8 GB) は、ツールの安全確認が削除を止めたため残っている (利用者が削除する)。
-  - 残り: GitHub Release `v1.0.0` の作成と `dist\TNDBackup-Setup-1.0.0.exe` の添付 (下の「次にやること」)。架空の保存先 `<ドライブ>:\tndb-acc17-dest` は 2026-11-03 に利用者の指示で削除済み。
+  - **1.0.0 を公開済み** (2026-11-03、Release `v1.0.0` に `TNDBackup-Setup-1.0.0.exe` を添付)。架空の保存先 `<ドライブ>:\tndb-acc17-dest` は 2026-11-03 に利用者の指示で削除済み。
 - テスト: 792 件 (単体、統合 29 件を含む) 合格 (修正波 C Part 2b の後、2026-11-02 の実測。修正波 C の前は 756 件)。ビルドは `dotnet build TNDBackup.sln -c Debug -p:Platform=x64` と指定なしの両方で 0 警告。インストーラーは `dist\TNDBackup-Setup-1.0.0.exe` (63.5 MB、ISCC 警告 0、publish 524 ファイル)。
 - 台帳 (ledger): `.superpowers/sdd/2026-10-24-tnd-backup-app/progress.md` (作者のローカル、git 管理外)。`Task N: complete` の行があるタスクは再実行しない。**裁定 (`Ruling:`)、deferred minor、人の目で確かめる項目、受け入れ確認への申し送りはすべてここにある。** 再開時は最初に読む。
 - GitHub: 公開リポジトリ `https://github.com/HTanoda/TND-Backup` (利用者が作成し、綴りの誤りを 2026-11-01 に改名して修正)。2026-11-03 に `main` とタグ `v1.0.0` を push 済み (既定ブランチは main)。push の前に履歴を確かめた: 作者の環境固有の値は、コミットの作者名 (GitHub アカウントと同じ)、リポジトリの URL、古い HANDOFF の版にあるローカルのスクリプトのパス 1 行 (ユーザー名のみ) だけで、PC 名・ドライブ構成・共有名は無い。README / リリース ノートの URL はこの名前に合わせる。
@@ -39,7 +39,7 @@
 
 1. (完了 2026-11-03) 受け入れの取り直し (Task 17)。NG 0。利用者の環境が要る 12 項目は利用者に依頼したまま。Task 17 の観測 (下の節) を直すかどうかは利用者・コントローラーが決める (直すならコードを変えて `installer\build.ps1` で作り直し、SHA-256 を書き換え、該当の行を取り直す)。
 2. (完了 2026-11-03) main への仕上げ (マージ 9058e84) と push、タグ `v1.0.0`。
-3. GitHub Release の作成と添付 (**未完了**): Claude の自動モードでは「公開面の新規作成」として止められたため、利用者が実行する: `gh release create v1.0.0 "dist\TNDBackup-Setup-1.0.0.exe" --repo HTanoda/TND-Backup --title "TND Backup 1.0.0" --notes-file docs\releases\v1.0.0.md --latest` (添付するのは SHA-256 がリリース ノートと一致する 8ea0c70 時点のビルド)。作った後に `gh release view v1.0.0 --repo HTanoda/TND-Backup` で添付と SHA-256 を確かめる。
+3. (完了 2026-11-03) GitHub Release `v1.0.0` (https://github.com/HTanoda/TND-Backup/releases/tag/v1.0.0) を作成し `TNDBackup-Setup-1.0.0.exe` を添付。利用者が権限を許可したうえで `gh release create v1.0.0 "dist\TNDBackup-Setup-1.0.0.exe" --title "TND Backup 1.0.0" --notes-file docs\releases\v1.0.0.md --latest` を実行。添付したファイルをダウンロードし直して SHA-256 がリリース ノートの値と一致することを確かめた。
 4. 以後の修正は main から新しいブランチを切り、版を上げたら `Directory.Build.props` の `Version` → `build.ps1` → `docs/releases/v<版>.md` に SHA-256 → タグ → Release の順。
 
 ## 人の目で確かめる項目 / NG (Task 16、2026-11-02 / Task 17、2026-11-03)
