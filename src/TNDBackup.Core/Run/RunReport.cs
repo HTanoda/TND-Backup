@@ -16,7 +16,7 @@ public enum SkipReason { None, SourceMissing, SourceUnreachable, SourceEmpty, Gu
 /// BackupRunner は使わない (空き容量は対象ごとに一覧の直後で判定し、足りない対象を失敗にする)。
 /// NoSourcesConfigured は有効な対象が 0 件。InvalidSettings は設定の矛盾 (中身は RunReport.SettingsIssue)。
 /// AnotherRunInProgress は同じ保存先の PC 名フォルダーへの別の実行が進行中 (RunLock)。
-/// 値を足したら、switch 式 (Cli の ReportText、StateStore) に腕を足す (足し忘れはビルドエラー CS8509)。
+/// 値を足したら、switch 式 (Headless の ReportText、StateStore) に腕を足す (足し忘れはビルドエラー CS8509)。
 /// </summary>
 public enum NotRunReason
 {

@@ -68,7 +68,7 @@ public static class SettingsStore
             },
             Notifications = notifications with
             {
-                OnDestinationMissingDays = Math.Max(1, notifications.OnDestinationMissingDays),
+                OnDestinationMissingDays = Math.Clamp(notifications.OnDestinationMissingDays, 1, 30),   // 画面と同じ範囲
             },
         };
     }

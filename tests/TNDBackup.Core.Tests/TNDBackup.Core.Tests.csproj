@@ -18,7 +18,8 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\TNDBackup.Core\TNDBackup.Core.csproj" />
-    <!-- 統合テスト (Integration/CliTests) が Program.Main を直接呼ぶ -->
+    <ProjectReference Include="..\..\src\TNDBackup.Headless\TNDBackup.Headless.csproj" />
+    <!-- 統合テスト (Integration/HeadlessRunTests) の 1 件が Program.Main を直接呼ぶ (Cli の入口が Headless に届くこと) -->
     <ProjectReference Include="..\..\src\TNDBackup.Cli\TNDBackup.Cli.csproj" />
   </ItemGroup>
 

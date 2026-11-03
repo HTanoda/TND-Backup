@@ -7,30 +7,33 @@ using TNDBackup.Core.Settings;
 using TNDBackup.Core.Sources;
 using TNDBackup.Core.State;
 
-namespace TNDBackup.Cli;
+namespace TNDBackup.Headless;
 
 /// <summary>
-/// コマンドラインの 1 回の実行: 引数 → データの置き場 → 設定・状態 → BackupRunner → 表示と記録。
+/// 画面なしの 1 回の実行 (開発用の TNDBackup.Cli.exe と、配布物の TNDBackup.exe --run / --dry-run が共有する):
+/// 引数 → データの置き場 → 設定・状態 → BackupRunner → 表示と記録。
 /// 利用者に見せるのは日本語の 1 行の案内だけで、例外の詳細 (スタックトレース) はログにだけ書く。
 /// 終了コード: 0 成功 (警告つきを含む)、1 失敗・中断、2 実行せず (使い方の誤り・設定ファイルの破損を含む)。
 /// </summary>
-internal static class CliApp
+public static class HeadlessRun
 {
-    const string Module = "cli";
+    const string Module = "headless";
 
-    public static Task<int> RunAsync(IReadOnlyList<string> args, TextWriter output)
-        => RunAsync(args, output, afterRunnerReturned: null);
+    /// <param name="observer">報告が得られたときに 1 回だけ結果を渡す相手 (通知など)。null なら渡さない。</param>
+    public static Task<int> RunAsync(IReadOnlyList<string> args, TextWriter output, IRunObserver? observer = null)
+        => RunAsync(args, output, observer, afterRunnerReturned: null);
 
     /// <param name="afterRunnerReturned">
-    /// テスト用の差し込み口。BackupRunner が報告を返した直後 (CLI が取り消しを確かめ直す前) に呼ぶ。
+    /// テスト用の差し込み口。BackupRunner が報告を返した直後 (取り消しを確かめ直す前) に呼ぶ。
     /// Ctrl+C を自動で起こす手段が無いので、「Core の最後の取り消し確認を通ったあとに Ctrl+C が届いた」をこれで再現する。
     /// </param>
-    internal static async Task<int> RunAsync(IReadOnlyList<string> args, TextWriter output, Action<CancellationTokenSource>? afterRunnerReturned)
+    internal static async Task<int> RunAsync(IReadOnlyList<string> args, TextWriter output, IRunObserver? observer,
+                                             Action<CancellationTokenSource>? afterRunnerReturned)
     {
-        var parsed = CliArguments.Parse(args);
+        var parsed = HeadlessArguments.Parse(args);
         if (parsed is null)
         {
-            output.WriteLine(CliArguments.Usage);
+            output.WriteLine(HeadlessArguments.Usage(ExeName()));
             return 2;
         }
 
@@ -68,7 +71,7 @@ internal static class CliApp
                 int exitCode;
                 try
                 {
-                    exitCode = await RunWithLogAsync(parsed, paths, log, output, cts, afterRunnerReturned).ConfigureAwait(false);
+                    exitCode = await RunWithLogAsync(parsed, paths, log, output, observer, cts, afterRunnerReturned).ConfigureAwait(false);
                 }
                 catch (Exception e)
                 {
@@ -86,8 +89,9 @@ internal static class CliApp
         }
     }
 
-    static async Task<int> RunWithLogAsync(CliArguments parsed, AppPaths paths, DailyFileLogger log, TextWriter output,
-                                           CancellationTokenSource cts, Action<CancellationTokenSource>? afterRunnerReturned)
+    static async Task<int> RunWithLogAsync(HeadlessArguments parsed, AppPaths paths, DailyFileLogger log, TextWriter output,
+                                           IRunObserver? observer, CancellationTokenSource cts,
+                                           Action<CancellationTokenSource>? afterRunnerReturned)
     {
         BackupSettings settings;
         try
@@ -114,7 +118,8 @@ internal static class CliApp
         }
 
         var options = new RunOptions(parsed.DryRun, parsed.Force, parsed.OverrideGuard, Environment.MachineName, AppVersion());
-        var runner = new BackupRunner(paths, new RealFileSystemProbe(), new ProcessRobocopyRunner(), log, () => DateTimeOffset.Now);
+        // robocopy を起動できなかった理由 (Win32 のエラー) も同じ日次ログに残す
+        var runner = new BackupRunner(paths, new RealFileSystemProbe(), new ProcessRobocopyRunner(log), log, () => DateTimeOffset.Now);
 
         RunReport report;
         try
@@ -138,7 +143,7 @@ internal static class CliApp
             return 1;
         }
 
-        var guardOverride = CliArguments.GuardOverrideCommand(parsed.DataRoot is null ? null : paths.DataRoot);
+        var guardOverride = HeadlessArguments.GuardOverrideCommand(ExeName(), parsed.DataRoot is null ? null : paths.DataRoot);
         foreach (var line in ReportText.SourceLines(report, guardOverride))
             output.WriteLine(line);
 
@@ -148,27 +153,69 @@ internal static class CliApp
         // 締めの 1 行は記録の成否を見てから出す (保存に失敗したら、結果の締めの代わりに記録の失敗を締めにする)。
         // お試し実行は何も記録しない (state.json に触れない)。別の実行が進行中で実行しなかったときも記録しない:
         // こちらが state.json を読んでから保存するまでの間に先の実行が保存を終えると、先の実行の記録を古い状態で上書きしてしまう。
-        var record = !report.DryRun && report.NotRun != NotRunReason.AnotherRunInProgress;
+        // 観測者に「保存した状態」を渡すのは保存できたときだけ。保存しなかった・できなかったときは読み込んだ状態を渡す。
+        var record = ShouldRecord(report);
+        var recorded = false;
+        var stateAfter = state;
+        string? saveFailureLine = null;
         if (record)
         {
             try
             {
-                StateStore.Save(paths.StatePath, StateStore.Apply(state, report));
+                var applied = StateStore.Apply(state, report);
+                StateStore.Save(paths.StatePath, applied);
+                recorded = true;
+                stateAfter = applied;
             }
             catch (Exception e)
             {
                 // 複製は済んでいる (または実行しなかった) が、その記録が無いと次回の間引きと通知が正しく判断できない。
                 var file = log.TryError(Module, "実行の結果を状態ファイルに記録できませんでした。", e);
-                output.WriteLine($"実行の結果を記録できませんでした。{SeeLog(file, paths)}");
-                return 1;
+                saveFailureLine = $"実行の結果を記録できませんでした。{SeeLog(file, paths)}";
             }
         }
 
-        output.WriteLine(ReportText.FinalLine(report, settings, SeeLog(failureLog, paths)));
-        return report.ExitCode;
+        int exitCode;
+        if (saveFailureLine is not null)
+        {
+            output.WriteLine(saveFailureLine);
+            exitCode = 1;
+        }
+        else
+        {
+            output.WriteLine(ReportText.FinalLine(report, settings, SeeLog(failureLog, paths)));
+            exitCode = report.ExitCode;
+        }
+
+        // 締めの 1 行を出してから渡す (通知が遅くても画面の結果は待たせない)。どの経路でもここで 1 回だけ。
+        Notify(observer, settings, report, stateAfter, recorded, log);
+        return exitCode;
     }
 
-    static string FailureSummary(RunReport report)
+    /// <summary>観測者に結果を渡す。観測者の例外はログに書いて飲み込む (実行の結果と終了コードは変えない)。</summary>
+    static void Notify(IRunObserver? observer, BackupSettings settings, RunReport report, RunState stateAfter, bool recorded,
+                       DailyFileLogger log)
+    {
+        if (observer is null) return;
+        try
+        {
+            observer.Completed(settings, report, stateAfter, recorded);
+        }
+        catch (Exception e)
+        {
+            log.TryError(Module, "実行の結果を観測者 (通知) に渡せませんでした。", e);
+        }
+    }
+
+    /// <summary>
+    /// 実行の結果を state.json に記録するか。お試し実行は何も記録しない。別の実行が進行中で実行しなかったときも記録しない
+    /// (先の実行の記録を、読んだ時点の古い状態で上書きしないため)。画面からの実行 (状態画面) も同じ規則を使う。
+    /// </summary>
+    public static bool ShouldRecord(RunReport report)
+        => !report.DryRun && report.NotRun != NotRunReason.AnotherRunInProgress;
+
+    /// <summary>失敗した対象の 1 行 (ログに書く。画面からの実行も同じ文を使う)。</summary>
+    public static string FailureSummary(RunReport report)
     {
         var failed = report.Sources
             .Where(s => !RobocopyExitCode.IsSuccess(s.RobocopyExitCode))
@@ -187,8 +234,15 @@ internal static class CliApp
             ? $"詳細はログ ({logFile}) を確認してください。"
             : $"ログにも記録できませんでした (ログの置き場: {paths.LogDir})。";
 
-    /// <summary>Core の製品バージョン (x.y.z)。ビルドが付ける "+コミット" は除く。</summary>
-    static string AppVersion()
+    /// <summary>
+    /// 起動した exe のファイル名 (案内の文に使う)。開発用の Cli は TNDBackup.Cli.exe、配布物は TNDBackup.exe。
+    /// 取れないとき (まれ) は配布物の名前にする。
+    /// </summary>
+    static string ExeName()
+        => Path.GetFileName(Environment.ProcessPath) is { Length: > 0 } name ? name : "TNDBackup.exe";
+
+    /// <summary>Core の製品バージョン (x.y.z)。ビルドが付ける "+コミット" は除く。画面からの実行も同じ値を使う。</summary>
+    public static string AppVersion()
     {
         var assembly = typeof(BackupRunner).Assembly;
         var informational = assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;

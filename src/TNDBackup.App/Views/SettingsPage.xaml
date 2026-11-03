@@ -1,0 +1,120 @@
+<Page
+    x:Class="TNDBackup.App.Views.SettingsPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:v="using:TNDBackup.App.Views"
+    xmlns:controls="using:TNDBackup.App.Controls">
+
+    <!-- 設定の画面。変更はその場で保存する (保存ボタンなし)。節は 保存先 → 対象 → 予約 → 残す日数と通知 → 表示 の順。 -->
+    <!-- 配置は状態の画面と同じ (横には巻かず、内容は最大 880 で中央、長い文字列は折り返す)。 -->
+    <ScrollViewer
+        HorizontalContentAlignment="Stretch"
+        HorizontalScrollBarVisibility="Disabled"
+        HorizontalScrollMode="Disabled">
+        <StackPanel
+            MaxWidth="880"
+            Padding="40,28,40,48"
+            HorizontalAlignment="Stretch"
+            Spacing="36">
+
+            <StackPanel Spacing="6">
+                <TextBlock
+                    x:Uid="Settings_Title"
+                    AutomationProperties.HeadingLevel="Level1"
+                    Style="{StaticResource TitleTextBlockStyle}" />
+                <TextBlock x:Uid="Settings_Intro" Style="{StaticResource SettingsHintStyle}" />
+            </StackPanel>
+
+            <!-- 起動時に設定ファイルを読めなかったときだけ出る。最初の保存で元のファイルを残したら消える。 -->
+            <InfoBar
+                x:Uid="Settings_BrokenNotice"
+                IsClosable="False"
+                IsOpen="{x:Bind ViewModel.ShowBrokenSettingsNotice, Mode=OneWay}"
+                Severity="Warning" />
+            <InfoBar
+                IsOpen="{x:Bind ViewModel.NoticeMessage.IsOpen, Mode=TwoWay}"
+                Message="{x:Bind ViewModel.NoticeMessage.Text, Mode=OneWay}"
+                Severity="{x:Bind v:InfoBarLevel.Severity(ViewModel.NoticeMessage.Level), Mode=OneWay}" />
+
+            <StackPanel Spacing="12">
+                <TextBlock
+                    x:Uid="Settings_DestinationHeading"
+                    AutomationProperties.HeadingLevel="Level2"
+                    Style="{StaticResource SettingsSectionHeadingStyle}" />
+                <controls:DestinationPicker ViewModel="{x:Bind ViewModel}" />
+            </StackPanel>
+
+            <StackPanel Spacing="12">
+                <TextBlock
+                    x:Uid="Settings_SourcesHeading"
+                    AutomationProperties.HeadingLevel="Level2"
+                    Style="{StaticResource SettingsSectionHeadingStyle}" />
+                <controls:SourceList ViewModel="{x:Bind ViewModel}" />
+            </StackPanel>
+
+            <StackPanel Spacing="12">
+                <TextBlock
+                    x:Uid="Settings_ScheduleHeading"
+                    AutomationProperties.HeadingLevel="Level2"
+                    Style="{StaticResource SettingsSectionHeadingStyle}" />
+                <controls:SchedulePanel ViewModel="{x:Bind ViewModel}" />
+            </StackPanel>
+
+            <StackPanel Spacing="12">
+                <TextBlock
+                    x:Uid="Settings_KeepHeading"
+                    AutomationProperties.HeadingLevel="Level2"
+                    Style="{StaticResource SettingsSectionHeadingStyle}" />
+                <Border Style="{StaticResource SettingsCardStyle}">
+                    <StackPanel Spacing="20">
+                        <NumberBox
+                            x:Uid="Settings_RetentionDays"
+                            MinWidth="200"
+                            HorizontalAlignment="Left"
+                            LargeChange="7"
+                            Maximum="365"
+                            Minimum="1"
+                            SmallChange="1"
+                            SpinButtonPlacementMode="Compact"
+                            ValidationMode="InvalidInputOverwritten"
+                            Value="{x:Bind ViewModel.RetentionDays, Mode=TwoWay}" />
+                        <ToggleSwitch x:Uid="Settings_NotifyOnFailure" IsOn="{x:Bind ViewModel.NotifyOnFailure, Mode=TwoWay}" />
+                        <NumberBox
+                            x:Uid="Settings_MissingDays"
+                            MinWidth="200"
+                            HorizontalAlignment="Left"
+                            LargeChange="7"
+                            Maximum="30"
+                            Minimum="1"
+                            SmallChange="1"
+                            SpinButtonPlacementMode="Compact"
+                            ValidationMode="InvalidInputOverwritten"
+                            Value="{x:Bind ViewModel.DestinationMissingDays, Mode=TwoWay}" />
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+
+            <StackPanel Spacing="12">
+                <TextBlock
+                    x:Uid="Settings_AppearanceHeading"
+                    AutomationProperties.HeadingLevel="Level2"
+                    Style="{StaticResource SettingsSectionHeadingStyle}" />
+                <Border Style="{StaticResource SettingsCardStyle}">
+                    <ComboBox
+                        x:Uid="Settings_Theme"
+                        MinWidth="260"
+                        SelectedIndex="{x:Bind ViewModel.ThemeIndex, Mode=TwoWay}">
+                        <ComboBoxItem x:Uid="Settings_ThemeSystem" />
+                        <ComboBoxItem x:Uid="Settings_ThemeLight" />
+                        <ComboBoxItem x:Uid="Settings_ThemeDark" />
+                    </ComboBox>
+                </Border>
+            </StackPanel>
+
+            <InfoBar
+                IsOpen="{x:Bind ViewModel.GeneralMessage.IsOpen, Mode=TwoWay}"
+                Message="{x:Bind ViewModel.GeneralMessage.Text, Mode=OneWay}"
+                Severity="{x:Bind v:InfoBarLevel.Severity(ViewModel.GeneralMessage.Level), Mode=OneWay}" />
+        </StackPanel>
+    </ScrollViewer>
+</Page>

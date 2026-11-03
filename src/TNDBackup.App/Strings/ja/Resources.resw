@@ -1,0 +1,925 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype">
+    <value>text/microsoft-resx</value>
+  </resheader>
+  <resheader name="version">
+    <value>2.0</value>
+  </resheader>
+  <resheader name="reader">
+    <value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <resheader name="writer">
+    <value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+
+  <!-- 画面の文字列の正。キーは 画面_要素。x:Uid で引くものは 画面_要素.プロパティ。en にも同じキーを置く (値は日本語のコピー)。 -->
+
+  <data name="App_ErrorCaption" xml:space="preserve">
+    <value>TND Backup</value>
+  </data>
+  <data name="App_StartFailed" xml:space="preserve">
+    <value>TND Backup を起動できませんでした。データの置き場 ({0}) を作れるか (空き容量や権限) を確かめてください。</value>
+  </data>
+  <data name="App_Fatal" xml:space="preserve">
+    <value>予期しないエラーが発生したため終了します。詳細はログ ({0}) を確認してください。</value>
+  </data>
+
+  <data name="Main_WindowTitle" xml:space="preserve">
+    <value>TND Backup</value>
+  </data>
+  <data name="Main_TitleBar.Text" xml:space="preserve">
+    <value>TND Backup</value>
+  </data>
+
+  <data name="Nav_Status.Content" xml:space="preserve">
+    <value>状態</value>
+  </data>
+  <data name="Nav_Settings.Content" xml:space="preserve">
+    <value>設定</value>
+  </data>
+  <data name="Nav_Restore.Content" xml:space="preserve">
+    <value>復元</value>
+  </data>
+
+  <data name="Status_Title.Text" xml:space="preserve">
+    <value>状態</value>
+  </data>
+  <data name="Settings_Title.Text" xml:space="preserve">
+    <value>設定</value>
+  </data>
+  <data name="Restore_Title.Text" xml:space="preserve">
+    <value>復元</value>
+  </data>
+
+  <data name="Startup_SettingsCorruptTitle" xml:space="preserve">
+    <value>設定ファイルを読み込めませんでした</value>
+  </data>
+  <data name="Startup_SettingsCorruptMessage" xml:space="preserve">
+    <value>設定ファイル (settings.json) が壊れているため、既定の設定で開きました。ファイルは書き換えていません。内容を確かめてください。</value>
+  </data>
+  <data name="Startup_SettingsCorruptOpen" xml:space="preserve">
+    <value>設定ファイルを開く</value>
+  </data>
+  <data name="Startup_SettingsCorruptClose" xml:space="preserve">
+    <value>閉じる</value>
+  </data>
+
+  <!-- 設定画面 (ページ) -->
+  <data name="Settings_Intro.Text" xml:space="preserve">
+    <value>変更はその場で保存されます。</value>
+  </data>
+  <data name="Settings_BrokenNotice.Title" xml:space="preserve">
+    <value>設定ファイルを読み込めませんでした</value>
+  </data>
+  <data name="Settings_BrokenNotice.Message" xml:space="preserve">
+    <value>既定の設定を表示しています。ここで何かを変えると、設定ファイルをこの画面の内容で置き換えます。元のファイルは同じフォルダーに settings-broken-(日時).json として残します。</value>
+  </data>
+  <data name="Settings_DestinationHeading.Text" xml:space="preserve">
+    <value>保存先</value>
+  </data>
+  <data name="Settings_SourcesHeading.Text" xml:space="preserve">
+    <value>対象</value>
+  </data>
+  <data name="Settings_ScheduleHeading.Text" xml:space="preserve">
+    <value>毎日の予約</value>
+  </data>
+  <data name="Settings_KeepHeading.Text" xml:space="preserve">
+    <value>退避と通知</value>
+  </data>
+  <data name="Settings_AppearanceHeading.Text" xml:space="preserve">
+    <value>表示</value>
+  </data>
+  <data name="Settings_RetentionDays.Header" xml:space="preserve">
+    <value>退避した版を残す日数</value>
+  </data>
+  <data name="Settings_RetentionDays.Description" xml:space="preserve">
+    <value>上書き・削除される前に退避した版を 1〜365 日残します。過ぎたものから整理します。</value>
+  </data>
+  <data name="Settings_NotifyOnFailure.Header" xml:space="preserve">
+    <value>バックアップに失敗したら通知する</value>
+  </data>
+  <data name="Settings_MissingDays.Header" xml:space="preserve">
+    <value>保存先が見つからない状態が続いたら通知するまでの日数</value>
+  </data>
+  <data name="Settings_MissingDays.Description" xml:space="preserve">
+    <value>1〜30 日</value>
+  </data>
+  <data name="Settings_Theme.Header" xml:space="preserve">
+    <value>配色</value>
+  </data>
+  <data name="Settings_ThemeSystem.Content" xml:space="preserve">
+    <value>Windows の設定に従う</value>
+  </data>
+  <data name="Settings_ThemeLight.Content" xml:space="preserve">
+    <value>ライト</value>
+  </data>
+  <data name="Settings_ThemeDark.Content" xml:space="preserve">
+    <value>ダーク</value>
+  </data>
+  <data name="Settings_SaveFailed" xml:space="preserve">
+    <value>設定を保存できませんでした。詳細はログ ({0}) を確認してください。</value>
+  </data>
+  <data name="Settings_BrokenCopyFailed" xml:space="preserve">
+    <value>読み込めなかった設定ファイルを残せないため、変更を保存しませんでした。詳細はログ ({0}) を確認してください。</value>
+  </data>
+  <data name="Settings_BrokenPreserved" xml:space="preserve">
+    <value>読み込めなかった設定ファイルを残しました: {0}</value>
+  </data>
+  <data name="Settings_CloseSaveFailed" xml:space="preserve">
+    <value>設定を保存できなかったため、ウインドウを閉じませんでした。各欄の案内を確かめてから、もう一度閉じてください。</value>
+  </data>
+  <data name="Dialog_Ok" xml:space="preserve">
+    <value>OK</value>
+  </data>
+  <data name="Dialog_Cancel" xml:space="preserve">
+    <value>やめる</value>
+  </data>
+  <data name="Picker_Failed" xml:space="preserve">
+    <value>フォルダーを選択できませんでした。別の場所を選び直してください。詳細はログ ({0}) を確認してください。</value>
+  </data>
+  <data name="Picker_NoPath" xml:space="preserve">
+    <value>このフォルダーは選べません。ドライブやネットワークの場所にあるフォルダーを選んでください。</value>
+  </data>
+
+  <!-- 設定の問題 (SettingsPageRules.ProblemKey が選ぶ。SettingsPageRulesTests が全部の種類のキーを確かめる) -->
+  <data name="Settings_Problem_NoDestination" xml:space="preserve">
+    <value>保存先が選ばれていません</value>
+  </data>
+  <data name="Settings_Problem_NoEnabledSources" xml:space="preserve">
+    <value>バックアップする対象がありません</value>
+  </data>
+  <data name="Settings_Problem_InvalidSourcePath" xml:space="preserve">
+    <value>このフォルダーのパスは使えません (完全なパスではありません)</value>
+  </data>
+  <data name="Settings_Problem_InvalidDisplayName" xml:space="preserve">
+    <value>この表示名は保存先のフォルダー名に使えません</value>
+  </data>
+  <data name="Settings_Problem_DuplicatePath" xml:space="preserve">
+    <value>同じフォルダーが前の対象にもあります</value>
+  </data>
+  <data name="Settings_Problem_NestedSources" xml:space="preserve">
+    <value>別の対象の中のフォルダーです。同じファイルが 2 回複製されます</value>
+  </data>
+  <data name="Settings_Problem_SourceNestedWithDestination" xml:space="preserve">
+    <value>保存先と重なっているため、この対象はバックアップされません</value>
+  </data>
+  <data name="Settings_Problem_MissingId" xml:space="preserve">
+    <value>設定ファイルに id の無い対象があります (settings.json を確かめてください)</value>
+  </data>
+  <data name="Settings_Problem_DuplicateId" xml:space="preserve">
+    <value>設定ファイルに同じ id の対象があります (settings.json を確かめてください)</value>
+  </data>
+  <data name="Settings_Problem_DuplicateDisplayName" xml:space="preserve">
+    <value>同じ表示名の対象があります (settings.json を確かめてください)</value>
+  </data>
+  <data name="Settings_Problem_DataRootOverlap" xml:space="preserve">
+    <value>保存先が設定とログの置き場と重なっています</value>
+  </data>
+  <data name="Settings_AddRefused_InvalidPath" xml:space="preserve">
+    <value>このフォルダーは対象にできません (完全なパスではありません)。</value>
+  </data>
+  <data name="Settings_AddRefused_Duplicate" xml:space="preserve">
+    <value>そのフォルダーは既に対象に入っています。</value>
+  </data>
+  <data name="Settings_AddRefused_Other" xml:space="preserve">
+    <value>このフォルダーは対象にできません。</value>
+  </data>
+
+  <!-- 保存先 (DestinationPicker) -->
+  <data name="Destination_Hint.Text" xml:space="preserve">
+    <value>空のフォルダーか、以前この PC で使った保存先を選んでください。中身のあるフォルダーを選ぶと、その中に「TND Backup」フォルダーを作って使います。</value>
+  </data>
+  <data name="Destination_Label.Text" xml:space="preserve">
+    <value>保存先のフォルダー</value>
+  </data>
+  <data name="Destination_Pick.Content" xml:space="preserve">
+    <value>保存先を選ぶ</value>
+  </data>
+  <data name="Destination_NotSet" xml:space="preserve">
+    <value>まだ選ばれていません</value>
+  </data>
+  <data name="Destination_OverlapsDataRoot" xml:space="preserve">
+    <value>設定とログの置き場 ({0}) と重なるフォルダーは保存先にできません。別のフォルダーを選んでください。</value>
+  </data>
+  <data name="Destination_InvalidPath" xml:space="preserve">
+    <value>このフォルダーは保存先にできません ({0})。ドライブやネットワークの場所にあるフォルダーを選んでください。</value>
+  </data>
+  <data name="Destination_AdoptTitle" xml:space="preserve">
+    <value>以前使った保存先です</value>
+  </data>
+  <data name="Destination_AdoptMessage" xml:space="preserve">
+    <value>{0} には TND Backup の保存先の目印があります。この保存先を使いますか。</value>
+  </data>
+  <data name="Destination_AdoptThisMachine" xml:space="preserve">
+    <value>この PC の複製を引き継ぎます。</value>
+  </data>
+  <data name="Destination_AdoptPrimary" xml:space="preserve">
+    <value>この保存先を使う</value>
+  </data>
+  <data name="Destination_SubfolderTitle" xml:space="preserve">
+    <value>中に「TND Backup」フォルダーを作ります</value>
+  </data>
+  <data name="Destination_SubfolderMessage" xml:space="preserve">
+    <value>{0} は空ではないので、中に「TND Backup」フォルダー ({1}) を作って使います。</value>
+  </data>
+  <data name="Destination_Unreachable" xml:space="preserve">
+    <value>保存先に届きません ({0})。ドライブがつながっているか、ネットワークの場所に入れるかを確かめてください。</value>
+  </data>
+  <data name="Destination_NotAFolder" xml:space="preserve">
+    <value>フォルダーではありません ({0})。フォルダーを選んでください。</value>
+  </data>
+  <data name="Destination_MarkerCorrupt" xml:space="preserve">
+    <value>保存先の目印が壊れています (.tndbackup\marker.json)。別のフォルダーを選ぶか、目印のフォルダーを取り除いてください。</value>
+  </data>
+  <data name="Destination_CreateFailed" xml:space="preserve">
+    <value>保存先を用意できませんでした。詳細はログ ({0}) を確認してください。</value>
+  </data>
+  <data name="Destination_Adopted" xml:space="preserve">
+    <value>この保存先を使います: {0}</value>
+  </data>
+  <data name="Destination_Created" xml:space="preserve">
+    <value>保存先を用意しました: {0}</value>
+  </data>
+
+  <!-- 対象 (SourceList) -->
+  <data name="Sources_Hint.Text" xml:space="preserve">
+    <value>バックアップするフォルダーを選びます。チェックを外すと対象から外れますが、保存先の複製は消えません (状態の画面から整理できます)。</value>
+  </data>
+  <data name="Sources_KnownHeading.Text" xml:space="preserve">
+    <value>対象を選ぶ</value>
+  </data>
+  <data name="Sources_Add.Content" xml:space="preserve">
+    <value>フォルダーを追加</value>
+  </data>
+  <data name="Sources_ListHeading.Text" xml:space="preserve">
+    <value>対象の一覧</value>
+  </data>
+  <data name="Sources_Empty.Text" xml:space="preserve">
+    <value>まだ対象がありません。上のチェックか「フォルダーを追加」で選んでください。</value>
+  </data>
+  <data name="Sources_RowEnabled.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>この対象をバックアップする</value>
+  </data>
+  <data name="Sources_Remove.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>対象から外す</value>
+  </data>
+  <data name="Sources_Remove.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>対象から外す (保存先の複製は残ります)</value>
+  </data>
+  <data name="Sources_ExcludeNames.Header" xml:space="preserve">
+    <value>除外するフォルダー名 (どの階層でも)</value>
+  </data>
+  <data name="Sources_ExcludeNames.PlaceholderText" xml:space="preserve">
+    <value>例: .venv, node_modules</value>
+  </data>
+  <data name="Sources_ExcludeNames.Description" xml:space="preserve">
+    <value>カンマか読点で区切ります。入力欄から離れると保存されます。</value>
+  </data>
+  <data name="Sources_ExcludePathsHeading.Text" xml:space="preserve">
+    <value>除外するフォルダー (この対象の中)</value>
+  </data>
+  <data name="Sources_RemoveExcludePath.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>除外をやめる</value>
+  </data>
+  <data name="Sources_RemoveExcludePath.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve">
+    <value>除外をやめる</value>
+  </data>
+  <data name="Sources_AddExcludePath.Content" xml:space="preserve">
+    <value>除外するフォルダーを選ぶ</value>
+  </data>
+  <data name="Sources_ExcludeHeaderNone" xml:space="preserve">
+    <value>除外</value>
+  </data>
+  <data name="Sources_ExcludeHeader" xml:space="preserve">
+    <value>除外 ({0} 件)</value>
+  </data>
+  <data name="Sources_ExcludeNamesInvalid" xml:space="preserve">
+    <value>フォルダー名に使えない名前は除外に入れませんでした: {0}</value>
+  </data>
+  <data name="Sources_ExcludeOutside" xml:space="preserve">
+    <value>除外するフォルダーは、この対象 ({0}) の中から選んでください。</value>
+  </data>
+  <data name="Sources_ExcludeDuplicate" xml:space="preserve">
+    <value>そのフォルダーは既に除外に入っています。</value>
+  </data>
+  <data name="Size_Calculating" xml:space="preserve">
+    <value>計算中…</value>
+  </data>
+  <data name="Size_AtLeast" xml:space="preserve">
+    <value>{0} 以上</value>
+  </data>
+  <data name="Size_Failed" xml:space="preserve">
+    <value>サイズを数えられませんでした</value>
+  </data>
+  <data name="KnownFolder_Documents" xml:space="preserve">
+    <value>ドキュメント</value>
+  </data>
+  <data name="KnownFolder_Desktop" xml:space="preserve">
+    <value>デスクトップ</value>
+  </data>
+  <data name="KnownFolder_Pictures" xml:space="preserve">
+    <value>ピクチャ</value>
+  </data>
+  <data name="KnownFolder_Videos" xml:space="preserve">
+    <value>ビデオ</value>
+  </data>
+  <data name="KnownFolder_Music" xml:space="preserve">
+    <value>ミュージック</value>
+  </data>
+  <data name="KnownFolder_Downloads" xml:space="preserve">
+    <value>ダウンロード</value>
+  </data>
+  <data name="KnownFolder_Contacts" xml:space="preserve">
+    <value>アドレス帳</value>
+  </data>
+  <data name="KnownFolder_Favorites" xml:space="preserve">
+    <value>お気に入り</value>
+  </data>
+
+  <!-- 予約 (SchedulePanel) -->
+  <data name="Schedule_Hint.Text" xml:space="preserve">
+    <value>毎日決まった時刻に、画面を開かずにバックアップします。その時刻に PC が止まっていたら、次に使えるようになったときに行います。</value>
+  </data>
+  <data name="Schedule_Time.Header" xml:space="preserve">
+    <value>実行する時刻</value>
+  </data>
+  <data name="Schedule_RunAtLogon.Header" xml:space="preserve">
+    <value>サインインしたときにも実行する</value>
+  </data>
+  <data name="Schedule_StatusLabel.Text" xml:space="preserve">
+    <value>予約の状態</value>
+  </data>
+  <data name="Schedule_Register.Content" xml:space="preserve">
+    <value>毎日の予約を登録する</value>
+  </data>
+  <data name="Schedule_Unregister.Content" xml:space="preserve">
+    <value>予約を解除</value>
+  </data>
+  <data name="Schedule_Checking" xml:space="preserve">
+    <value>予約の状態を確かめています…</value>
+  </data>
+  <data name="Schedule_Registering" xml:space="preserve">
+    <value>予約を登録しています…</value>
+  </data>
+  <data name="Schedule_Unregistering" xml:space="preserve">
+    <value>予約を解除しています…</value>
+  </data>
+  <data name="Schedule_Status_Registered" xml:space="preserve">
+    <value>登録されています。次回: {0}</value>
+  </data>
+  <data name="Schedule_Status_RegisteredNoNext" xml:space="preserve">
+    <value>登録されています (次回の予定はありません)</value>
+  </data>
+  <data name="Schedule_Status_Differs" xml:space="preserve">
+    <value>登録されていますが、内容が今の設定と違います。「毎日の予約を登録する」で登録し直してください。</value>
+  </data>
+  <data name="Schedule_Status_DiffersBlocked" xml:space="preserve">
+    <value>登録されていますが、内容が今の設定と違います。</value>
+  </data>
+  <data name="Schedule_Status_NotRegistered" xml:space="preserve">
+    <value>予約は登録されていません</value>
+  </data>
+  <data name="Schedule_Status_Unavailable" xml:space="preserve">
+    <value>予約の状態を確かめられませんでした。詳細はログ ({0}) を確認してください。</value>
+  </data>
+  <data name="Schedule_BlockedReason" xml:space="preserve">
+    <value>登録できません: {0}</value>
+  </data>
+  <data name="Schedule_Registered" xml:space="preserve">
+    <value>予約を登録しました (毎日 {0})。</value>
+  </data>
+  <data name="Schedule_ReRegistered" xml:space="preserve">
+    <value>設定の変更に合わせて予約を登録し直しました (毎日 {0})。</value>
+  </data>
+  <data name="Schedule_OperationFailed" xml:space="preserve">
+    <value>{0}。詳細はログ ({1}) を確認してください。</value>
+  </data>
+  <data name="Schedule_OperationFailedGeneric" xml:space="preserve">
+    <value>予約を操作できませんでした。詳細はログ ({0}) を確認してください。</value>
+  </data>
+  <data name="Schedule_Unregistered" xml:space="preserve">
+    <value>予約を解除しました。</value>
+  </data>
+  <data name="Schedule_UnregisterUnconfirmed" xml:space="preserve">
+    <value>予約の解除を要求しました (確認できず)。詳細はログ ({0}) を確認してください。</value>
+  </data>
+  <data name="Schedule_ReRegisterSkipped" xml:space="preserve">
+    <value>予約の状態を確かめられなかったため、予約は登録し直していません。詳細はログ ({0}) を確認してください。</value>
+  </data>
+
+  <!-- 状態画面 (ページ) -->
+  <data name="Status_OpenSettings.Content" xml:space="preserve">
+    <value>設定を開く</value>
+  </data>
+  <data name="Status_LastSuccessLabel.Text" xml:space="preserve">
+    <value>最後に成功したバックアップ</value>
+  </data>
+  <data name="Status_NextRunLabel.Text" xml:space="preserve">
+    <value>次回の予定</value>
+  </data>
+  <data name="Status_RunNow.Content" xml:space="preserve">
+    <value>今すぐバックアップ</value>
+  </data>
+  <data name="Status_DryRun.Content" xml:space="preserve">
+    <value>お試し実行</value>
+  </data>
+  <data name="Status_NoResult.Text" xml:space="preserve">
+    <value>まだ実行の結果がありません。</value>
+  </data>
+  <data name="Status_DestinationHeading.Text" xml:space="preserve">
+    <value>保存先</value>
+  </data>
+  <data name="Status_OpenDestination.Content" xml:space="preserve">
+    <value>保存先を開く</value>
+  </data>
+  <data name="Status_OpenLogs.Content" xml:space="preserve">
+    <value>ログを開く</value>
+  </data>
+  <data name="Status_SourcesHeading.Text" xml:space="preserve">
+    <value>対象ごとの前回の結果</value>
+  </data>
+  <data name="Status_SourcesEmpty.Text" xml:space="preserve">
+    <value>まだ実行の記録がありません。</value>
+  </data>
+  <data name="Status_CleanupHeading.Text" xml:space="preserve">
+    <value>保存先の整理</value>
+  </data>
+  <data name="Status_OrphansHint.Text" xml:space="preserve">
+    <value>設定から外した対象の複製は、保存先に残っています。要らなければここで削除できます。</value>
+  </data>
+  <data name="Status_DeleteOrphans.Content" xml:space="preserve">
+    <value>対象から外れた複製を削除…</value>
+  </data>
+  <data name="Status_RemnantsHint.Text" xml:space="preserve">
+    <value>後から除外に加えたフォルダーは、保存先の複製に残ったままです。調べてから削除できます。</value>
+  </data>
+  <data name="Status_ScanRemnants.Content" xml:space="preserve">
+    <value>除外の残りを調べる</value>
+  </data>
+  <data name="Status_DeleteRemnants.Content" xml:space="preserve">
+    <value>除外の残りを削除…</value>
+  </data>
+
+  <!-- 状態画面 (コードから) -->
+  <data name="Status_Running" xml:space="preserve">
+    <value>バックアップしています…</value>
+  </data>
+  <data name="Status_DryRunning" xml:space="preserve">
+    <value>お試し実行をしています (保存先には何も書きません)…</value>
+  </data>
+  <data name="Status_Cancelling" xml:space="preserve">
+    <value>中止しています…</value>
+  </data>
+  <data name="Status_RunBlocked" xml:space="preserve">
+    <value>実行できません: {0}</value>
+  </data>
+  <data name="Status_DestinationNotSet" xml:space="preserve">
+    <value>保存先が設定されていません</value>
+  </data>
+  <data name="Status_DestinationInvalid" xml:space="preserve">
+    <value>保存先の設定が正しくありません</value>
+  </data>
+  <data name="Status_Checking" xml:space="preserve">
+    <value>確かめています…</value>
+  </data>
+  <data name="Status_Unknown" xml:space="preserve">
+    <value>不明</value>
+  </data>
+  <data name="Status_LastSuccess_Never" xml:space="preserve">
+    <value>まだ成功していません</value>
+  </data>
+  <data name="Status_SourceLastSuccess_Never" xml:space="preserve">
+    <value>まだ成功していません</value>
+  </data>
+  <data name="Status_Ago_Minutes" xml:space="preserve">
+    <value>{0} 分前</value>
+  </data>
+  <data name="Status_Ago_Hours" xml:space="preserve">
+    <value>{0} 時間前</value>
+  </data>
+  <data name="Status_Ago_Days" xml:space="preserve">
+    <value>{0} 日前</value>
+  </data>
+  <data name="Status_SourceLastSuccess" xml:space="preserve">
+    <value>最終成功: {0}</value>
+  </data>
+  <data name="Status_SourceStreak" xml:space="preserve">
+    <value>{0} は {1} 回続けてバックアップされていません</value>
+  </data>
+  <data name="Status_NextRun" xml:space="preserve">
+    <value>{0}</value>
+  </data>
+  <data name="Status_NextRun_None" xml:space="preserve">
+    <value>予約は登録されていますが、次回の予定はありません</value>
+  </data>
+  <data name="Status_NextRun_NotRegistered" xml:space="preserve">
+    <value>予約が登録されていません</value>
+  </data>
+  <data name="Status_NextRun_Unavailable" xml:space="preserve">
+    <value>確かめられませんでした</value>
+  </data>
+  <data name="Status_Dest_Connected" xml:space="preserve">
+    <value>接続中</value>
+  </data>
+  <data name="Status_Dest_Missing" xml:space="preserve">
+    <value>見つかりません ({0} 日)</value>
+  </data>
+  <data name="Status_Dest_MarkerMissing" xml:space="preserve">
+    <value>保存先に目印がありません</value>
+  </data>
+  <data name="Status_Dest_MarkerMismatch" xml:space="preserve">
+    <value>保存先の目印が違います</value>
+  </data>
+  <data name="Status_FreeSpace" xml:space="preserve">
+    <value>空き容量: {0}</value>
+  </data>
+  <data name="Status_DeletedDays" xml:space="preserve">
+    <value>{0} 日分</value>
+  </data>
+  <data name="Status_Deleted" xml:space="preserve">
+    <value>退避した旧版: {0}、{1}</value>
+  </data>
+  <data name="Status_ResultTitle" xml:space="preserve">
+    <value>前回の結果</value>
+  </data>
+  <data name="Status_ResultTitle_DryRun" xml:space="preserve">
+    <value>お試し実行の結果</value>
+  </data>
+  <data name="Status_GuardHint" xml:space="preserve">
+    <value>「このまま実行」を押してください</value>
+  </data>
+  <data name="Status_GuardHint_DryRun" xml:space="preserve">
+    <value>「今すぐバックアップ」を押してください (お試し実行の結果です。本番でも変更が大きすぎるため止まります)</value>
+  </data>
+  <data name="Status_SeeLog" xml:space="preserve">
+    <value>詳細はログ ({0}) を確認してください。</value>
+  </data>
+  <data name="Status_LogNotWritten" xml:space="preserve">
+    <value>ログにも記録できませんでした (ログの置き場: {0})。</value>
+  </data>
+  <data name="Status_Run_Cancelled" xml:space="preserve">
+    <value>中断しました。</value>
+  </data>
+  <data name="Status_Run_StopFailed" xml:space="preserve">
+    <value>robocopy を停止できませんでした。タスク マネージャーで robocopy.exe を確認してください。{0}</value>
+  </data>
+  <data name="Status_Run_StopFailedKeptOpen" xml:space="preserve">
+    <value>ウインドウは閉じずに残しました。確かめてから、もう一度閉じてください。</value>
+  </data>
+  <data name="Status_Run_SettingsUnreadable" xml:space="preserve">
+    <value>設定ファイルを読めませんでした。{0}</value>
+  </data>
+  <data name="Status_Run_Failed" xml:space="preserve">
+    <value>処理に失敗しました。{0}</value>
+  </data>
+  <data name="Status_Run_SaveFailed" xml:space="preserve">
+    <value>実行の結果を記録できませんでした。{0}</value>
+  </data>
+  <data name="Status_OpenFailed" xml:space="preserve">
+    <value>エクスプローラーで開けませんでした。詳細はログ ({0}) を確認してください。</value>
+  </data>
+  <data name="Status_Orphans_NeedDestination" xml:space="preserve">
+    <value>保存先に接続して目印を確かめられたときに調べます。</value>
+  </data>
+  <data name="Status_Orphans_Unknown" xml:space="preserve">
+    <value>対象から外れた複製を確かめられませんでした。詳細はログ ({0}) を確認してください。</value>
+  </data>
+  <data name="Status_Orphans_None" xml:space="preserve">
+    <value>対象から外れた複製はありません。</value>
+  </data>
+  <data name="Status_Orphans_Count" xml:space="preserve">
+    <value>対象から外れた複製: {0} 個</value>
+  </data>
+  <data name="Status_Remnants_None" xml:space="preserve">
+    <value>除外の残りは見つかりませんでした。</value>
+  </data>
+  <data name="Status_Remnants_Count" xml:space="preserve">
+    <value>除外の残り: {0} 個</value>
+  </data>
+  <data name="Status_Remnants_ScanFailed" xml:space="preserve">
+    <value>除外の残りを確かめられませんでした。詳細はログ ({0}) を確認してください。</value>
+  </data>
+  <data name="Status_Remnants_Stale" xml:space="preserve">
+    <value>設定が変わったため、前に調べた結果を消しました。もう一度調べてください。</value>
+  </data>
+  <data name="Status_Remnants_PartialNone" xml:space="preserve">
+    <value>確かめられた範囲には除外の残りはありませんでした。ただし {0} 件の対象は、一部または全部を確かめられませんでした。詳細はログ ({1}) を確認してください。</value>
+  </data>
+  <data name="Status_Remnants_PartialCount" xml:space="preserve">
+    <value>除外の残り: {0} 個 (ほかに、{1} 件の対象は一部または全部を確かめられませんでした。詳細はログ ({2}) を確認してください)</value>
+  </data>
+  <data name="Status_DeleteOrphans_Title" xml:space="preserve">
+    <value>対象から外れた複製を削除しますか?</value>
+  </data>
+  <data name="Status_DeleteOrphans_Message" xml:space="preserve">
+    <value>設定から外した対象の複製 {0} 個を、保存先 ({1}) から削除します。削除したものは退避されず、元に戻せません。
+
+{2}</value>
+  </data>
+  <data name="Status_DeleteRemnants_Title" xml:space="preserve">
+    <value>除外の残りを削除しますか?</value>
+  </data>
+  <data name="Status_DeleteRemnants_Message" xml:space="preserve">
+    <value>除外に当たるのに複製に残っているフォルダー {0} 個を、保存先 ({1}) から削除します。削除したものは退避されず、元に戻せません。元のフォルダーには触れません。
+
+{2}</value>
+  </data>
+  <data name="Status_Delete_Primary" xml:space="preserve">
+    <value>削除</value>
+  </data>
+  <data name="Status_Cleanup_Deleted" xml:space="preserve">
+    <value>{0} 個を削除しました。</value>
+  </data>
+  <data name="Status_Cleanup_Failures" xml:space="preserve">
+    <value>{0} 個は削除できなかったか、消えたことを確認できませんでした。詳細はログ ({1}) を確認してください。</value>
+  </data>
+  <data name="Status_Cleanup_Skipped" xml:space="preserve">
+    <value>{0} 個は削除できない場所 (保存先の管理用のフォルダー _deleted / .tndbackup の中など) にあるため、削除しません。</value>
+  </data>
+  <data name="Status_Cleanup_SettingsChanged" xml:space="preserve">
+    <value>調べたあとで設定が変わったため、何も削除しませんでした。もう一度調べてから削除してください。</value>
+  </data>
+  <data name="Status_Cleanup_MarkerMismatch" xml:space="preserve">
+    <value>保存先の目印が一致しないため、何も削除しませんでした。保存先を確かめてください。</value>
+  </data>
+  <data name="Status_Cleanup_Refused" xml:space="preserve">
+    <value>削除できないフォルダーが含まれていたため、何も削除しませんでした。詳細はログ ({0}) を確認してください。</value>
+  </data>
+  <data name="Status_Cleanup_Unreachable" xml:space="preserve">
+    <value>保存先を確かめられなかったため、何も削除しませんでした。詳細はログ ({0}) を確認してください。</value>
+  </data>
+  <data name="Status_Cleanup_Failed" xml:space="preserve">
+    <value>整理できませんでした。詳細はログ ({0}) を確認してください。</value>
+  </data>
+
+  <!-- 実行の進捗と結果 (状態画面と初回の案内で共有) -->
+  <data name="RunOutput_Cancel.Content" xml:space="preserve">
+    <value>中止</value>
+  </data>
+  <data name="RunOutput_Progress.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>進捗</value>
+  </data>
+  <data name="RunOutput_GuardOverride.Content" xml:space="preserve">
+    <value>このまま実行</value>
+  </data>
+
+  <!-- 初回の案内 -->
+  <data name="FirstRun_Title.Text" xml:space="preserve">
+    <value>はじめに</value>
+  </data>
+  <data name="FirstRun_Intro.Text" xml:space="preserve">
+    <value>4 つの段で、毎日のバックアップを用意します。どの段も変更はその場で保存され、あとから設定の画面で変えられます。</value>
+  </data>
+  <data name="FirstRun_Later.Content" xml:space="preserve">
+    <value>あとで</value>
+  </data>
+  <data name="FirstRun_Step1.Text" xml:space="preserve">
+    <value>保存先を選ぶ</value>
+  </data>
+  <data name="FirstRun_Step2.Text" xml:space="preserve">
+    <value>対象を選ぶ</value>
+  </data>
+  <data name="FirstRun_Step3.Text" xml:space="preserve">
+    <value>お試し実行</value>
+  </data>
+  <data name="FirstRun_Step3Hint.Text" xml:space="preserve">
+    <value>お試し実行で、何が複製されるかを確かめる。保存先には何も書きません。</value>
+  </data>
+  <data name="FirstRun_DryRun.Content" xml:space="preserve">
+    <value>お試し実行</value>
+  </data>
+  <data name="FirstRun_Step4.Text" xml:space="preserve">
+    <value>毎日の予約を登録する</value>
+  </data>
+  <data name="FirstRun_Done.Content" xml:space="preserve">
+    <value>状態の画面へ</value>
+  </data>
+
+  <!-- 復元の画面 -->
+  <data name="Restore_Rescan.Content" xml:space="preserve">
+    <value>読み直す</value>
+  </data>
+  <data name="Restore_OpenOther.Content" xml:space="preserve">
+    <value>別の保存先を開く</value>
+  </data>
+  <data name="Restore_UseSettings.Content" xml:space="preserve">
+    <value>設定の保存先に戻す</value>
+  </data>
+  <data name="Restore_Machine.Header" xml:space="preserve">
+    <value>PC 名</value>
+  </data>
+  <data name="Restore_Search.Header" xml:space="preserve">
+    <value>検索</value>
+  </data>
+  <data name="Restore_Search.PlaceholderText" xml:space="preserve">
+    <value>ファイル名か相対パスの一部</value>
+  </data>
+  <data name="Restore_VersionFilter.Header" xml:space="preserve">
+    <value>版</value>
+  </data>
+  <data name="Restore_TargetFilter.Header" xml:space="preserve">
+    <value>対象</value>
+  </data>
+  <data name="Restore_Machine.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>PC 名</value>
+  </data>
+  <data name="Restore_Search.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>検索</value>
+  </data>
+  <data name="Restore_VersionFilter.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>版</value>
+  </data>
+  <data name="Restore_TargetFilter.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>対象</value>
+  </data>
+  <data name="Restore_ScanCancel.Content" xml:space="preserve">
+    <value>中止</value>
+  </data>
+  <data name="Restore_ColVersion.Text" xml:space="preserve">
+    <value>版</value>
+  </data>
+  <data name="Restore_ColTarget.Text" xml:space="preserve">
+    <value>対象</value>
+  </data>
+  <data name="Restore_ColName.Text" xml:space="preserve">
+    <value>ファイル名</value>
+  </data>
+  <data name="Restore_ColPath.Text" xml:space="preserve">
+    <value>相対パス</value>
+  </data>
+  <data name="Restore_ColSize.Text" xml:space="preserve">
+    <value>サイズ</value>
+  </data>
+  <data name="Restore_ColModified.Text" xml:space="preserve">
+    <value>更新日時</value>
+  </data>
+  <data name="Restore_List.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
+    <value>保存先の複製と退避した旧版</value>
+  </data>
+  <data name="Restore_RestoreCancel.Content" xml:space="preserve">
+    <value>中止</value>
+  </data>
+  <data name="Restore_Extract.Content" xml:space="preserve">
+    <value>取り出す</value>
+  </data>
+  <data name="Restore_ToOriginal.Content" xml:space="preserve">
+    <value>元の場所に戻す</value>
+  </data>
+  <data name="Restore_ToOriginalDisabled.Text" xml:space="preserve">
+    <value>元の場所に戻す: 設定なしで開いた保存先は元のパスが分からないため使えません (取り出すことはできます)。</value>
+  </data>
+  <data name="Restore_ActionsHint.Text" xml:space="preserve">
+    <value>取り出す: デスクトップの「復元」フォルダーにコピーします。元の場所に戻す: 対象の元フォルダーの同じ場所にコピーします。</value>
+  </data>
+  <data name="Restore_Source_Settings" xml:space="preserve">
+    <value>設定の保存先</value>
+  </data>
+  <data name="Restore_Source_Other" xml:space="preserve">
+    <value>別の保存先 (設定なし)</value>
+  </data>
+  <data name="Restore_Source_NotSet" xml:space="preserve">
+    <value>保存先が設定されていません</value>
+  </data>
+  <data name="Restore_MachineText" xml:space="preserve">
+    <value>PC 名: {0}</value>
+  </data>
+  <data name="Restore_DestinationNotSet" xml:space="preserve">
+    <value>保存先が設定されていません。「別の保存先を開く」で、複製のある保存先のフォルダーを選べます。</value>
+  </data>
+  <data name="Restore_DestinationInvalid" xml:space="preserve">
+    <value>保存先の設定が正しくありません。設定の画面で保存先を選び直すか、「別の保存先を開く」でフォルダーを選んでください。</value>
+  </data>
+  <data name="Restore_Unreachable" xml:space="preserve">
+    <value>保存先に届きません。ドライブやネットワークの接続を確かめてから「読み直す」を押してください。</value>
+  </data>
+  <data name="Restore_MarkerMismatch" xml:space="preserve">
+    <value>保存先に届きません (目印が設定と一致しません)。別のドライブがつながっていないか確かめてから「読み直す」を押してください。</value>
+  </data>
+  <data name="Restore_Other_Unreachable" xml:space="preserve">
+    <value>選んだフォルダーに届きません。接続を確かめてから選び直してください。</value>
+  </data>
+  <data name="Restore_Other_MarkerCorrupt" xml:space="preserve">
+    <value>選んだフォルダーの目印 (.tndbackup) を読めないため開けません。</value>
+  </data>
+  <data name="Restore_Other_NoMarker" xml:space="preserve">
+    <value>選んだフォルダーには TND Backup の目印 (.tndbackup) がないため開けません。複製のある保存先のフォルダーを選んでください。</value>
+  </data>
+  <data name="Restore_Other_Invalid" xml:space="preserve">
+    <value>このフォルダーは保存先として開けません。別のフォルダーを選んでください。</value>
+  </data>
+  <data name="Restore_Other_NoMachines" xml:space="preserve">
+    <value>選んだ保存先には PC 名のフォルダーがありません。</value>
+  </data>
+  <data name="Restore_Scanning" xml:space="preserve">
+    <value>一覧を作っています… {0} 件</value>
+  </data>
+  <data name="Restore_ScanCancelled" xml:space="preserve">
+    <value>一覧の作成を中止しました。</value>
+  </data>
+  <data name="Restore_ScanFailed" xml:space="preserve">
+    <value>一覧を作れませんでした。{0}</value>
+  </data>
+  <data name="Restore_Empty_NoCopies" xml:space="preserve">
+    <value>保存先に複製がありません</value>
+  </data>
+  <data name="Restore_Empty_NoMatch" xml:space="preserve">
+    <value>検索に一致するものがありません</value>
+  </data>
+  <data name="Restore_Count" xml:space="preserve">
+    <value>{0} 件を表示 (全 {1} 件)</value>
+  </data>
+  <data name="Restore_Selected" xml:space="preserve">
+    <value>{0} 件を選択</value>
+  </data>
+  <data name="Restore_Version_All" xml:space="preserve">
+    <value>すべて</value>
+  </data>
+  <data name="Restore_Version_Current" xml:space="preserve">
+    <value>現在</value>
+  </data>
+  <data name="Restore_Target_All" xml:space="preserve">
+    <value>すべての対象</value>
+  </data>
+  <data name="Restore_Duplicates" xml:space="preserve">
+    <value>同じファイルを指す項目は 1 つだけ選んでください (複数の版や、入れ子の対象で重なっているファイル: {0} 件。例: {1})。</value>
+  </data>
+  <data name="Restore_Conflict_Title" xml:space="preserve">
+    <value>同名のファイルが {0} 件あります</value>
+  </data>
+  <data name="Restore_Conflict_Message" xml:space="preserve">
+    <value>元の場所に、同じ名前のファイルが {0} 件あります。上書きすると、今あるファイルは保存先の版で置き換わり、元に戻せません。</value>
+  </data>
+  <data name="Restore_Conflict_Overwrite" xml:space="preserve">
+    <value>上書き</value>
+  </data>
+  <data name="Restore_Conflict_Skip" xml:space="preserve">
+    <value>既にあるものは飛ばす</value>
+  </data>
+  <data name="Restore_Conflict_Cancel" xml:space="preserve">
+    <value>やめる</value>
+  </data>
+  <data name="Restore_Counting" xml:space="preserve">
+    <value>元の場所に同名のファイルがあるかを確かめています…</value>
+  </data>
+  <data name="Restore_Restoring" xml:space="preserve">
+    <value>復元しています… {0} / {1} 件</value>
+  </data>
+  <data name="Restore_Cancelling" xml:space="preserve">
+    <value>中止しています (今のファイルが終わったら止まります)…</value>
+  </data>
+  <data name="Restore_Result_Extract" xml:space="preserve">
+    <value>取り出し: 復元 {0} / 飛ばした {1} / 失敗 {2}</value>
+  </data>
+  <data name="Restore_Result_ToOriginal" xml:space="preserve">
+    <value>元の場所に戻す: 復元 {0} / 飛ばした {1} / 失敗 {2}</value>
+  </data>
+  <data name="Restore_Result_Folder" xml:space="preserve">
+    <value>取り出し先: {0}</value>
+  </data>
+  <data name="Restore_OpenFailed" xml:space="preserve">
+    <value>取り出し先をエクスプローラーで開けませんでした。詳細はログ ({0}) を確認してください。</value>
+  </data>
+  <data name="Restore_Cancelled" xml:space="preserve">
+    <value>復元を中止しました。中止までに復元したファイルはそのまま残っています。件数はログ ({0}) を確認してください。</value>
+  </data>
+  <data name="Restore_Failed" xml:space="preserve">
+    <value>復元できませんでした。{0}</value>
+  </data>
+  <data name="Restore_DialogFailed" xml:space="preserve">
+    <value>確認のダイアログを出せなかったため、元の場所に戻していません。もう一度お試しください。詳細はログ ({0}) を確認してください。</value>
+  </data>
+  <data name="Status_BlockedByRestore" xml:space="preserve">
+    <value>復元の実行中は始められません。</value>
+  </data>
+  <data name="Restore_BlockedByRun" xml:space="preserve">
+    <value>バックアップの実行中は復元できません。</value>
+  </data>
+  <data name="Restore_BlockedByCleanup" xml:space="preserve">
+    <value>整理の削除の実行中は復元できません。</value>
+  </data>
+  <data name="Restore_BlockedByScheduledRun" xml:space="preserve">
+    <value>バックアップ (予約の実行) が進行中のため、元の場所に戻せません。終わってからもう一度お試しください。</value>
+  </data>
+  <data name="Restore_DestinationChanged" xml:space="preserve">
+    <value>保存先を確かめ直せなかったため、元の場所に戻しませんでした。一覧を読み直してからもう一度お試しください。</value>
+  </data>
+  <data name="Status_DialogFailed" xml:space="preserve">
+    <value>確認の画面を出せなかったため、何も削除していません。もう一度お試しください。詳細はログ ({0}) を確認してください。</value>
+  </data>
+  <data name="Settings_DialogFailed" xml:space="preserve">
+    <value>確認の画面を出せなかったため、保存先を変えていません。もう一度お試しください。詳細はログ ({0}) を確認してください。</value>
+  </data>
+  <data name="Restore_Conflict_Unverified" xml:space="preserve">
+    <value>(ほかに {0} 件は、元の場所にあるかどうかを確かめられませんでした。「上書き」「既にあるものは飛ばす」のどちらを選んでも、書く時点で確かめられなければ、これらは書かずに失敗になります)</value>
+  </data>
+  <data name="Restore_Conflict_TitleUnverified" xml:space="preserve">
+    <value>元の場所を確かめられなかったファイルがあります</value>
+  </data>
+  <data name="Restore_Conflict_MessageUnverifiedOnly" xml:space="preserve">
+    <value>元の場所に同じ名前のファイルがあるかどうかを、{0} 件について確かめられませんでした。「上書き」「既にあるものは飛ばす」のどちらを選んでも、書く時点で確かめられなければ、これらは書かずに失敗になります。書く時点で確かめられたものは選んだとおりに扱います (上書きを選ぶと、あったファイルは保存先の版で置き換わり、元に戻せません)。</value>
+  </data>
+  <data name="Restore_CancelledNothingWritten" xml:space="preserve">
+    <value>何も書かずに復元を中止しました。</value>
+  </data>
+</root>

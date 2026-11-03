@@ -3,16 +3,16 @@ using TNDBackup.Core.Robocopy;
 using TNDBackup.Core.Run;
 using TNDBackup.Core.Settings;
 
-namespace TNDBackup.Cli;
+namespace TNDBackup.Headless;
 
-/// <summary>RunReport を標準出力の行にする (I/O はしない)。</summary>
-internal static class ReportText
+/// <summary>RunReport を標準出力の行にする (I/O はしない)。画面の「今回の結果」も同じ文言を使う。</summary>
+public static class ReportText
 {
     /// <summary>
     /// 対象ごとの行。複製した (またはお試しで見込んだ) 対象と失敗した対象を設定の順に、
     /// 次に飛ばした対象 (歯止め以外)、最後に歯止めで止めた対象。
     /// </summary>
-    /// <param name="guardOverrideCommand">歯止めで止めた対象の行に添える、実行し直すための引数 (呼び出し側が組み立てる)。</param>
+    /// <param name="guardOverrideCommand">歯止めで止めた対象の行に添える、実行し直すためのコマンド (呼び出し側が HeadlessArguments.GuardOverrideCommand で組み立てる)。</param>
     public static IEnumerable<string> SourceLines(RunReport report, string guardOverrideCommand)
     {
         foreach (var s in report.Sources.Where(s => s.Skip == SkipReason.None))
@@ -67,8 +67,8 @@ internal static class ReportText
                + $"確かめたうえで実行するには {guardOverrideCommand}";
     }
 
-    /// <summary>1 GB 未満は MB、それ以上は GB。小数 1 桁 (1024 倍単位、InvariantCulture)。</summary>
-    internal static string Size(long bytes)
+    /// <summary>1 GB 未満は MB、それ以上は GB。小数 1 桁 (1024 倍単位、InvariantCulture)。設定画面の概算サイズも同じ書式を使う。</summary>
+    public static string Size(long bytes)
     {
         const double Mb = 1024d * 1024;
         const double Gb = Mb * 1024;
@@ -78,7 +78,8 @@ internal static class ReportText
     }
 
     // 既定の腕 (_) は書かない: 理由を足したときに文言の書き忘れをビルドで止める (Directory.Build.props の CS8509)。
-    static string SkipText(SkipReason reason) => reason switch
+    // ToastText も同じ文を使う (文言の表を二重に持たない)。
+    internal static string SkipText(SkipReason reason) => reason switch
     {
         SkipReason.SourceMissing => "元フォルダーがありません",
         SkipReason.SourceUnreachable => "元フォルダーを見に行けません",
@@ -88,7 +89,7 @@ internal static class ReportText
         SkipReason.None => "飛ばしていません",
     };
 
-    static string NotRunText(NotRunReason reason, SettingsIssue issue, BackupSettings settings) => reason switch
+    internal static string NotRunText(NotRunReason reason, SettingsIssue issue, BackupSettings settings) => reason switch
     {
         NotRunReason.NoDestinationConfigured when settings.Destination is null => "保存先が設定されていません",
         NotRunReason.NoDestinationConfigured => "保存先の設定が正しくありません",

@@ -98,7 +98,8 @@ public sealed class BackupRunner
         var sources = settings.Sources.Where(s => s.Enabled).ToList();
         if (sources.Count == 0)
             return NotRun(NotRunReason.NoSourcesConfigured, "対象が設定されていません", startedAt, DestinationCheck.UnknownFreeBytes, o, ct);
-        if (FindSettingsIssue(sources, dest, layout) is { } invalid)
+        // 矛盾の規則は設定画面と共有する (SettingsGate)。最初の 1 件で止める。
+        if (SettingsGate.Describe(settings, _paths.DataRoot) is [var invalid, ..])
             return NotRun(NotRunReason.InvalidSettings, invalid.Message, startedAt, DestinationCheck.UnknownFreeBytes, o, ct, invalid.Issue);
 
         // 同じ PC 名フォルダーへの実行は 1 つだけ (dry run も。お試しの一覧の最中に本番が書き換えないように)。待たない。
@@ -192,53 +193,6 @@ public sealed class BackupRunner
     }
 
     /// <summary>
-    /// 有効な対象とデータの置き場の矛盾を探す。問題が無ければ null。見る順: id が無い → id の重複 →
-    /// 表示名の重複 (複製フォルダーのパスを大文字小文字を区別せずに比べる) → データの置き場と保存先の重なり。
-    /// 表示名をフォルダー名に使えない対象・完全なパスでない対象は、ここでは比べない (SourcePipeline がその対象を飛ばす)。
-    /// </summary>
-    (SettingsIssue Issue, string Message)? FindSettingsIssue(IReadOnlyList<SourceSettings> sources, DestinationSettings dest, DestinationLayout layout)
-    {
-        var missing = sources.Where(s => s.Id == Guid.Empty).Select(s => s.DisplayName).ToList();
-        if (missing.Count > 0)
-            return (SettingsIssue.MissingId, $"id が無い対象があります: {string.Join("、", missing)}");
-
-        var sameId = sources.GroupBy(s => s.Id).FirstOrDefault(g => g.Count() > 1);
-        if (sameId is not null)
-            return (SettingsIssue.DuplicateId, $"設定に同じ Id の対象があります: {sameId.Key} ({string.Join("、", sameId.Select(s => s.DisplayName))})");
-
-        var byMirror = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var s in sources)
-        {
-            string mirror;
-            try
-            {
-                mirror = layout.MirrorPath(s.DisplayName);
-            }
-            catch (ArgumentException)
-            {
-                continue;
-            }
-            if (byMirror.TryGetValue(mirror, out var first))
-                return (SettingsIssue.DuplicateDisplayName, $"設定に同じ表示名の対象があります: {first} と {s.DisplayName}");
-            byMirror.Add(mirror, s.DisplayName);
-        }
-
-        // データの置き場 (ログ・状態) が保存先と重なると、目印の照合の前や複製・整理の最中に保存先へ自分で書き込んでしまう。
-        // 置き場が対象の中にあるのは止めない (利用者フォルダーの根を対象にすると既定の置き場 %LOCALAPPDATA% はその中に入る。
-        // ログと state.json が複製されるだけで、保存先への書き込みは目印の照合の後という規則は破れない)。
-        try
-        {
-            if (PathRelation.IsSameOrNested(_paths.DataRoot, dest.Path))
-                return (SettingsIssue.DataRootOverlap, $"データの置き場が保存先と重なっています: {_paths.DataRoot}");
-        }
-        catch (ArgumentException)
-        {
-            return (SettingsIssue.DataRootOverlap, $"データの置き場が完全なパスではありません: {_paths.DataRoot}");
-        }
-        return null;
-    }
-
-    /// <summary>
     /// 目印の Machines に PC 名が無ければ加える。失敗してもログに残して続ける
     /// (対象ごとに保存先と目印を確かめ直してから書くので、ここで止めなくても安全側に倒れる)。
     /// </summary>
@@ -271,7 +225,9 @@ public sealed class BackupRunner
             if (CanPurgeDeleted(dest, layout))
             {
                 ct.ThrowIfCancellationRequested();
-                retention.PurgeDeleted(layout.DeletedRoot, today, settings.RetentionDays, ct);
+                // 2 件目からは各日付フォルダーの直前に目印を照合する (1 件目は CanPurgeDeleted の確認がその直前)
+                retention.PurgeDeleted(layout.DeletedRoot, today, settings.RetentionDays, ct,
+                    () => DestinationMarker.Verify(dest.Path, dest.MarkerId));
             }
         }
         catch (Exception e) when (e is not OperationCanceledException)

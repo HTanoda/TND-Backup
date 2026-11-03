@@ -1,0 +1,85 @@
+<UserControl
+    x:Class="TNDBackup.App.Controls.SchedulePanel"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:v="using:TNDBackup.App.Views"
+    Loaded="OnLoaded">
+
+    <!-- 毎日の予約 (時刻、サインイン時、状態、登録 / 解除)。設定画面と初回の案内の 4 段目で使う。 -->
+    <StackPanel Spacing="12">
+        <TextBlock x:Uid="Schedule_Hint" Style="{StaticResource SettingsHintStyle}" />
+
+        <Border Style="{StaticResource SettingsCardStyle}">
+            <StackPanel Spacing="20">
+                <Grid ColumnSpacing="32" RowSpacing="12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <TimePicker
+                        x:Uid="Schedule_Time"
+                        ClockIdentifier="24HourClock"
+                        MinuteIncrement="1"
+                        SelectedTime="{x:Bind ViewModel.DailyAtTime, Mode=TwoWay}" />
+                    <ToggleSwitch
+                        x:Uid="Schedule_RunAtLogon"
+                        Grid.Column="1"
+                        IsOn="{x:Bind ViewModel.RunAtLogon, Mode=TwoWay}" />
+                </Grid>
+
+                <StackPanel Spacing="4">
+                    <TextBlock x:Uid="Schedule_StatusLabel" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                    <Grid ColumnSpacing="8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <ProgressRing
+                            Width="16"
+                            Height="16"
+                            IsActive="{x:Bind ViewModel.IsScheduleBusy, Mode=OneWay}" />
+                        <TextBlock
+                            Grid.Column="1"
+                            VerticalAlignment="Center"
+                            Text="{x:Bind ViewModel.ScheduleStatusText, Mode=OneWay}"
+                            TextWrapping="Wrap" />
+                    </Grid>
+                </StackPanel>
+
+                <!-- 押せないときは理由をボタンの横に出す (実行を止める設定の問題)。 -->
+                <Grid ColumnSpacing="12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <Button
+                        x:Uid="Schedule_Register"
+                        VerticalAlignment="Center"
+                        Click="OnRegisterClick"
+                        IsEnabled="{x:Bind ViewModel.CanRegister, Mode=OneWay}"
+                        Style="{StaticResource AccentButtonStyle}" />
+                    <Button
+                        x:Uid="Schedule_Unregister"
+                        Grid.Column="1"
+                        VerticalAlignment="Center"
+                        Click="OnUnregisterClick"
+                        IsEnabled="{x:Bind ViewModel.CanUnregister, Mode=OneWay}" />
+                    <TextBlock
+                        Grid.Column="2"
+                        VerticalAlignment="Center"
+                        Foreground="{ThemeResource SystemFillColorCautionBrush}"
+                        Style="{StaticResource CaptionTextBlockStyle}"
+                        Text="{x:Bind ViewModel.RegisterBlockedText, Mode=OneWay}"
+                        TextWrapping="Wrap"
+                        Visibility="{x:Bind ViewModel.IsRunBlocked, Mode=OneWay}" />
+                </Grid>
+            </StackPanel>
+        </Border>
+
+        <InfoBar
+            IsOpen="{x:Bind ViewModel.ScheduleMessage.IsOpen, Mode=TwoWay}"
+            Message="{x:Bind ViewModel.ScheduleMessage.Text, Mode=OneWay}"
+            Severity="{x:Bind v:InfoBarLevel.Severity(ViewModel.ScheduleMessage.Level), Mode=OneWay}" />
+    </StackPanel>
+</UserControl>

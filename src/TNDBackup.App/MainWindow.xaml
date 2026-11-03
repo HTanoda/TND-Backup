@@ -1,0 +1,77 @@
+<Window
+    x:Class="TNDBackup.App.MainWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <Grid x:Name="RootGrid">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- タイトルバーに重ねる行。SetTitleBar でドラッグ領域として登録する。 -->
+        <Grid
+            x:Name="AppTitleBar"
+            Grid.Row="0"
+            Height="44">
+            <StackPanel
+                Margin="16,0,0,0"
+                VerticalAlignment="Center"
+                Orientation="Horizontal"
+                Spacing="10">
+                <Image
+                    x:Name="TitleBarIcon"
+                    Width="18"
+                    Height="18"
+                    AutomationProperties.AccessibilityView="Raw" />
+                <TextBlock
+                    x:Name="TitleBarText"
+                    x:Uid="Main_TitleBar"
+                    VerticalAlignment="Center"
+                    Style="{StaticResource CaptionTextBlockStyle}" />
+            </StackPanel>
+        </Grid>
+
+        <!-- 状態 / 設定 / 復元 はタブと同じ扱い (行き来しても戻る履歴を作らない)。設定は Windows 既定の歯車の項目でなく、自前の項目にする。 -->
+        <NavigationView
+            x:Name="Nav"
+            Grid.Row="1"
+            IsBackButtonVisible="Collapsed"
+            IsBackEnabled="False"
+            IsSettingsVisible="False"
+            IsTitleBarAutoPaddingEnabled="False"
+            OpenPaneLength="200"
+            PaneDisplayMode="LeftCompact"
+            SelectionChanged="OnNavSelectionChanged">
+
+            <NavigationView.MenuItems>
+                <NavigationViewItem
+                    x:Name="StatusItem"
+                    x:Uid="Nav_Status"
+                    Tag="status">
+                    <NavigationViewItem.Icon>
+                        <FontIcon Glyph="&#xE946;" />
+                    </NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem
+                    x:Name="SettingsItem"
+                    x:Uid="Nav_Settings"
+                    Tag="settings">
+                    <NavigationViewItem.Icon>
+                        <FontIcon Glyph="&#xE713;" />
+                    </NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem
+                    x:Name="RestoreItem"
+                    x:Uid="Nav_Restore"
+                    Tag="restore">
+                    <NavigationViewItem.Icon>
+                        <FontIcon Glyph="&#xE777;" />
+                    </NavigationViewItem.Icon>
+                </NavigationViewItem>
+            </NavigationView.MenuItems>
+
+            <Frame x:Name="ContentFrame" Navigated="OnFrameNavigated" />
+        </NavigationView>
+    </Grid>
+</Window>

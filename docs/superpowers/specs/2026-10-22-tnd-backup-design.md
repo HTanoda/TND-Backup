@@ -59,10 +59,10 @@ Windows 標準の「ファイル履歴」を個人の開発 PC で使ってい�
 
 - **(利用者)** C# / .NET、WinUI 3 (Windows App SDK)、self-contained の exe、Inno Setup 7 のインストーラー、GitHub で公開、MIT。
 - **(設計者)** 既存の TND Shuttle の作りに揃える:
-  - .NET 10、`net10.0-windows10.0.19041.0`、TargetPlatformMinVersion 10.0.17763.0、Windows App SDK 2.5.1、unpackaged (`WindowsPackageType=None`)、`WindowsAppSDKSelfContained=true`、`SelfContained=true`、win-x64、フォルダー形式の publish を [Files] で丸ごと同梱。
+  - .NET 10、`net10.0-windows10.0.19041.0`、TargetPlatformMinVersion 10.0.17763.0、Windows App SDK 2.6.4 (当初 2.5.1。2026-11-02 に更新)、unpackaged (`WindowsPackageType=None`)、`WindowsAppSDKSelfContained=true`、`SelfContained=true`、win-x64、フォルダー形式の publish を [Files] で丸ごと同梱。
   - 構成: `Directory.Build.props` (版数・製作者の唯一の正) / `src/TNDBackup.Core` (ロジック。UI 非依存) / `src/TNDBackup.App` (WinUI 3) / `tests/TNDBackup.Core.Tests` (xUnit) / `installer/{setup.iss,build.ps1}` / `docs/`。
   - MVVM は CommunityToolkit.Mvvm 8.4.2。外部 UI ライブラリは使わない。アイコンは Segoe Fluent Icons。
-  - テーマ (system / light / dark)、動きを減らす設定、単一起動 Mutex、通知 (AppNotificationManager と、Windows App SDK 2.5.1 の既知バグ回避の Insights DLL 同梱)、`--unregister-notifications` の作法は Shuttle から持ち込む。
+  - テーマ (system / light / dark)、動きを減らす設定、単一起動 Mutex、通知 (AppNotificationManager)、`--unregister-notifications` の作法は Shuttle から持ち込む。Shuttle の Insights DLL 同梱 (Windows App SDK 2.5.1 の既知バグ回避) は、2.6.4 では不要と確かめたので持ち込まない (2026-11-02)。
   - データは `%LOCALAPPDATA%\TND\TNDBackup\`: `settings.json`、`state.json`、`logs\app-YYYYMMDD.log`、`logs\robocopy\`。
   - 設定は JSON (System.Text.Json、インデント付き、enum は文字列、`settings.tmp` 経由の原子的書き込み、読み込み時の値の丸め)。スキーマ版番号 `schemaVersion` を持ち、将来の移行に備える。
   - ログは Shuttle の DailyFileLogger と同じ書式 `yyyy-MM-dd HH:mm:ss [LEVEL] module: message`、UTF-8 BOM なし、日次、30 日で削除。個人情報 (ファイル名は可、内容は不可) とパスワードは出さない。
@@ -157,6 +157,7 @@ settings.json
 - 復元先: 既定は `デスクトップ\復元\YYYYMMDD-HHmmss\<対象>\<相対パス>` に**取り出す**。「元の場所に戻す」を選んだときだけ、同名ファイルの件数を見せて「上書き / 既にあるものは飛ばす / やめる」を 1 回聞く (アンチゴール対策 3)。
 - 復元の進捗と結果 (復元・飛ばした・失敗の件数) を表示し、取り出した場合はフォルダーを開く。
 - 一覧の走査は数万件を想定し、UI を止めない (バックグラウンドで読み込み、進捗を出す)。
+- 画面の中の実行・整理の削除・復元は同時に 1 つ (始められないボタンは無効にして理由を横に出す)。「元の場所に戻す」は予約の実行 (別のプロセス) とも排他にする (実行の排他 `RunLock` を書く直前に取る。取れなければ何も書かずに案内する)。「取り出す」は保存先を読むだけなので `RunLock` を取らない (2026-11-02 修正波 C で追記)。
 
 ### 6.6 画面
 
@@ -176,7 +177,7 @@ settings.json
 
 ### 6.7 予約 (タスク スケジューラ)
 
-- タスク名 `TND Backup`。トリガー: 毎日 `dailyAt` と (設定なら) ログオン時。設定: 利用者アカウント、ログオン中のみ、昇格なし、「予定時刻を過ぎていたら可能になり次第実行」、多重起動は無視、実行時間上限 6 時間、バッテリー駆動でも実行。
+- タスク名 `TND Backup (<利用者名>)` (利用者ごとに 1 つ。同じ PC の別の利用者と名前が衝突しないため)。トリガー: 毎日 `dailyAt` と (設定なら) ログオン時。設定: 利用者アカウント、ログオン中のみ、昇格なし、「予定時刻を過ぎていたら可能になり次第実行」、多重起動は無視、実行時間上限 6 時間、バッテリー駆動でも実行。
 - 画面の「予約を登録 / 解除」で登録・削除し、登録状態と次回予定を表示する。設定の時刻を変えたら再登録する。
 - アンインストール時に `--unregister-task` で解除する。
 
@@ -208,10 +209,10 @@ settings.json
 
 ## 8. 配布
 
-- GitHub の公開リポジトリ (`HTanoda/TNDBackup`)。`LICENSE` (MIT)、`THIRD-PARTY-NOTICES.txt` (Windows App SDK、CommunityToolkit.Mvvm 等)、`README.md` (日本語。できること / 必要環境 / インストール / 使い方 / 復元 / 安全性の考え方 / ビルドとテスト)、`docs/releases/v<ver>.md`、`docs/HANDOFF.md`。
+- GitHub の公開リポジトリ (`HTanoda/TND-Backup`)。`LICENSE` (MIT)、`THIRD-PARTY-NOTICES.txt` (Windows App SDK、CommunityToolkit.Mvvm 等)、`README.md` (日本語。できること / 必要環境 / インストール / 使い方 / 復元 / 安全性の考え方 / ビルドとテスト)、`docs/releases/v<ver>.md`、`docs/HANDOFF.md`。
 - 配布物は GitHub Releases の `TNDBackup-Setup-<ver>.exe`。コード署名は行わない (SmartScreen の警告が出ることを README に書く)。
 - リポジトリに作者の環境固有の値を含めない。テストのフィクスチャは架空の名前を使う。
-- 作者の現在の運用 (PowerShell 版、保存先 `D:\Backup`) は、この版が使えるまで動かし続ける。移行は新しい保存先フォルダーで始める (既存フォルダーの引き継ぎは最初の版では行わない)。
+- 作者の現在の運用 (PowerShell 版のスクリプトと、その保存先) は、この版が使えるまで動かし続ける。移行は新しい保存先フォルダーで始める (既存フォルダーの引き継ぎは最初の版では行わない)。
 
 ## 9. 品質
 

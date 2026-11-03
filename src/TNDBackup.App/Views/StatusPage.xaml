@@ -1,0 +1,311 @@
+<Page
+    x:Class="TNDBackup.App.Views.StatusPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:TNDBackup.App.Controls"
+    xmlns:v="using:TNDBackup.App.Views"
+    xmlns:vm="using:TNDBackup.App.ViewModels">
+
+    <!--
+        状態の画面 (アプリの最初の画面)。上から: 最終成功と次回の予定と実行のボタン、進捗と今回の結果、保存先、
+        対象ごとの前回の結果、保存先の整理 (対象から外れた複製と除外の残り)。
+        色は Windows の配色の資源だけを使う (赤 = 48 時間を超えた最終成功と目印の違い、黄 = 見つからない保存先と飛ばしの積み重ね)。
+        配置: 横には巻かず (幅は窓に合わせる)、内容は最大 880 で中央に置く (Stretch と MaxWidth の組で中央に寄る)。
+        長い文字列は折り返す。
+    -->
+    <ScrollViewer
+        HorizontalContentAlignment="Stretch"
+        HorizontalScrollBarVisibility="Disabled"
+        HorizontalScrollMode="Disabled">
+        <StackPanel
+            MaxWidth="880"
+            Padding="40,28,40,48"
+            HorizontalAlignment="Stretch"
+            Spacing="28">
+
+            <TextBlock
+                x:Uid="Status_Title"
+                AutomationProperties.HeadingLevel="Level1"
+                Style="{StaticResource TitleTextBlockStyle}" />
+
+            <!-- 保存先が未設定 / 設定が正しくない。設定の画面へ案内する。 -->
+            <InfoBar
+                IsClosable="False"
+                IsOpen="{x:Bind ViewModel.ShowDestinationNotice, Mode=OneWay}"
+                Message="{x:Bind ViewModel.DestinationNoticeText, Mode=OneWay}"
+                Severity="Warning">
+                <InfoBar.ActionButton>
+                    <Button x:Uid="Status_OpenSettings" Click="OnOpenSettingsClick" />
+                </InfoBar.ActionButton>
+            </InfoBar>
+
+            <!-- 要: 最終成功、次回の予定、実行のボタン。 -->
+            <Border Padding="20" Style="{StaticResource SettingsCardStyle}">
+                <StackPanel Spacing="20">
+                    <Grid ColumnSpacing="40" RowSpacing="12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Spacing="2">
+                            <TextBlock x:Uid="Status_LastSuccessLabel" Style="{StaticResource SettingsDetailStyle}" />
+                            <TextBlock
+                                Style="{StaticResource SubtitleTextBlockStyle}"
+                                Text="{x:Bind ViewModel.LastSuccessText, Mode=OneWay}"
+                                TextWrapping="Wrap"
+                                Visibility="{x:Bind ViewModel.IsLastSuccessNotStale, Mode=OneWay}" />
+                            <TextBlock
+                                Foreground="{ThemeResource SystemFillColorCriticalBrush}"
+                                Style="{StaticResource SubtitleTextBlockStyle}"
+                                Text="{x:Bind ViewModel.LastSuccessText, Mode=OneWay}"
+                                TextWrapping="Wrap"
+                                Visibility="{x:Bind ViewModel.IsLastSuccessStale, Mode=OneWay}" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="1" Spacing="2">
+                            <TextBlock x:Uid="Status_NextRunLabel" Style="{StaticResource SettingsDetailStyle}" />
+                            <TextBlock
+                                Margin="0,4,0,0"
+                                Text="{x:Bind ViewModel.NextRunText, Mode=OneWay}"
+                                TextWrapping="Wrap" />
+                        </StackPanel>
+                    </Grid>
+
+                    <!-- 押した瞬間に無効になり、下に「実行中…」と中止が出る。押せないときは理由を横に出す。 -->
+                    <Grid ColumnSpacing="12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <Button
+                            x:Uid="Status_RunNow"
+                            Click="OnRunNowClick"
+                            IsEnabled="{x:Bind ViewModel.CanStart, Mode=OneWay}"
+                            Style="{StaticResource AccentButtonStyle}" />
+                        <Button
+                            x:Uid="Status_DryRun"
+                            Grid.Column="1"
+                            Click="OnDryRunClick"
+                            IsEnabled="{x:Bind ViewModel.CanStart, Mode=OneWay}" />
+                        <TextBlock
+                            Grid.Column="2"
+                            VerticalAlignment="Center"
+                            Foreground="{ThemeResource SystemFillColorCautionBrush}"
+                            Style="{StaticResource CaptionTextBlockStyle}"
+                            Text="{x:Bind ViewModel.RunBlockedText, Mode=OneWay}"
+                            TextWrapping="Wrap"
+                            Visibility="{x:Bind ViewModel.ShowRunBlockedReason, Mode=OneWay}" />
+                    </Grid>
+                </StackPanel>
+            </Border>
+
+            <StackPanel Spacing="12">
+                <controls:RunOutput ViewModel="{x:Bind ViewModel}" />
+                <TextBlock
+                    x:Uid="Status_NoResult"
+                    Style="{StaticResource SettingsHintStyle}"
+                    Visibility="{x:Bind ViewModel.HasNoResult, Mode=OneWay}" />
+            </StackPanel>
+
+            <!-- 保存先 -->
+            <StackPanel Spacing="12">
+                <TextBlock
+                    x:Uid="Status_DestinationHeading"
+                    AutomationProperties.HeadingLevel="Level2"
+                    Style="{StaticResource SettingsSectionHeadingStyle}" />
+                <Border Style="{StaticResource SettingsCardStyle}" Visibility="{x:Bind ViewModel.ShowDestinationDetails, Mode=OneWay}">
+                    <Grid ColumnSpacing="16">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <FontIcon
+                            VerticalAlignment="Top"
+                            AutomationProperties.AccessibilityView="Raw"
+                            FontSize="20"
+                            Glyph="&#xEDA2;" />
+                        <StackPanel Grid.Column="1" Spacing="4">
+                            <TextBlock
+                                IsTextSelectionEnabled="True"
+                                Style="{StaticResource BodyStrongTextBlockStyle}"
+                                Text="{x:Bind ViewModel.DestinationPathText, Mode=OneWay}"
+                                TextWrapping="Wrap" />
+                            <TextBlock
+                                Text="{x:Bind ViewModel.DestinationStateText, Mode=OneWay}"
+                                TextWrapping="Wrap"
+                                Visibility="{x:Bind ViewModel.IsDestinationStateNormal, Mode=OneWay}" />
+                            <TextBlock
+                                Foreground="{ThemeResource SystemFillColorCautionBrush}"
+                                Text="{x:Bind ViewModel.DestinationStateText, Mode=OneWay}"
+                                TextWrapping="Wrap"
+                                Visibility="{x:Bind ViewModel.IsDestinationStateWarning, Mode=OneWay}" />
+                            <TextBlock
+                                Foreground="{ThemeResource SystemFillColorCriticalBrush}"
+                                Text="{x:Bind ViewModel.DestinationStateText, Mode=OneWay}"
+                                TextWrapping="Wrap"
+                                Visibility="{x:Bind ViewModel.IsDestinationStateError, Mode=OneWay}" />
+                            <TextBlock
+                                Style="{StaticResource SettingsDetailStyle}"
+                                Text="{x:Bind ViewModel.FreeSpaceText, Mode=OneWay}"
+                                TextWrapping="Wrap" />
+                            <TextBlock
+                                Style="{StaticResource SettingsDetailStyle}"
+                                Text="{x:Bind ViewModel.DeletedText, Mode=OneWay}"
+                                TextWrapping="Wrap" />
+                        </StackPanel>
+                    </Grid>
+                </Border>
+                <StackPanel Orientation="Horizontal" Spacing="12">
+                    <Button
+                        x:Uid="Status_OpenDestination"
+                        Click="OnOpenDestinationClick"
+                        IsEnabled="{x:Bind ViewModel.ShowDestinationDetails, Mode=OneWay}" />
+                    <Button x:Uid="Status_OpenLogs" Click="OnOpenLogsClick" />
+                </StackPanel>
+                <InfoBar
+                    IsOpen="{x:Bind ViewModel.DestinationMessage.IsOpen, Mode=TwoWay}"
+                    Message="{x:Bind ViewModel.DestinationMessage.Text, Mode=OneWay}"
+                    Severity="{x:Bind v:InfoBarLevel.Severity(ViewModel.DestinationMessage.Level), Mode=OneWay}" />
+            </StackPanel>
+
+            <!-- 対象ごとの前回の結果 -->
+            <StackPanel Spacing="12">
+                <TextBlock
+                    x:Uid="Status_SourcesHeading"
+                    AutomationProperties.HeadingLevel="Level2"
+                    Style="{StaticResource SettingsSectionHeadingStyle}" />
+                <TextBlock
+                    x:Uid="Status_SourcesEmpty"
+                    Style="{StaticResource SettingsHintStyle}"
+                    Visibility="{x:Bind ViewModel.HasNoSourceRows, Mode=OneWay}" />
+                <Border Style="{StaticResource SettingsCardStyle}" Visibility="{x:Bind ViewModel.HasSourceRows, Mode=OneWay}">
+                    <ItemsControl ItemsSource="{x:Bind ViewModel.SourceRows, Mode=OneWay}">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <StackPanel Spacing="12" />
+                            </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="vm:SourceRowItem">
+                                <StackPanel Spacing="2">
+                                    <TextBlock
+                                        Style="{StaticResource BodyStrongTextBlockStyle}"
+                                        Text="{x:Bind Name}"
+                                        TextWrapping="Wrap" />
+                                    <TextBlock
+                                        Style="{StaticResource SettingsDetailStyle}"
+                                        Text="{x:Bind LastSuccessText}"
+                                        TextWrapping="Wrap"
+                                        Visibility="{x:Bind IsNotStale}" />
+                                    <TextBlock
+                                        Foreground="{ThemeResource SystemFillColorCriticalBrush}"
+                                        Style="{StaticResource CaptionTextBlockStyle}"
+                                        Text="{x:Bind LastSuccessText}"
+                                        TextWrapping="Wrap"
+                                        Visibility="{x:Bind IsStale}" />
+                                    <TextBlock
+                                        Foreground="{ThemeResource SystemFillColorCautionBrush}"
+                                        Style="{StaticResource CaptionTextBlockStyle}"
+                                        Text="{x:Bind StreakText}"
+                                        TextWrapping="Wrap"
+                                        Visibility="{x:Bind ShowStreak}" />
+                                </StackPanel>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </Border>
+            </StackPanel>
+
+            <!-- 保存先の整理。削除は名前を並べた確認のダイアログ (設計書 §6.6 の 2 つの破壊的な確認の 1 つ) を通す。 -->
+            <StackPanel Spacing="12">
+                <TextBlock
+                    x:Uid="Status_CleanupHeading"
+                    AutomationProperties.HeadingLevel="Level2"
+                    Style="{StaticResource SettingsSectionHeadingStyle}" />
+                <Border Style="{StaticResource SettingsCardStyle}">
+                    <StackPanel Spacing="20">
+                        <StackPanel Spacing="8">
+                            <TextBlock x:Uid="Status_OrphansHint" Style="{StaticResource SettingsHintStyle}" />
+                            <TextBlock
+                                Style="{StaticResource BodyStrongTextBlockStyle}"
+                                Text="{x:Bind ViewModel.OrphanSummaryText, Mode=OneWay}"
+                                TextWrapping="Wrap" />
+                            <ScrollViewer
+                                MaxHeight="160"
+                                HorizontalScrollBarVisibility="Disabled"
+                                HorizontalScrollMode="Disabled">
+                                <ItemsControl ItemsSource="{x:Bind ViewModel.OrphanNames, Mode=OneWay}">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate x:DataType="x:String">
+                                            <TextBlock
+                                                IsTextSelectionEnabled="True"
+                                                Style="{StaticResource SettingsDetailStyle}"
+                                                Text="{x:Bind}"
+                                                TextWrapping="Wrap" />
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </ScrollViewer>
+                            <Button
+                                x:Uid="Status_DeleteOrphans"
+                                Click="OnDeleteOrphansClick"
+                                IsEnabled="{x:Bind ViewModel.CanDeleteOrphans, Mode=OneWay}" />
+                        </StackPanel>
+
+                        <Rectangle Height="1" Fill="{ThemeResource DividerStrokeColorDefaultBrush}" />
+
+                        <StackPanel Spacing="8">
+                            <TextBlock x:Uid="Status_RemnantsHint" Style="{StaticResource SettingsHintStyle}" />
+                            <StackPanel Orientation="Horizontal" Spacing="12">
+                                <Button
+                                    x:Uid="Status_ScanRemnants"
+                                    Click="OnScanRemnantsClick"
+                                    IsEnabled="{x:Bind ViewModel.CanScanRemnants, Mode=OneWay}" />
+                                <ProgressRing
+                                    Width="20"
+                                    Height="20"
+                                    IsActive="{x:Bind ViewModel.IsScanningRemnants, Mode=OneWay}" />
+                            </StackPanel>
+                            <TextBlock
+                                Style="{StaticResource BodyStrongTextBlockStyle}"
+                                Text="{x:Bind ViewModel.RemnantSummaryText, Mode=OneWay}"
+                                TextWrapping="Wrap" />
+                            <ScrollViewer
+                                MaxHeight="160"
+                                HorizontalScrollBarVisibility="Disabled"
+                                HorizontalScrollMode="Disabled">
+                                <ItemsControl ItemsSource="{x:Bind ViewModel.RemnantNames, Mode=OneWay}">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate x:DataType="x:String">
+                                            <TextBlock
+                                                IsTextSelectionEnabled="True"
+                                                Style="{StaticResource SettingsDetailStyle}"
+                                                Text="{x:Bind}"
+                                                TextWrapping="Wrap" />
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </ScrollViewer>
+                            <Button
+                                x:Uid="Status_DeleteRemnants"
+                                Click="OnDeleteRemnantsClick"
+                                IsEnabled="{x:Bind ViewModel.CanDeleteRemnants, Mode=OneWay}" />
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+                <!-- 復元の画面で復元が進んでいる間は、整理の削除を押せない理由を出す。 -->
+                <TextBlock
+                    AutomationProperties.LiveSetting="Polite"
+                    Foreground="{ThemeResource SystemFillColorCautionBrush}"
+                    Style="{StaticResource CaptionTextBlockStyle}"
+                    Text="{x:Bind ViewModel.BlockedByRestoreText}"
+                    TextWrapping="Wrap"
+                    Visibility="{x:Bind ViewModel.ShowCleanupBlockedReason, Mode=OneWay}" />
+                <InfoBar
+                    IsOpen="{x:Bind ViewModel.CleanupMessage.IsOpen, Mode=TwoWay}"
+                    Message="{x:Bind ViewModel.CleanupMessage.Text, Mode=OneWay}"
+                    Severity="{x:Bind v:InfoBarLevel.Severity(ViewModel.CleanupMessage.Level), Mode=OneWay}" />
+            </StackPanel>
+        </StackPanel>
+    </ScrollViewer>
+</Page>

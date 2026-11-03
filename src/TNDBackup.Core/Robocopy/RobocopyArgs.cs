@@ -14,6 +14,12 @@ public sealed record RobocopyJob(string Source, string Mirror, IReadOnlyList<str
 public static class RobocopyArgs
 {
     /// <summary>
+    /// どの階層でも常に除外するボリューム管理用のフォルダー名 (利用者の除外設定とは別)。
+    /// ドライブの根 (D:\ など) を元フォルダーにしたときに、これらを読もうとして失敗するのを防ぐ。
+    /// </summary>
+    public static readonly IReadOnlyList<string> VolumeSystemDirNames = ["System Volume Information", "$RECYCLE.BIN"];
+
+    /// <summary>
     /// 一覧だけを出す (何も変えない)。一覧の行は完全パスと大きさ (バイト) を含む。
     /// /R:1 /W:1 が無いと、届かない複製先で既定の再試行 (100 万回、30 秒ごと) に入り、事実上終わらない。
     /// </summary>
@@ -29,12 +35,11 @@ public static class RobocopyArgs
         var args = new List<string> { j.Source, j.Mirror };
         args.AddRange(switches);
         args.Add("/UNILOG:" + j.LogPath);
-        if (j.ExcludeDirNames.Count + j.ExcludePaths.Count > 0)
-        {
-            args.Add("/XD");
-            args.AddRange(j.ExcludeDirNames);
-            args.AddRange(j.ExcludePaths);
-        }
+        // /XD は常に出す。ドライブの根を元にしたとき、ボリュームの管理用フォルダーは読めず複製もしてはいけない。
+        args.Add("/XD");
+        args.AddRange(VolumeSystemDirNames);
+        args.AddRange(j.ExcludeDirNames);
+        args.AddRange(j.ExcludePaths);
         return args;
     }
 }
