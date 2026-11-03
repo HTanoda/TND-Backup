@@ -1,10 +1,10 @@
 # HANDOFF — TND Backup (次のセッションが最初に読む)
 
-更新: 2026-11-03 (計画 2 の Task 1〜17 完了。最終の全体レビュー → 修正波 C (Part 1 / 1b / 2 / 2b) → 再レビュー → 配布物の作り直し → 受け入れの取り直し (Task 17、NG 0) まで完了。次は main への仕上げ (利用者の指示待ち)。受け入れ確認の結果は `docs/manual-test-checklist.md`)
+更新: 2026-11-03 (計画 2 の Task 1〜17 完了。最終の全体レビュー → 修正波 C (Part 1 / 1b / 2 / 2b) → 再レビュー → 配布物の作り直し → 受け入れの取り直し (Task 17、NG 0) → **main へマージ (9058e84)、タグ v1.0.0、origin へ push 済み**。残りは GitHub Release の作成 (インストーラーの添付) だけ。受け入れ確認の結果は `docs/manual-test-checklist.md`)
 
 ## いまの状態
 
-- ブランチ `feature/app` (main 311240b から分岐)。計画 2 ([docs/superpowers/plans/2026-10-24-tnd-backup-app.md](superpowers/plans/2026-10-24-tnd-backup-app.md)) を superpowers:subagent-driven-development で実行中。
+- **1.0.0 は main に取り込み済み** (2026-11-03、利用者の指示「仕上げをお願い」。`feature/app` を `--no-ff` でマージ = 9058e84、注釈付きタグ `v1.0.0`、`origin/main` とタグを push)。`feature/app` はローカルに残している (push していない。以後の作業は main から新しいブランチを切る)。計画 2 ([docs/superpowers/plans/2026-10-24-tnd-backup-app.md](superpowers/plans/2026-10-24-tnd-backup-app.md)) は superpowers:subagent-driven-development で実行した。
   - **Task 1〜14 完了** (Core の追加、Headless、通知、予約、保存先の判定、整理、既知フォルダー、入力検証、復元の一覧と実行、WinUI 3 の骨組み、トースト、設定画面、状態画面と初回の案内、復元画面)。各 Task は Claude のレビュー承認済み。
   - **Codex (GPT) のレビュー** を Task 1〜13 の差分に対して実施済み (Core/Headless と App の 2 本。結果は台帳フォルダーの `codex-*-report.md`)。採用した指摘は修正波 A (Core/Headless、完了・再レビュー済み) と修正波 B (App) に振り分けた。
   - **修正波 B (App) は完了・再レビュー済み** (コミット 12f215b / a6bc76e / f5a00d4 / dd282d7 / 448d6c6 / c03e593)。B1〜B11 すべて対処済み、新たな Critical / Important なし。承認した逸脱 (B1 は Stretch + MaxWidth のまま / B2 対象から外れた複製は自動で調べ直す / B4 は「最後に要求した値と比べる」形、448d6c6 と c03e593 は組 / B8 は適用のたびに世代を進める) と、最終修正波に回した Minor 4 件 (閉じる拒否の穴、世代に更新時刻を含めるため配色の保存でも Stale になる、RemnantSummaryText の既定の腕、Cancel が錠の中でコールバックを走らせる) は台帳の `Fix wave B:` 行にある。**B1 の症状が利用者の環境で消えたかは利用者の目で未確認** (手動テスト一覧の 6-1。Task 16 で確かめる)。
@@ -15,10 +15,10 @@
   - **修正波 C の再レビュー完了** (Part 1 と Part 2 をそれぞれ独立にレビューし、指摘は Part 1b (Core の後始末 5 件、`fixwave-C-part1b-report.md`) と Part 2b (App 10 件、`fixwave-C-part2b-report.md`) で対処。修正波 C は 4860ccf..8ea0c70 の 36 コミット)。繰り越した Minor (別の保存先を開いた Compact の復元画面で InfoBar を開くと一覧が約 2 行 / `OperationGate.TryEnter` の中の通知が投げると錠が残る / 実行中に復元の画面を開くと空の一覧が残る / `Cancel()` が錠の中) は台帳の `Fix wave C Part 2b:` 行にある。
   - **`dist\TNDBackup-Setup-1.0.0.exe` は 8ea0c70 の時点で `installer\build.ps1` により publish から作り直した** (2026-11-02、66,549,967 バイト、SHA-256 はリリース ノートに記入)。コードを変えたらもう一度作り直して SHA-256 を書き換える。
   - **Task 17 (受け入れの取り直し) 完了 (2026-11-03)**: `dist\TNDBackup-Setup-1.0.0.exe` の SHA-256 がリリース ノートの値と一致することを確かめてから、`/VERYSILENT` でインストールして、修正波 C で動きが変わった行と新設の行 13 行 (1-4 / 1-5 / 1-6 / 5-6 / 2-10 / 5-5 / 6-2 / 6-3 / 2-11 / 2-12 / 5-13 / 6-4 / 6-5) を取り直した。結果は **OK 12、一部 OK 1 (6-5: 設定の保存先は 3 行見えるが、別の保存先 + 案内では約 2 行 = 既知の繰り越し Minor。実際の 1366x768 の画面は未確認)、NG 0、未確認 0**。旧 NG 5-5 (Temp 配下のフォルダー選択) と旧未確認 6-2 (保存待ちの最中に閉じる)、旧観測 6-3 (外部の SetWindowPos で 150% へ飛ぶ) は解消を確認。予約は `TND Backup (<利用者名>)` で登録・自動の登録し直し・画面の「予約を解除」・アンインストールでの解除まで確かめた。人の操作で作れない状態は別のプロセスで作った (`settings.json` への batch oplock で保存を止める・失敗させる、アプリ バーで作業領域を論理 464 px に狭める)。観測 (NG にしていない) は下の「人の目で確かめる項目 / NG」の Task 17 の節。開始時に、修正波 C より前のビルド (2026-11-02 07:25 のインストール) が開発機に入ったままだったので、先にアンインストールしてから始めた。終了後はアンインストール済み: 予約 `TND Backup (<利用者名>)` なし、インストール先なし、データの置き場は logs だけ (settings / state と、5-13 で残った一時ファイルを削除)。`%TEMP%\tndb-acc17` は削除した。架空の保存先 `<ドライブ>:\tndb-acc17-dest` (約 8 GB) は、ツールの安全確認が削除を止めたため残っている (利用者が削除する)。
-  - 残り: main への仕上げ (利用者の明示の指示があるときだけ)。
+  - 残り: GitHub Release `v1.0.0` の作成と `dist\TNDBackup-Setup-1.0.0.exe` の添付 (下の「次にやること」)。架空の保存先 `<ドライブ>:\tndb-acc17-dest` は 2026-11-03 に利用者の指示で削除済み。
 - テスト: 792 件 (単体、統合 29 件を含む) 合格 (修正波 C Part 2b の後、2026-11-02 の実測。修正波 C の前は 756 件)。ビルドは `dotnet build TNDBackup.sln -c Debug -p:Platform=x64` と指定なしの両方で 0 警告。インストーラーは `dist\TNDBackup-Setup-1.0.0.exe` (63.5 MB、ISCC 警告 0、publish 524 ファイル)。
 - 台帳 (ledger): `.superpowers/sdd/2026-10-24-tnd-backup-app/progress.md` (作者のローカル、git 管理外)。`Task N: complete` の行があるタスクは再実行しない。**裁定 (`Ruling:`)、deferred minor、人の目で確かめる項目、受け入れ確認への申し送りはすべてここにある。** 再開時は最初に読む。
-- GitHub: 公開リポジトリ `https://github.com/HTanoda/TND-Backup` (空。利用者が作成し、綴りの誤りを 2026-11-01 に改名して修正)。`origin` を追加済み、**push は未実施** (利用者の明示の指示があるまで行わない)。README / リリース ノートの URL はこの名前に合わせる。
+- GitHub: 公開リポジトリ `https://github.com/HTanoda/TND-Backup` (利用者が作成し、綴りの誤りを 2026-11-01 に改名して修正)。2026-11-03 に `main` とタグ `v1.0.0` を push 済み (既定ブランチは main)。push の前に履歴を確かめた: 作者の環境固有の値は、コミットの作者名 (GitHub アカウントと同じ)、リポジトリの URL、古い HANDOFF の版にあるローカルのスクリプトのパス 1 行 (ユーザー名のみ) だけで、PC 名・ドライブ構成・共有名は無い。README / リリース ノートの URL はこの名前に合わせる。
 - 旧スクリプトの予約「TND Profile Backup」(作者のローカルの PowerShell 版スクリプト、毎日 12:00。場所は台帳に記録) は 2026-11-01 に利用者の指示で**無効化**した (削除はしていない。アプリの予約が安定したら削除を検討)。
 - アプリ アイコンは利用者作成の絵 (`assets/icon-source.png`) から生成した `src/TNDBackup.App/Assets/app.ico` (多サイズ) に差し替え済み。
 
@@ -38,7 +38,9 @@
 ## 次にやること (この順)
 
 1. (完了 2026-11-03) 受け入れの取り直し (Task 17)。NG 0。利用者の環境が要る 12 項目は利用者に依頼したまま。Task 17 の観測 (下の節) を直すかどうかは利用者・コントローラーが決める (直すならコードを変えて `installer\build.ps1` で作り直し、SHA-256 を書き換え、該当の行を取り直す)。
-2. main への仕上げ (マージ) と push、タグ `v1.0.0`、Releases への添付は**利用者の明示の指示があったときだけ**。push の前に `git log --all -p | grep` で作者の環境固有の値 (ユーザー名、ドライブ構成、共有名) が無いことを確かめる。
+2. (完了 2026-11-03) main への仕上げ (マージ 9058e84) と push、タグ `v1.0.0`。
+3. GitHub Release の作成と添付 (**未完了**): Claude の自動モードでは「公開面の新規作成」として止められたため、利用者が実行する: `gh release create v1.0.0 "dist\TNDBackup-Setup-1.0.0.exe" --repo HTanoda/TND-Backup --title "TND Backup 1.0.0" --notes-file docs\releases\v1.0.0.md --latest` (添付するのは SHA-256 がリリース ノートと一致する 8ea0c70 時点のビルド)。作った後に `gh release view v1.0.0 --repo HTanoda/TND-Backup` で添付と SHA-256 を確かめる。
+4. 以後の修正は main から新しいブランチを切り、版を上げたら `Directory.Build.props` の `Version` → `build.ps1` → `docs/releases/v<版>.md` に SHA-256 → タグ → Release の順。
 
 ## 人の目で確かめる項目 / NG (Task 16、2026-11-02 / Task 17、2026-11-03)
 
