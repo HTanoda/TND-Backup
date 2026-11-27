@@ -133,4 +133,4 @@ powershell -File installer\build.ps1
 
 MIT。`LICENSE` を参照してください。同梱している第三者のソフトウェアのライセンスは `THIRD-PARTY-NOTICES.txt` にあります。
 
-Copyright (c) 2026 HIROKI TANODA (TND). All rights reserved.
+Copyright (c) 2026 HIROKI TANODA (TND)
